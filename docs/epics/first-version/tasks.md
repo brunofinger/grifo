@@ -227,3 +227,25 @@ keyboard and clipboard.
   - Manual: `scripts/build-windows.ps1` produces `dist/Grifo/Grifo.exe`, which passes the
     brief's "How to test at the end" script, including signing in with ChatGPT and Fix text
     using the plan.
+
+## T15 — UI polish: theme and effects (`ui/theme.py`, `ui/palette/`, `ui/settings/`, `adapters/windows/`)  ·  [ ]
+Goal: a modern Windows 11 look for the palette and the settings, keeping PySide6 and no
+new heavy dependency (QFluentWidgets is the fallback if our own theme is not enough).
+Before building, show a short design direction (colors, spacing, effects) for approval.
+- Theme in `ui/theme.py`: design tokens (colors, radius, spacing, fonts) applied as one Qt
+  Style Sheet; light and dark that follow the Windows setting.
+- Palette: rounded frameless window with a soft shadow, fade-in on open, hover/selected
+  states, an icon per action, keyboard focus always visible.
+- Windows 11: Mica/acrylic behind the palette via `DwmSetWindowAttribute`
+  (`adapters/windows/`), with a solid background on Windows 10 and Linux.
+- Settings: consistent spacing, sections as cards, link-style buttons, clear error colors.
+- Acceptance:
+  - `theme.stylesheet(dark=False)` and `stylesheet(dark=True)` contain the token colors;
+    switching the system mode re-applies the theme (pytest-qt, fake color scheme).
+  - The palette fades in (`QPropertyAnimation` on `windowOpacity`, ends at 1.0) and has a
+    shadow effect; each action row has an icon.
+  - Mica is requested only on Windows 11 builds (fake version check); other systems get the
+    solid background.
+  - All earlier T10–T12 tests still pass unchanged (behavior is the same).
+  - Manual on Windows: screenshots of light and dark palette and settings approved by the
+    user.

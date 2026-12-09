@@ -528,4 +528,5 @@ exits). `app.main()` wires everything; outside Windows, it runs only the demo pa
 
 ## Task order
 See `tasks.md`. Core without interface first (T2–T8), then Windows (T9), interface
-(T10–T13) and packaging (T14).
+(T10–T13), packaging (T14) and UI polish (T15: own theme, light/dark, fade-in, shadow,
+icons, Windows 11 Mica; behavior and tests stay the same).
