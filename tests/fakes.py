@@ -1,0 +1,54 @@
+"""Fakes shared by the tests (no real keyboard or clipboard)."""
+
+
+class FakeDesktop:
+    """Records every call; `send_copy` puts `copied` on the clipboard after `copy_delay_ms`."""
+
+    def __init__(self, clipboard=None, copied=None, copy_delay_ms=0, modifiers_ms=0):
+        self.clipboard = clipboard
+        self.copied = copied
+        self.copy_delay_ms = copy_delay_ms
+        self.modifiers_ms = modifiers_ms
+        self.seq = 1
+        self.now = 0
+        self.pending_copy_at = None
+        self.calls = []
+
+    def _tick(self):
+        if self.pending_copy_at is not None and self.now >= self.pending_copy_at:
+            self.pending_copy_at = None
+            self.clipboard = self.copied
+            self.seq += 1
+
+    def get_clipboard(self):
+        self.calls.append("get_clipboard")
+        return self.clipboard
+
+    def set_clipboard(self, text):
+        self.calls.append(("set_clipboard", text))
+        self.clipboard = text
+        self.seq += 1
+
+    def clear_clipboard(self):
+        self.calls.append("clear_clipboard")
+        self.clipboard = None
+        self.seq += 1
+
+    def clipboard_sequence(self):
+        self._tick()
+        return self.seq
+
+    def modifiers_down(self):
+        return self.now < self.modifiers_ms
+
+    def send_copy(self):
+        self.calls.append(("send_copy", self.now))
+        if self.copied is not None:
+            self.pending_copy_at = self.now + self.copy_delay_ms
+
+    def send_paste(self):
+        self.calls.append("send_paste")
+
+    def sleep(self, ms):
+        self.calls.append(("sleep", ms))
+        self.now += ms

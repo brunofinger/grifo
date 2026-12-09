@@ -56,8 +56,8 @@ src/grifo/
       chatgpt_auth.py       # Sign in with ChatGPT (OAuth + PKCE)
       chatgpt.py            # ChatGPTProvider (Responses API)
     windows/                # imported only on Windows
-      win32.py              # DPAPI, SendInput, clipboard, registry
-      hotkey.py             # parse_hotkey + HotkeyListener
+      win32.py              # DPAPI, SendInput, clipboard, HotkeyListener, registry
+      hotkey.py             # parse_hotkey (pure, importable on any platform)
     selection.py            # capture_selection(desktop)
     replace.py              # replace_with(desktop, text, hide)
   services/
@@ -94,8 +94,8 @@ Golden rules:
   in the same commit as the fix, named `test_bug_<short_description>`.
 
 ## Main flow
-1. `HotkeyListener` receives `WM_HOTKEY` and emits the Qt signal `triggered` (delivered on
-   the main thread).
+1. `HotkeyListener` receives `WM_HOTKEY` on its own thread and calls `on_triggered`; `app.py`
+   turns that into a Qt signal, which Qt delivers on the main thread.
 2. `app.on_hotkey()`: `text = capture_selection(desktop)`; opens the `PaletteWindow` near the
    cursor.
 3. The user picks an action → `Worker` runs `executor.execute(...)` on the `QThreadPool` with
@@ -392,8 +392,16 @@ class Desktop(Protocol):
 ctypes, user scope) and the `HKCU\...\Run` registry entry (via `winreg`).
 - `hotkey.parse_hotkey("ctrl+alt+space") -> (modifiers, vk)`: accepts ctrl, alt, shift, win,
   letters, digits, F1–F24, space, enter, tab; invalid → `ValueError`. Always `MOD_NOREPEAT`.
-- `HotkeyListener(QObject)`: `start(hotkey)`, `stop()`, `triggered` signal, `failed(str)`
-  signal when `RegisterHotKey` fails (shortcut taken → tray notification).
+- `win32.HotkeyListener(on_triggered, on_failed)`: `start(hotkey) -> bool`, `stop()`. It runs
+  `RegisterHotKey` and a `GetMessageW` loop on its own thread; `stop` posts `WM_QUIT`. When
+  `RegisterHotKey` fails it calls `on_failed(message)` (shortcut taken → tray notification).
+  It takes plain callbacks, not Qt signals, because adapters must not import PySide6
+  (`test_architecture.py`); `app.py` bridges the callbacks to Qt signals.
+- `win32.Win32Desktop` implements `Desktop` (`CF_UNICODETEXT`, `GetClipboardSequenceNumber`,
+  `GetAsyncKeyState`, `SendInput`). Its writes also set the clipboard formats that keep them out
+  of clipboard history (Win+V) and cloud sync.
+- `win32.autostart_enabled()` / `set_autostart(enabled, command)`: the `Grifo` value in
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 
 ### adapters/selection.py
 `capture_selection(desktop, timeout_ms=400) -> str`:

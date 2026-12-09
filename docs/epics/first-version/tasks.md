@@ -144,7 +144,7 @@ keyboard and clipboard.
   - `check_ready` failing → error before any `complete`.
   - `uppercase` goes to `run_local` without calling the provider.
 
-## T9 — Windows layer and selection capture (`adapters/windows/`, `adapters/selection.py`, `adapters/replace.py`)  ·  [ ]
+## T9 — Windows layer and selection capture (`adapters/windows/`, `adapters/selection.py`, `adapters/replace.py`)  ·  [x]
 - Acceptance (with `FakeDesktop`):
   - `parse_hotkey("ctrl+alt+space")` → `(MOD_CONTROL|MOD_ALT|MOD_NOREPEAT, VK_SPACE)`;
     `"ctrl+shift+F12"` and `"win+g"` valid; `"ctrl+"`, `"foo+a"` → `ValueError`.
@@ -156,6 +156,11 @@ keyboard and clipboard.
     send_paste, sleep(400), set_clipboard(old); empty → `ActionError("Nothing to replace")`.
   - `adapters/windows/win32.py` is imported only on Windows (tests on Linux don't break).
   - Manual on Windows: `DpapiCipher().unprotect(DpapiCipher().protect(b"x")) == b"x"`.
+  - On Windows (`scripts/test-windows.ps1`): the shortcut registers and stops, a taken shortcut
+    calls `on_failed`, a posted `WM_HOTKEY` calls `on_triggered`, and autostart round-trips
+    with a test value name. No test touches the real clipboard or keyboard.
+  - Manual on Windows: select text in Notepad and check that capture and replace work and the
+    clipboard is restored (needs the palette, T13).
 
 ## T10 — Palette: list, search and navigation (`ui/palette/`, `services/palette_service.py`)  ·  [ ]
 - Acceptance (pytest-qt, offscreen):

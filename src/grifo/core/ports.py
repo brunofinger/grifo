@@ -78,3 +78,59 @@ class Provider(Protocol):
             ActionError: With the message for the user on any failure.
         """
         ...
+
+
+class Desktop(Protocol):
+    """The operating system's clipboard and keyboard, as the selection features need them."""
+
+    def get_clipboard(self) -> str | None:
+        """Read the clipboard text.
+
+        Returns:
+            The text, or `None` if the clipboard holds no text.
+        """
+        ...
+
+    def set_clipboard(self, text: str) -> None:
+        """Put text on the clipboard.
+
+        Args:
+            text: The text to put.
+        """
+        ...
+
+    def clear_clipboard(self) -> None:
+        """Empty the clipboard."""
+        ...
+
+    def clipboard_sequence(self) -> int:
+        """Return a number that changes every time the clipboard changes.
+
+        Returns:
+            The clipboard sequence number.
+        """
+        ...
+
+    def modifiers_down(self) -> bool:
+        """Tell whether Ctrl, Alt, Shift or Win is still pressed.
+
+        Returns:
+            `True` while any modifier key is down.
+        """
+        ...
+
+    def send_copy(self) -> None:
+        """Simulate Ctrl+C in the focused program."""
+        ...
+
+    def send_paste(self) -> None:
+        """Simulate Ctrl+V in the focused program."""
+        ...
+
+    def sleep(self, ms: int) -> None:
+        """Wait.
+
+        Args:
+            ms: Milliseconds to wait.
+        """
+        ...
