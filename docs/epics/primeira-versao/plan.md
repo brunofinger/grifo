@@ -6,8 +6,10 @@
 | Linguagem | Python 3.12 |
 | Interface | PySide6 (Qt 6) |
 | Projeto e dependências | uv (`pyproject.toml`, `uv.lock`) |
-| HTTP (IA) | httpx |
-| Chave da IA | variável `GRIFO_AI_API_KEY`; senão keyring (Gerenciador de Credenciais do Windows) |
+| HTTP (IA e OAuth) | httpx (inclui leitura de SSE com `client.stream`) |
+| IA — provedor padrão | **ChatGPT**: "Sign in with ChatGPT" (OAuth 2.0 + PKCE, app open-source) e Responses API usando o plano do usuário |
+| IA — provedor alternativo | **API compatível com OpenAI** (chat completions): OpenAI com chave, OpenRouter, Ollama, LM Studio |
+| Segredos (tokens, chave) | arquivo cifrado com DPAPI do Windows (`CryptProtectData` via ctypes); chave da API também pela variável `GRIFO_AI_API_KEY` |
 | Windows (atalho, teclado, foco) | ctypes sobre a API Win32 (`RegisterHotKey`, `SendInput`, `GetAsyncKeyState`) |
 | Testes | pytest + pytest-qt (Qt `offscreen`) |
 | Lint/format | ruff |
@@ -19,15 +21,20 @@ src/grifo/
   __init__.py        # __version__
   __main__.py        # python -m grifo → app.main()
   app.py             # QApplication, bandeja, liga atalho → captura → paleta
-  config.py          # Settings (dataclass), load/save JSON, chave via env ou keyring
+  config.py          # Settings (dataclass), load/save JSON
+  vault.py           # SecretStore: chave da API e tokens do ChatGPT (cifrados), env var
   actions.py         # Action, resultados, default_actions(), run_local()
-  ai.py              # AiConfig, endpoint, build_body, parse_response, complete()
-  prompts.py         # messages_for(key, text)
-  executor.py        # execute(key, text, settings, client) → Result
+  prompts.py         # prompt_for(key, text) → Prompt(instructions, user)
+  providers/
+    __init__.py      # Provider (Protocol), ProviderError, get_provider(settings, ...)
+    compatible.py    # CompatibleProvider — chat completions (chave/Ollama)
+    chatgpt_auth.py  # OAuth: PKCE, URL de autorização, callback local, troca, refresh, revogação
+    chatgpt.py       # ChatGPTProvider — Responses API com streaming, lista de modelos
+  executor.py        # execute(key, text, settings, provider) → Result
   textfilter.py      # normalize(), filter_actions()
   platform/
-    __init__.py      # get_desktop(): escolhe a implementação real ou falha fora do Windows
-    base.py          # Protocol Desktop (clipboard, send_copy, send_paste, modifiers_down, sleep)
+    __init__.py      # get_desktop(): implementação real no Windows, erro claro fora dele
+    base.py          # Protocol Desktop (clipboard, teclado, DPAPI, registro)
     windows.py       # implementação Win32 via ctypes (só importada no Windows)
     hotkey.py        # parse_hotkey() puro + HotkeyListener (thread com RegisterHotKey)
   selection.py       # capture_selection(desktop) — Ctrl+C e restaura a área de transferência
@@ -36,23 +43,26 @@ src/grifo/
     palette.py       # PaletteWindow
     result_view.py   # ResultView (texto único / múltiplo / erro)
     settings_window.py
+    chatgpt_welcome.py  # aviso único "Você está usando seu plano do ChatGPT"
     tray.py
-    worker.py        # Worker (QRunnable) para rodar ações sem travar a UI
+    worker.py        # Worker (QRunnable) para rodar ações e o login sem travar a UI
 tests/               # um arquivo de teste por módulo
 packaging/grifo.spec # PyInstaller
 ```
 
-Regra de ouro: **tudo que toca no Windows fica atrás do Protocol `Desktop`** (`platform/`).
-O resto do código recebe um `Desktop` por parâmetro, e os testes usam um `FakeDesktop` que
-grava as chamadas. Assim todos os testes rodam no WSL.
+Regras de ouro:
+- **Tudo que toca no Windows fica atrás do Protocol `Desktop`** (`platform/`). O resto
+  recebe um `Desktop` por parâmetro; os testes usam `FakeDesktop`. Assim tudo roda no WSL.
+- **Rede só por um `httpx.Client` injetado.** Testes usam `httpx.MockTransport`; nenhum teste
+  acessa a internet, abre navegador ou usa conta/chave real.
 
 ## Fluxo principal
-1. `HotkeyListener` (thread com loop de mensagens Win32) recebe `WM_HOTKEY` e emite um sinal
-   Qt `triggered` (cruza para a thread principal).
-2. `app.on_hotkey()`: `text = capture_selection(desktop)`; abre `PaletteWindow` perto do
-   cursor com o texto.
-3. O usuário escolhe uma ação → `Worker` roda `executor.execute(...)` no `QThreadPool` → o
-   resultado volta por sinal → `ResultView`.
+1. `HotkeyListener` recebe `WM_HOTKEY` e emite o sinal Qt `triggered` (vai para a thread
+   principal).
+2. `app.on_hotkey()`: `text = capture_selection(desktop)`; abre a `PaletteWindow` perto do
+   cursor.
+3. O usuário escolhe uma ação → `Worker` roda `executor.execute(...)` no `QThreadPool` com o
+   provedor configurado → resultado por sinal → `ResultView`.
 4. Copiar → `QGuiApplication.clipboard().setText`; Substituir → `replace_with(desktop, text)`;
    `OpenUrl` → `QDesktopServices.openUrl` e fecha.
 
@@ -62,24 +72,58 @@ grava as chamadas. Assim todos os testes rodam no WSL.
 ```python
 @dataclass
 class Settings:
-    ai_base_url: str = "https://api.openai.com/v1"
-    ai_model: str = ""
+    ai_provider: str = "chatgpt"                    # "chatgpt" | "compatible"
+    chatgpt_model: str = ""                          # slug escolhido da lista de modelos
+    chatgpt_email: str = ""                          # só para exibir "Conectado como …"
+    chatgpt_welcome_shown: bool = False
+    ext_agent_host_id: str = ""                      # uuid4 gerado na primeira execução e nunca mais muda
+    ai_base_url: str = "https://api.openai.com/v1"   # provedor compatível
+    ai_model: str = ""                               # provedor compatível
     languages: list[str] = field(default_factory=lambda: ["Inglês", "Espanhol", "Português (Brasil)"])
     hotkey: str = "ctrl+alt+space"
     start_with_windows: bool = False
 
 def config_path() -> Path            # %APPDATA%\Grifo\config.json (ou ~/.config/grifo fora do Windows)
-def load(path: Path | None = None) -> Settings   # arquivo ausente ou inválido → padrões; chaves desconhecidas ignoradas
-def save(s: Settings, path: Path | None = None) -> None   # cria a pasta; JSON UTF-8 com indent 2
-API_KEY_ENV = "GRIFO_AI_API_KEY"
-def api_key_from_env(environ=os.environ) -> str | None   # valor com strip(); ausente/vazio → None
-def get_api_key(environ=os.environ) -> str           # variável de ambiente primeiro; senão keyring.get_password("Grifo", "ai_api_key") or ""
-def set_api_key(key: str) -> None    # grava no keyring; vazio → apaga a credencial
+def load(path: Path | None = None) -> Settings   # ausente/inválido → padrões; chaves desconhecidas ignoradas;
+                                                 # ai_provider inválido → "chatgpt"; gera ext_agent_host_id se vazio
+def save(s: Settings, path: Path | None = None) -> None   # cria a pasta; JSON UTF-8, indent 2, escrita atômica
 ```
-A chave **nunca** vai para o JSON. Ordem de leitura: `GRIFO_AI_API_KEY` (se definida e não
-vazia) → Gerenciador de Credenciais → `""`. Só a variável `GRIFO_AI_API_KEY` é lida
-(não `OPENAI_API_KEY`, para não mandar a chave da OpenAI a outro endereço sem querer).
-Erros do keyring (sem backend, etc.) viram `""` com log de aviso, nunca exceção.
+Nenhum segredo vai para o `config.json`.
+
+### vault.py
+Um único arquivo `%APPDATA%\Grifo\vault.bin` com um JSON cifrado pela DPAPI do Windows
+(só o mesmo usuário do Windows consegue decifrar). Motivo de não usar o Gerenciador de
+Credenciais: ele limita cada segredo a 2.560 bytes, e os tokens do ChatGPT (JWT) podem passar
+disso.
+```python
+class Cipher(Protocol):
+    def protect(self, data: bytes) -> bytes: ...
+    def unprotect(self, data: bytes) -> bytes: ...
+
+@dataclass
+class ChatGPTTokens:
+    client_id: str          # o ID emitido (oaiapp_…), nunca "dynamic_agent_client"
+    access_token: str
+    refresh_token: str
+    id_token: str
+    expires_at: float       # epoch em segundos (agora + expires_in)
+    scope: str
+
+class SecretStore:
+    def __init__(self, path: Path, cipher: Cipher): ...
+    def get_api_key(self, environ=os.environ) -> str   # GRIFO_AI_API_KEY (strip) primeiro; senão a salva; senão ""
+    def api_key_from_env(self, environ=os.environ) -> str | None
+    def set_api_key(self, key: str) -> None            # vazio → apaga
+    def get_chatgpt(self) -> ChatGPTTokens | None
+    def set_chatgpt(self, tokens: ChatGPTTokens | None) -> None   # None → apaga
+```
+- Escrita atômica (arquivo temporário + `os.replace`). Arquivo corrompido ou que não decifra
+  → trata como vazio e registra aviso, nunca exceção.
+- Só `GRIFO_AI_API_KEY` é lida do ambiente (não `OPENAI_API_KEY`).
+- `Cipher` real: `platform/windows.py` (DPAPI). Fora do Windows (só desenvolvimento):
+  `PlainCipher` que não cifra e grava com permissão 0600. Testes usam um cipher falso
+  reversível e conferem que o texto puro não aparece no arquivo.
+- Tokens nunca aparecem em logs, mensagens de erro ou URLs.
 
 ### actions.py
 ```python
@@ -97,7 +141,10 @@ class MultiResult: items: list[LabeledText]
 @dataclass(frozen=True)
 class OpenUrlResult: url: str
 
-class ActionError(Exception): ...
+class ActionError(Exception):
+    def __init__(self, message: str, kind: str = "generic"): ...
+    # kind: "generic" | "not_configured" | "sign_in" | "usage_limit"
+    # a UI usa kind para escolher o botão (Abrir configurações / Entrar / Gerenciar uso)
 
 def default_actions(languages: list[str]) -> list[Action]
 def run_local(key: str, text: str) -> TextResult | OpenUrlResult
@@ -122,30 +169,15 @@ Ordem de `default_actions` (chave · nome · descrição):
 Regras: `remove_line_breaks` troca `\r\n`, `\n`, `\r` por espaço, colapsa espaços repetidos e
 faz `strip()`. `search_url` = `https://www.google.com/search?q=` + `urllib.parse.quote_plus`.
 
-### ai.py
+### prompts.py
 ```python
 @dataclass(frozen=True)
-class AiConfig: base_url: str; model: str; api_key: str
-
-def validate(cfg) -> None              # base_url/model vazios → ActionError("Configure a IA em Configurações")
-def endpoint(base_url) -> str          # tira "/" do fim e soma "/chat/completions" (se já tiver, mantém)
-def build_body(cfg, messages) -> dict  # {"model", "messages", "temperature": 0.2, "stream": False}
-def parse_response(status, body) -> str
-def complete(cfg, messages, client: httpx.Client | None = None) -> str   # timeout 30 s
-def test_connection(cfg, client=None) -> str   # mensagem "Responda apenas: OK" → "Conexão OK"
+class Prompt: instructions: str; user: str
+def prompt_for(key: str, text: str) -> Prompt | None
 ```
-- `Authorization: Bearer <chave>` só quando a chave não é vazia (Ollama não usa).
-- `parse_response`: 2xx → `choices[0].message.content.strip()`; vazio →
-  `"A IA devolveu uma resposta vazia"`; JSON inválido → `"Resposta inválida da IA"`; outro
-  status → `"A IA respondeu com erro <status>: <error.message ou 200 primeiros caracteres>"`.
-- `httpx.TimeoutException` → `"A IA não respondeu em 30 s"`; `httpx.ConnectError` →
-  `"Não foi possível conectar à IA: <erro>"`. Todos como `ActionError`.
-- Testes com `httpx.MockTransport` (sem rede).
-
-### prompts.py
-`messages_for(key, text) -> list[dict] | None`. Mensagem de sistema única:
+`instructions` é sempre:
 `"Você é um assistente de escrita. Responda somente com o texto pedido, sem explicações, sem aspas e sem markdown, a não ser que a instrução peça outra coisa."`
-Mensagem de usuário: instrução + `\n"""\n<texto>\n"""`.
+`user` = instrução da ação + `\n"""\n<texto>\n"""`:
 - `ai_fix`: "Corrija ortografia, digitação, acentuação e gramática do texto abaixo. Mantenha o idioma, o tom, a formatação e as quebras de linha. Se não houver erros, devolva o texto igual."
 - `ai_translate:L`: "Traduza o texto abaixo para L. Mantenha a formatação e as quebras de linha."
 - `ai_improve`: "Reescreva o texto abaixo para ficar mais claro e fluido, no mesmo idioma e com o mesmo sentido."
@@ -155,14 +187,125 @@ Mensagem de usuário: instrução + `\n"""\n<texto>\n"""`.
 - `ai_explain`: "Explique o texto abaixo em linguagem simples, em português do Brasil, em até 5 frases."
 - Outras chaves → `None`.
 
+### providers/__init__.py
+```python
+class Provider(Protocol):
+    name: str                                   # "ChatGPT" | "API compatível"
+    def check_ready(self) -> None: ...          # lança ActionError se não dá para chamar
+    def complete(self, prompt: Prompt) -> str: ...
+    def test_connection(self) -> str: ...       # "Conexão OK"
+
+def get_provider(settings, store: SecretStore, client: httpx.Client | None = None) -> Provider
+```
+
+### providers/compatible.py — API compatível com OpenAI (chat completions)
+- `check_ready`: `ai_base_url` ou `ai_model` vazios →
+  `ActionError("Configure a IA em Configurações", kind="not_configured")`. Chave vazia é
+  aceita (Ollama).
+- `endpoint(base_url)`: tira `/` do fim e soma `/chat/completions` (se já tiver, mantém).
+- Corpo: `{"model", "messages": [{"role":"system","content":instructions},{"role":"user","content":user}], "temperature": 0.2, "stream": False}`.
+- `Authorization: Bearer <chave>` só com chave não vazia (`store.get_api_key()`).
+- Resposta: 2xx → `choices[0].message.content.strip()`; vazio → "A IA devolveu uma resposta
+  vazia"; não-JSON → "Resposta inválida da IA"; outro status → "A IA respondeu com erro
+  <status>: <error.message ou 200 primeiros caracteres>".
+- Timeout 30 s → "A IA não respondeu em 30 s"; conexão → "Não foi possível conectar à IA: <erro>".
+
+### providers/chatgpt_auth.py — Sign in with ChatGPT (app open-source)
+Baseado na documentação oficial (`developers.openai.com/siwc/token-sharing-open-source/…`):
+```python
+AUTHORIZE_URL = "https://auth.openai.com/api/accounts/authorize"
+TOKEN_URL     = "https://auth.openai.com/api/accounts/oauth/token"
+DISCOVERY_URL = "https://auth.openai.com/.well-known/openid-configuration"   # revocation_endpoint
+RESOURCE      = "https://api.openai.com/v1"
+SCOPE         = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
+DYNAMIC_CLIENT_ID = "dynamic_agent_client"
+APP_NAME      = "Grifo"
+PLAN_SCOPE    = "chatgpt.tokens.use.direct"
+
+@dataclass(frozen=True)
+class Pkce: verifier: str; challenge: str
+def make_pkce() -> Pkce                     # verifier aleatório (secrets.token_urlsafe(64)); challenge = base64url(sha256), sem "="
+def authorize_url(*, client_id, redirect_uri, state, nonce, pkce, host_id, first_time: bool,
+                  login_hint: str | None = None) -> str
+def parse_callback(path: str, expected_state: str) -> str   # devolve o code; state diferente ou error=… → AuthError
+def exchange_code(client, *, client_id, code, verifier, redirect_uri) -> tuple[ChatGPTTokens, str]  # (tokens, email do id_token)
+def refresh(client, tokens: ChatGPTTokens) -> ChatGPTTokens
+def revoke(client, tokens: ChatGPTTokens) -> None
+def sign_in(client, store, settings, open_browser, timeout_s=300) -> ChatGPTTokens   # orquestra tudo
+
+class AuthError(Exception): ...
+class SessionExpired(AuthError): ...        # precisa entrar de novo
+```
+Regras:
+- `authorize_url`: `response_type=code`, `client_id`, `redirect_uri`, `scope=SCOPE`,
+  `resource=RESOURCE`, `state`, `nonce`, `code_challenge`, `code_challenge_method=S256`,
+  `ext_agent_host_id=<settings.ext_agent_host_id>`; na **primeira vez**
+  `client_id=dynamic_agent_client` e `agent_name_hint=Grifo`; depois, o `client_id` emitido,
+  sem `agent_name_hint`, com `login_hint=<email>` quando houver.
+- Callback local: `http.server` numa thread em `127.0.0.1` (nunca `localhost`), caminho
+  `/auth/callback`. Porta preferida `1455`; se ocupada, porta livre (só a porta pode variar).
+  O servidor sobe **antes** de abrir o navegador. Responde uma página simples "Pronto, pode
+  voltar ao Grifo." e fecha. Timeout de 5 min → `AuthError("Tempo de login esgotado")`.
+- `exchange_code`: POST form em `TOKEN_URL` com `grant_type=authorization_code`, `client_id`,
+  `code`, `code_verifier`, o **mesmo** `redirect_uri` e `resource`. O `client_id` emitido
+  (`oaiapp_…`) vem no callback do primeiro registro e é guardado em `ChatGPTTokens.client_id`.
+  Se o `scope` devolvido não contiver `chatgpt.tokens.use.direct` →
+  `AuthError("Você não autorizou o uso do plano do ChatGPT no Grifo")`.
+  O e-mail vem do `id_token` (payload JWT decodificado sem validar assinatura — é só para
+  exibir; a segurança vem do TLS e do PKCE).
+- `refresh`: POST form `grant_type=refresh_token`, `client_id` emitido, `refresh_token`,
+  `resource`; sem `scope`. Guarda **sempre** o novo `refresh_token`. Erros `invalid_grant`,
+  `invalid_refresh_token`, `token_expired`, `refresh_token_expired`,
+  `refresh_token_invalidated`, `refresh_token_reused` → `SessionExpired`; falha de rede ou 5xx
+  → `AuthError` sem apagar os tokens.
+- Um `threading.Lock` garante um refresh por vez (a rotação do token não tolera corrida).
+- `revoke` (botão Sair): pega `revocation_endpoint` do discovery e faz POST form com
+  `token=<refresh_token>`, `token_type_hint=refresh_token`, `client_id`. 200 vazio = ok. Depois
+  apaga os tokens locais mesmo se a revogação falhar por rede (e registra aviso).
+
+### providers/chatgpt.py — Responses API com o plano do ChatGPT
+```python
+class ChatGPTProvider:
+    def __init__(self, settings, store, client, now=time.time): ...
+    def list_models(self) -> list[tuple[str, str]]   # [(slug, display_name)] com visibility == "list"
+```
+- `check_ready`: sem tokens → `ActionError("Entre com o ChatGPT em Configurações", kind="sign_in")`;
+  sem `chatgpt_model` → `ActionError("Escolha um modelo do ChatGPT em Configurações", kind="not_configured")`.
+- Antes de cada chamada: se `expires_at - now() < 120` → `refresh` e salva. `SessionExpired`
+  → apaga os tokens e `ActionError("Sua sessão do ChatGPT expirou. Entre de novo em Configurações", kind="sign_in")`.
+- `complete`: `POST https://api.openai.com/v1/responses`, `Authorization: Bearer <access>`,
+  `Content-Type: application/json`, corpo
+  `{"model": chatgpt_model, "instructions": prompt.instructions, "input": [{"role": "user", "content": prompt.user}], "store": False, "stream": True}`.
+  **Não** mandar `temperature`, `max_output_tokens`, `metadata`, `user`, nem mensagens com
+  `role: system`. Lê o SSE com `client.stream(...)`: junta os `delta` de
+  `response.output_text.delta`; sucesso **só** com `response.completed`; `response.failed`,
+  `response.incomplete` ou `error` → erro. Resposta vazia → "A IA devolveu uma resposta vazia".
+  Timeout total 60 s.
+- 401 na primeira tentativa → um refresh e uma nova tentativa; de novo 401 → sessão expirada.
+- Mapa de erros (código em `error.code`, no HTTP ou no evento `response.failed`):
+  - `subscription_sharing_usage_limit_exceeded` (429) →
+    `ActionError("Limite de uso do seu plano do ChatGPT atingido", kind="usage_limit")`
+  - `subscription_sharing_user_not_eligible` (403) → "Sua conta do ChatGPT não pode usar o plano no Grifo"
+  - `subscription_sharing_usage_unavailable` / `subscription_sharing_user_unavailable` (503) →
+    uma nova tentativa após 1 s; depois "O uso do plano do ChatGPT está indisponível agora. Tente de novo"
+  - `subscription_sharing_unsupported_capability` (400) → "Recurso não suportado pelo plano: <error.param>"
+  - `subscription_sharing_invalid_user` (401) → sessão expirada (kind="sign_in")
+  - corpo `{"detail": "..."}` antes do stream → "O ChatGPT recusou o pedido: <detail>"
+  - outros → "O ChatGPT respondeu com erro <status>: <mensagem>"
+- `list_models`: `GET https://api.openai.com/v1/models` com o token; resposta tem `models`
+  com `slug`, `display_name`, `visibility`; mantém só `visibility == "list"`. Nunca fixar um
+  nome de modelo no código.
+- `test_connection`: `complete(Prompt(instructions=..., user="Responda apenas: OK"))` → "Conexão OK".
+
 ### executor.py
-`execute(key, text, settings, api_key, client=None) -> TextResult | MultiResult | OpenUrlResult`
+`execute(key, text, settings, provider) -> TextResult | MultiResult | OpenUrlResult`
 - Texto vazio/só espaços → `ActionError("Nenhum texto selecionado")`; chave desconhecida →
   `ActionError("Ação desconhecida: <chave>")`.
-- Chaves com `messages_for` → `ai.complete` → `TextResult`.
-- `ai_translate_all` → valida a config uma vez; uma chamada por idioma em paralelo
-  (`ThreadPoolExecutor`), resultado na ordem da lista; falha de um idioma vira
-  `"Erro: <mensagem>"` só naquele item.
+- Chaves com `prompt_for` → `provider.check_ready()` → `provider.complete` → `TextResult`.
+- `ai_translate_all` → `check_ready()` uma vez; uma chamada por idioma em paralelo
+  (`ThreadPoolExecutor(max_workers=4)`), na ordem da lista; falha de um idioma vira
+  `"Erro: <mensagem>"` só naquele item. Se **todos** falharem com `usage_limit` ou `sign_in`,
+  propaga esse `ActionError` (para a UI mostrar o botão certo).
 - Demais → `run_local`.
 
 ### textfilter.py
@@ -182,6 +325,8 @@ class Desktop(Protocol):
     def send_paste(self) -> None: ...  # Ctrl+V via SendInput
     def sleep(self, ms: int) -> None: ...
 ```
+`windows.py` também implementa `DpapiCipher` (`CryptProtectData`/`CryptUnprotectData` via
+ctypes, escopo do usuário) e o registro `HKCU\...\Run` (via `winreg`).
 - `hotkey.parse_hotkey("ctrl+alt+space") -> (modifiers, vk)`: aceita ctrl, alt, shift, win,
   letras, dígitos, F1–F24, space, enter, tab; inválido → `ValueError`. `MOD_NOREPEAT` sempre.
 - `HotkeyListener(QObject)`: `start(hotkey)`, `stop()`, sinal `triggered`, sinal
@@ -209,29 +354,43 @@ acima. Vazio → `ActionError("Nada para substituir")`.
   primeiro item selecionado, setas/Enter/duplo clique, estado vazio
   "Nenhuma ação encontrada para “<busca>”", e sem texto:
   "Nenhum texto selecionado — selecione um texto e aperte o atalho de novo." (não executa).
+- Rodapé: com o provedor ChatGPT conectado, "Usando plano do ChatGPT · Gerenciar uso"
+  (link para `https://chatgpt.com/settings/usage`), exigência das diretrizes da OpenAI; com o
+  provedor compatível, "IA: <modelo>".
 - Executando: item mostra "Pensando…" (IA) ou "Executando…" e ignora novos cliques.
-- Recebe por injeção: `actions`, `run(key, text) -> Future/Worker`, `copy(text)`,
-  `replace(text)`, `open_url(url)`, `open_settings()` — para testar sem Windows nem rede.
+- Recebe por injeção: `actions`, `run(key, text)`, `copy(text)`, `replace(text)`,
+  `open_url(url)`, `open_settings()`, `footer_text` — para testar sem Windows nem rede.
 
 ### ui/result_view.py
 - `TextResult`: título (nome da ação), texto em `QPlainTextEdit` somente leitura, botões
-  **Copiar** (vira "Copiado" por 1,5 s), **Substituir**, **Voltar**; `Ctrl+C` com nada
-  selecionado copia tudo, `Ctrl+Enter` substitui, `Backspace` volta.
+  **Copiar** (vira "Copiado" por 1,5 s), **Substituir**, **Voltar**; `Ctrl+Enter` substitui,
+  `Backspace` volta.
 - `MultiResult`: um bloco por item (label em negrito, texto, Copiar), Voltar no fim, sem
   Substituir.
-- Erro: "Não foi possível executar: <erro>"; se o erro for "Configure a IA em
-  Configurações", botão "Abrir configurações".
+- Erro: mostra a mensagem do `ActionError`; botão conforme `kind`:
+  `not_configured` → "Abrir configurações"; `sign_in` → "Entrar com o ChatGPT" (abre as
+  configurações); `usage_limit` → **"Gerenciar uso"** como ação principal (abre
+  `https://chatgpt.com/settings/usage`). A paleta continua aberta.
 
 ### ui/settings_window.py
-Campos: Endereço da API, Modelo, Chave da API (senha com mostrar/ocultar), Idiomas para
-tradução (lista + adicionar/remover; sem vazio nem repetido ignorando maiúsculas), Atalho
-(validado com `parse_hotkey`), Iniciar com o Windows. Botões Testar conexão
-("Testando…" → resultado em verde ou erro em vermelho, rodando no `QThreadPool`), Salvar,
-Cancelar. Salvar grava o JSON, a chave no keyring e re-registra o atalho.
-Com `GRIFO_AI_API_KEY` definida, o campo Chave da API fica desabilitado e mostra
-"Usando a variável de ambiente GRIFO_AI_API_KEY"; Salvar não mexe no keyring.
-Iniciar com o Windows: valor `Grifo` em `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
-(via `winreg`, atrás do `Desktop`/módulo do Windows).
+- **Provedor de IA**: opção "ChatGPT (usa o seu plano)" ou "API compatível com OpenAI".
+- Seção ChatGPT:
+  - Desconectado: botão **"Continue with ChatGPT"** (texto do botão conforme as diretrizes
+    da OpenAI) → `Worker` roda `chatgpt_auth.sign_in(...)` abrindo o navegador; enquanto
+    espera, "Aguardando o login no navegador…" e botão Cancelar.
+  - Conectado: "Conectado como <email>", lista de modelos (`list_models`, carregada ao
+    conectar e no botão Atualizar), link "Gerenciar uso", botão "Sair" (revoga e apaga).
+  - No primeiro login com o plano, abre `ChatGPTWelcome` (uma vez só,
+    `chatgpt_welcome_shown`): título "Você está usando seu plano do ChatGPT", texto "Os pedidos
+    do Grifo usam o seu plano do ChatGPT. Você pode limitar ou acompanhar esse uso nas
+    configurações do ChatGPT.", botões "Entendi" e "Gerenciar uso".
+- Seção API compatível: Endereço da API, Modelo, Chave da API (senha com mostrar/ocultar).
+  Com `GRIFO_AI_API_KEY` definida, o campo da chave fica desabilitado com o texto "Usando a
+  variável de ambiente GRIFO_AI_API_KEY" e Salvar não grava chave.
+- Comum: Idiomas para tradução (adicionar/remover; sem vazio nem repetido ignorando
+  maiúsculas), Atalho (validado com `parse_hotkey`), Iniciar com o Windows, Testar conexão
+  (do provedor selecionado), Salvar, Cancelar. Salvar grava o JSON, a chave no `SecretStore`
+  e re-registra o atalho.
 
 ### ui/tray.py e app.py
 Bandeja com ícone, tooltip "Grifo — Ctrl+Alt+Espaço", menu "Abrir paleta", "Configurações",
@@ -246,24 +405,33 @@ Bandeja com ícone, tooltip "Grifo — Ctrl+Alt+Espaço", menu "Abrir paleta", "
 | PySide6 | Tkinter, Flet, PyQt6 | Qt é o mesmo do Crow Translate, tem bandeja e janelas sem borda; LGPL (PyQt é GPL/comercial) |
 | ctypes direto na Win32 | pynput, keyboard, pywin32 | Sem dependência extra; `RegisterHotKey` não precisa de hook global de teclado |
 | Captura por Ctrl+C simulado | UI Automation | Funciona em quase todo programa; a área de transferência é restaurada |
-| IA no formato OpenAI chat completions | Anthropic, Gemini nativos | Um formato cobre OpenAI, OpenRouter, Ollama, LM Studio e outros |
-| Sem streaming | Streaming | Trechos curtos; fica para depois |
-| Chave pela variável `GRIFO_AI_API_KEY`, com o keyring como alternativa | Só keyring; chave no JSON | A variável é prática para quem já guarda chaves assim; o keyring permite digitar a chave no app sem deixá-la em texto puro no disco |
-| Protocol `Desktop` com fake nos testes | Testar só no Windows | Testes rodam no WSL e no CI Linux |
+| ChatGPT (plano) como provedor padrão | Só chave de API | O Bruno já paga o ChatGPT; a OpenAI permite oficialmente apps open-source usarem o plano (DevDay 2026) |
+| Manter o provedor compatível com OpenAI | Só ChatGPT | Permite Ollama/LM Studio (local, grátis) e chave de API quando o plano acabar |
+| Dois provedores atrás de um `Provider` | Um cliente com `if` | Executor e UI não sabem qual provedor é; cada um é testado isolado |
+| Streaming no ChatGPT, sem streaming no compatível | Streaming nos dois | O ChatGPT exige `stream: true`; no compatível, trechos curtos não precisam |
+| Segredos em arquivo DPAPI | Gerenciador de Credenciais (keyring); JSON | Tokens JWT passam do limite de 2.560 bytes do Gerenciador; DPAPI é a mesma proteção, sem limite e sem dependência |
+| Chave da API também por `GRIFO_AI_API_KEY` | Só digitada no app | Prático para quem já guarda chaves em variáveis |
+| Protocol `Desktop` e `httpx.Client` injetados | Testar só no Windows | Testes rodam no WSL e em CI Linux, sem rede |
 | PyInstaller `--onedir` | Nuitka, `--onefile` | Build simples e abre mais rápido que onefile |
 
 ## Riscos
+- "Sign in with ChatGPT" ainda é **preview** → endpoints e regras podem mudar; tudo isolado em
+  `providers/chatgpt*.py`, com o provedor compatível como alternativa.
+- Significado de `earliest_refresh_at` não está documentado → ignorado nesta versão; refresh
+  2 min antes de expirar.
+- Limite semanal por app e janela de 5 h compartilhada (Plus) → erro `usage_limit` com
+  "Gerenciar uso"; o Bruno pode trocar para o provedor compatível.
+- Porta 1455 ocupada → usa outra porta livre (só a porta pode variar no `redirect_uri`).
+- Login aberto num navegador que não volta para o Grifo → timeout de 5 min e botão Cancelar.
 - Ctrl+C simulado com Ctrl/Alt ainda pressionados vira outro atalho → esperar os
   modificadores serem soltos (até 500 ms) antes de enviar.
 - Programa que não copia nada (ou demora) → timeout de 400 ms e texto vazio, nunca trava.
 - Programas que rodam como administrador não recebem `SendInput` de um processo comum → a
   paleta abre sem texto; documentado no README.
-- Atalho ocupado por outro programa → `RegisterHotKey` falha → aviso na bandeja e o atalho
-  pode ser trocado nas configurações.
+- Atalho ocupado por outro programa → `RegisterHotKey` falha → aviso na bandeja.
 - Antivírus às vezes marca executáveis do PyInstaller → build `--onedir`, sem UPX.
-- Modelos devolvem aspas/markdown → mensagem de sistema pede só o texto; `strip()`.
-- A IA é um serviço pago → nenhum teste usa rede (`httpx.MockTransport`); nenhuma chave no repo.
+- Modelos devolvem aspas/markdown → `instructions` pede só o texto; `strip()`.
 
 ## Ordem das tarefas
-Ver `tasks.md`. T1 → T2 → T3 → T4 → T5 → T6 → T7 → T8 → T9 → T10 → T11, com T2–T5 (núcleo
-sem interface) podendo ser feitas antes de qualquer UI.
+Ver `tasks.md`. Núcleo sem interface primeiro (T2–T8), depois Windows (T9), interface
+(T10–T13) e empacotamento (T14).

@@ -14,16 +14,23 @@ resultado pode ser copiado ou colado direto no lugar da seleção.
 - Paletas de comando (VS Code, Raycast, PowerToys Run).
 
 ## Stack
-Python 3.12 · PySide6 (Qt 6) · httpx · keyring · uv · pytest + pytest-qt · ruff · PyInstaller.
+Python 3.12 · PySide6 (Qt 6) · httpx · uv · pytest + pytest-qt · ruff · PyInstaller.
 
-As ações de IA usam qualquer API compatível com a OpenAI (OpenAI, OpenRouter, Ollama,
-LM Studio…), configurada no próprio app. A chave vem da variável de ambiente
-`GRIFO_AI_API_KEY` ou, se ela não existir, da chave digitada nas configurações (guardada no
-Gerenciador de Credenciais do Windows, nunca no `config.json`):
+### IA
+- **ChatGPT (padrão):** em Configurações, clique em **Continue with ChatGPT** e entre com a
+  sua conta. O Grifo usa o uso incluído no seu plano (recurso oficial
+  [Sign in with ChatGPT](https://developers.openai.com/siwc) para apps open-source), sem
+  chave de API. Acompanhe ou limite o uso em
+  [chatgpt.com/settings/usage](https://chatgpt.com/settings/usage).
+- **API compatível com OpenAI:** OpenAI com chave, OpenRouter, Ollama, LM Studio… A chave vem
+  da variável `GRIFO_AI_API_KEY` ou da que você digitar nas configurações.
 
 ```powershell
 setx GRIFO_AI_API_KEY "sua-chave"
 ```
+
+Tokens e chaves ficam num arquivo cifrado pela DPAPI do Windows (só o seu usuário do Windows
+consegue ler), nunca no `config.json`.
 
 ## Desenvolvimento
 ```bash
