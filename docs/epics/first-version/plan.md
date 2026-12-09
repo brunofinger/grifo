@@ -106,6 +106,10 @@ Golden rules:
 ## Modules
 
 ### adapters/storage/config.py
+`ext_agent_host_id` is `urn:uuid:<uuid4>`, generated once (OpenAI rejects a bare UUID with
+400 `invalid_authorize_request`); a bare UUID saved by an older version is upgraded on load,
+keeping the same UUID.
+
 ```python
 @dataclass
 class Settings:

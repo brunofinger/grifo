@@ -142,11 +142,42 @@ def _read(path: Path) -> dict[str, Any]:
     return data
 
 
+HOST_ID_PREFIX = "urn:uuid:"
+
+
+def new_host_id() -> str:
+    """Generate an `ext_agent_host_id` in the form OpenAI's sign-in accepts.
+
+    Returns:
+        `urn:uuid:<random UUID>`. A bare UUID is rejected by the authorize endpoint
+        (400 `invalid_authorize_request`, param `ext_agent_host_id`).
+    """
+    return f"{HOST_ID_PREFIX}{uuid.uuid4()}"
+
+
+def _upgraded_host_id(value: str) -> str:
+    """Add the `urn:uuid:` prefix to a bare UUID saved by older versions.
+
+    Args:
+        value: The saved host ID.
+
+    Returns:
+        `urn:uuid:<same UUID>` for a bare UUID; anything else unchanged.
+    """
+    if not value or value.startswith(HOST_ID_PREFIX):
+        return value
+    try:
+        return f"{HOST_ID_PREFIX}{uuid.UUID(value)}"
+    except ValueError:
+        return value
+
+
 def load(path: Path | None = None) -> Settings:
     """Read the settings; a missing or invalid file gives the defaults.
 
     On the first run, generates `ext_agent_host_id` and saves right away so it never
-    changes.
+    changes. A bare UUID saved by an older version gets the `urn:uuid:` prefix (same
+    UUID) and is saved again.
 
     Args:
         path: File path; defaults to `config_path()`.
@@ -156,8 +187,9 @@ def load(path: Path | None = None) -> Settings:
     """
     path = path or config_path()
     s = _from_dict(_read(path))
-    if not s.ext_agent_host_id:
-        s.ext_agent_host_id = str(uuid.uuid4())
+    upgraded = _upgraded_host_id(s.ext_agent_host_id)
+    if not s.ext_agent_host_id or upgraded != s.ext_agent_host_id:
+        s.ext_agent_host_id = upgraded or new_host_id()
         try:
             save(s, path)
         except OSError as exc:

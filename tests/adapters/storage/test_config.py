@@ -26,7 +26,31 @@ def test_load_missing_file_returns_defaults(path):
     assert s.languages == ["English", "Spanish", "Portuguese (Brazil)"]
     assert s.hotkey == "ctrl+alt+space"
     assert s.start_with_windows is False
-    assert uuid.UUID(s.ext_agent_host_id).version == 4
+    assert s.ext_agent_host_id.startswith("urn:uuid:")
+    assert uuid.UUID(s.ext_agent_host_id.removeprefix("urn:uuid:")).version == 4
+
+
+def test_bug_host_id_uses_the_urn_uuid_format(path):
+    # OpenAI's authorize endpoint rejects a bare UUID as ext_agent_host_id with
+    # 400 invalid_authorize_request (param ext_agent_host_id); the documented form is
+    # "urn:uuid:<uuid>". Before the fix, Grifo generated a bare UUID and sign-in failed.
+    host_id = config.load(path).ext_agent_host_id
+    assert host_id.startswith("urn:uuid:")
+    assert str(uuid.UUID(host_id.removeprefix("urn:uuid:"))) == host_id.removeprefix("urn:uuid:")
+
+
+def test_bug_saved_bare_uuid_host_id_is_upgraded_and_saved(path):
+    # Installs made before the fix saved a bare UUID; keep the same UUID, add the prefix.
+    bare = "d0072124-00fd-4fbd-97d4-0c4c81373cf7"
+    config.save(Settings(ext_agent_host_id=bare), path)
+    assert config.load(path).ext_agent_host_id == f"urn:uuid:{bare}"
+    assert json.loads(path.read_text(encoding="utf-8"))["ext_agent_host_id"] == f"urn:uuid:{bare}"
+
+
+@pytest.mark.parametrize("host_id", ["urn:uuid:abc", "custom-host"])
+def test_other_host_ids_are_kept(path, host_id):
+    config.save(Settings(ext_agent_host_id=host_id), path)
+    assert config.load(path).ext_agent_host_id == host_id
 
 
 def test_host_id_is_stable_across_loads(path):
