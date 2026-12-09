@@ -1,0 +1,176 @@
+# Tasks — custom actions, favorites and action shortcuts
+
+Same rules as [`../first-version/tasks.md`](../first-version/tasks.md): Google docstrings
+everywhere, unit tests for all new code, a `test_bug_<short_description>` regression test
+for every bug (in the same commit as the fix), no network / real keyboard / real clipboard
+in tests. Always run `uv run pytest`, `uv run ruff check .` and
+`uv run ruff format --check .`; tasks that touch `adapters/windows/` also run
+`scripts/test-windows.ps1` on Windows. All first-version tests keep passing.
+
+## T0 — Crash at test exit  ·  [ ]
+`uv run pytest` passes but prints `malloc(): unaligned tcache chunk detected` while the
+interpreter shuts down (memory corruption in Qt teardown).
+- Acceptance:
+  - Find the test (or fixture) that causes it (bisect with `-p no:randomly`, `-x`, or by
+    directory) and write down the cause in the commit message.
+  - Regression test `test_bug_qt_teardown_corrupts_memory` (e.g. runs the guilty part in a
+    subprocess and asserts a clean exit code and no `malloc()` in stderr).
+  - `uv run pytest` ends with no `malloc()` message, 5 runs in a row.
+
+## T1 — Custom actions in the core (`core/actions.py`, `core/catalog.py`, `core/prompts.py`, `core/executor.py`)  ·  [ ]
+- Acceptance:
+  - `Action` has `icon` defaulting to `""`; every existing call still works unchanged.
+  - `CustomAction("custom:ab12cd34", "Bullets", "As a list", "Turn the text below into a
+    bulleted list").to_action()` → `Action(key="custom:ab12cd34", kind=Kind.AI,
+    icon="sparkles", …)`.
+  - `all_actions(["English", "Spanish"], [c1, c2])`: starts like `default_actions`, has `c1`
+    then `c2` right after the last built-in AI action and before `uppercase`.
+  - `all_actions([...], [])` equals `default_actions([...])`.
+  - `prompt_for("custom:ab12cd34", "hi", {c.id: c})` → `Prompt` with the shared
+    `INSTRUCTIONS` and `user == 'Turn the text below into a bulleted list\n"""\nhi\n"""'`.
+  - `prompt_for("custom:missing", "hi", {})` and `prompt_for("custom:x", "hi")` → `None`.
+  - `execute("custom:ab12cd34", "hi", [], fake, custom={...})` → `TextResult` with the fake's
+    answer, one `complete` call; an unknown custom key → `ActionError("Unknown action:
+    custom:missing")`.
+  - `known_keys(all_actions(...))` contains every key in the list.
+
+## T2 — Settings fields (`adapters/storage/config.py`)  ·  [ ]
+- Acceptance:
+  - A first-version `config.json` (no new keys) loads with `custom_actions == []`,
+    `favorites == []`, `action_hotkeys == {}` and every old value unchanged.
+  - `save()` + `load()` round-trips custom actions (accents in UTF-8), favorites in order and
+    action hotkeys with `then`.
+  - Bad items are dropped without an exception: a custom action without `name` or
+    `instructions`, with an `id` not starting with `custom:`, or a repeated `id` (first
+    wins); a non-string favorite; a hotkey entry that is not an object or has an empty
+    `hotkey`.
+  - An unknown `icon` becomes `"sparkles"`; `then: "xyz"` becomes `"show"`; favorites lose
+    duplicates and keep order; long fields are cut to 60 / 120 / 4,000 characters.
+  - Favorites and hotkeys pointing to unknown keys are kept on load.
+
+## T3 — Palette list with favorites (`core/textfilter.py`)  ·  [ ]
+- Acceptance:
+  - `palette_actions(actions, [], "")` → all actions in order.
+  - `palette_actions(actions, ["ai_translate:English", "ai_fix"], "")` → exactly those two,
+    English first.
+  - Favorites that are not in `actions` are ignored; if none is left → all actions.
+  - `palette_actions(actions, ["ai_fix"], "upper")` → `[Uppercase]` (search ignores
+    favorites); `"úpper"` gives the same.
+
+## T4 — Shortcut bindings (`core/shortcuts.py`, `adapters/windows/hotkey.py`)  ·  [ ]
+- Acceptance:
+  - `bindings(settings)` → `{"palette": "ctrl+alt+space", "action:ai_fix": "ctrl+shift+k"}`
+    for a settings object with that action hotkey; actions without a hotkey are absent.
+  - `conflicts({"palette": "ctrl+alt+space", "action:ai_fix": "Alt+Ctrl+Space"},
+    parse_hotkey)` reports both ids, each pointing to the other.
+  - Different shortcuts → `{}`; invalid text is skipped by `conflicts` (not raised).
+  - `format_hotkey("ctrl+shift+k") == "Ctrl+Shift+K"`, `format_hotkey("alt+f12") ==
+    "Alt+F12"`, `format_hotkey("ctrl+alt+space") == "Ctrl+Alt+Space"`; invalid →
+    `ValueError`.
+  - `core/shortcuts.py` imports nothing from `adapters` (architecture test).
+
+## T5 — Settings in tabs (`ui/settings/window.py`)  ·  [ ]
+Pure reorganization: no new behavior.
+- Acceptance:
+  - The window has a `QTabWidget` with tabs "General", "AI" and "Actions" (the last one empty
+    for now) and Save/Cancel outside the tabs.
+  - Every T12 test passes without changes to what it asserts (widget attributes keep their
+    names; only tests that need a tab to be visible may switch to it first).
+  - `show_hotkey_problem(message)` switches to the tab that shows the shortcut.
+  - Manual: screenshots of the three tabs, light and dark, approved by the user.
+
+## T6 — Actions tab: list and favorites (`ui/settings/actions_tab.py`, `services/settings_service.py`)  ·  [ ]
+- Acceptance (pytest-qt):
+  - The tab lists every action of `all_actions(draft.languages, draft.custom_actions)` with
+    its icon, name and the "AI" tag on AI actions.
+  - Adding the language "French" in General shows "Translate to French" in the tab without
+    saving.
+  - Clicking a star toggles it; the "Favorites order" list shows the starred actions; Up/Down
+    reorder it; `draft().favorites` follows that order.
+  - With no favorites, the order list is hidden and the text "No favorites: the palette
+    shows every action" is shown.
+  - `SettingsService.save` prunes favorites whose key is not in the actions of the saved
+    settings (e.g. a removed language) and keeps the rest in order.
+
+## T7 — Custom action editor (`ui/settings/action_dialog.py`, `ui/icon.py`, `services/settings_service.py`)  ·  [ ]
+- Acceptance (pytest-qt):
+  - **New action** opens the dialog with empty fields; Save is disabled until Name and
+    Instruction are non-blank.
+  - The Icon combo lists `available_icons()` (every `.svg` in `ui/assets/icons`), with
+    "sparkles" selected by default.
+  - Saving adds a row to the Actions tab; `draft().custom_actions` has the new action with
+    an id matching `^custom:[0-9a-f]{8}$`.
+  - `new_custom_action` with a generator that clashes once retries and returns a different
+    id.
+  - Edit on a custom row opens the dialog filled in; saving changes name/instruction and
+    keeps the id.
+  - Delete asks "Delete “Bullets”?"; confirming removes the row, its star and its shortcut
+    from the draft; cancelling changes nothing.
+  - Built-in rows have no Edit/Delete.
+  - `icon_name(action)` returns `action.icon` when it is set and exists, otherwise the
+    first-version key map (translations → "language").
+
+## T8 — Action shortcuts in Settings (`ui/settings/actions_tab.py`, `services/settings_service.py`)  ·  [ ]
+- Acceptance (pytest-qt):
+  - Each row has a shortcut field and a "Then" combo (Show result / Replace selection,
+    default Show result) that is enabled only when there is a shortcut.
+  - Entering Ctrl+Shift+K on Fix text puts `{"ai_fix": ActionHotkey("ctrl+shift+k",
+    "show")}` in `draft().action_hotkeys`; the clear button removes it.
+  - A shortcut `parse_hotkey` rejects → row shows "Invalid shortcut" and Save is disabled.
+  - The same shortcut on two actions, or equal to the palette shortcut (even written in
+    another order) → both rows show "Already used by <other name>" (or "Already used by the
+    palette") and Save is disabled; fixing one re-enables Save.
+  - `SettingsService.hotkey_problems(draft)` returns the same messages (unit test without
+    Qt).
+  - `SettingsService.save` raises `ActionError` for a conflict that slipped past the window
+    and prunes hotkeys of unknown keys.
+  - The tab shows the help text "Global shortcuts work in every program and override that
+    program's own shortcut."
+
+## T9 — Palette: favorites, Ctrl+D and run now (`ui/palette/window.py`, `services/palette_service.py`)  ·  [ ]
+- Acceptance (pytest-qt):
+  - With favorites `["ai_translate:English", "ai_fix"]`, the list shows those two in that
+    order and the hint "Favorites · type to search all actions"; with none, no hint and all
+    actions (all T10/T11 first-version tests unchanged).
+  - Typing "upper" shows Uppercase; clearing the search returns to the favorites.
+  - Favorite rows show a star.
+  - Ctrl+D on the selected row calls `toggle_favorite(key)` and refreshes the list from its
+    return value; the selection stays on the same action if it is still visible.
+  - `PaletteService.toggle_favorite("ai_summarize")` adds it at the end and saves; calling it
+    again removes it.
+  - `PaletteService.actions()` includes the custom actions; `run("custom:…", text)` reaches
+    the provider with the custom instruction.
+  - `run_now("ai_fix")` without auto-replace: the list is hidden, the row shows
+    "Thinking…", then the result view with Copy/Replace/Back.
+  - `run_now("ai_fix", auto_replace=True)` with a `TextResult` calls `replace` once and
+    closes; with an error, the error view stays open with its button; with a `MultiResult`
+    the results are shown; with `OpenUrlResult` the URL opens and the palette closes.
+  - `run_now` with no selected text shows "No text selected — …" and does not call `run`.
+
+## T10 — Several global shortcuts and wiring (`adapters/windows/win32.py`, `adapters/replace.py`, `app.py`)  ·  [ ]
+- Acceptance:
+  - `GrifoApp.start()` calls `listener.start({"palette": …, "action:ai_fix": …})` with every
+    binding from the settings (fake listener).
+  - The fake listener triggering `"palette"` opens the palette as today; triggering
+    `"action:ai_fix"` captures the selection and opens the palette in `run_now("ai_fix")`
+    with `auto_replace` matching the saved `then`.
+  - Saving settings re-registers the whole set once.
+  - `hotkey_failed("action:ai_fix", msg)` → tray message containing "Ctrl+Shift+K" and "Fix
+    text", and Settings opens on the Actions tab with the row's problem shown; the palette
+    shortcut failing still opens the General tab (first-version test unchanged).
+  - `replace_with` waits for `modifiers_down()` to be false (up to 500 ms) before
+    `send_paste`; the first-version call-order test is updated for the extra checks only.
+  - On Windows (`scripts/test-windows.ps1`): two bindings register at once; a posted
+    `WM_HOTKEY` with the second id calls `on_triggered` with its binding id; one taken
+    binding calls `on_failed` for it alone while the other still triggers; `stop` unregisters
+    everything.
+  - Manual on Windows: Ctrl+Shift+K with Replace selection fixes the text in Notepad; the
+    palette shortcut keeps working at the same time.
+
+## T11 — Docs, build and end-to-end check  ·  [ ]
+- Acceptance:
+  - README: short sections "Custom actions", "Favorites" and "Action shortcuts", and the
+    status line mentions this epic.
+  - `CLAUDE.md` "Planning" points to this epic as the current one.
+  - `scripts/build-windows.ps1` builds; the brief's "How to test at the end" script passes on
+    Windows (user's manual check).
