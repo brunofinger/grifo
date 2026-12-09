@@ -22,7 +22,7 @@ de transferência reais.
     `ai_provider: "xyz"` vira `"chatgpt"`.
   - O JSON salvo não tem nenhum campo de chave ou token.
 
-## T3 — Cofre de segredos (`vault.py`)  ·  [ ]
+## T3 — Cofre de segredos (`vault.py`)  ·  [x]
 - Aceite (cipher falso reversível, pasta temporária):
   - `set_api_key("k")` → `get_api_key()` devolve `"k"`; o texto `k`/tokens não aparecem em
     claro no `vault.bin`; `set_api_key("")` apaga.
