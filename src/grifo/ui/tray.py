@@ -1,0 +1,76 @@
+"""Tray icon: the app's only permanent presence, with its menu."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from PySide6.QtWidgets import QMenu, QSystemTrayIcon
+
+from grifo.ui.icon import app_icon
+
+
+def pretty_hotkey(hotkey: str) -> str:
+    """Write a shortcut the way Windows shows it.
+
+    Args:
+        hotkey: Shortcut text, e.g. `ctrl+alt+space`.
+
+    Returns:
+        E.g. `Ctrl+Alt+Space`; F-keys in capitals (`F12`).
+    """
+    parts = [p.strip() for p in hotkey.split("+")]
+    return "+".join(
+        p.upper() if len(p) <= 3 and p[:1] in "fF" and p[1:].isdigit() else p.capitalize()
+        for p in parts
+    )
+
+
+class Tray(QSystemTrayIcon):
+    """Tray icon with "Open palette", "Settings" and "Quit".
+
+    Attributes:
+        menu: The context menu.
+    """
+
+    def __init__(
+        self,
+        hotkey: str,
+        on_open: Callable[[], None],
+        on_settings: Callable[[], None],
+        on_quit: Callable[[], None],
+    ):
+        """Create the tray icon (call `show()` to display it).
+
+        Args:
+            hotkey: The current shortcut, for the tooltip.
+            on_open: Opens the palette.
+            on_settings: Opens the settings.
+            on_quit: Quits Grifo.
+        """
+        super().__init__(app_icon())
+        self.menu = QMenu()
+        self.menu.addAction("Open palette", on_open)
+        self.menu.addAction("Settings", on_settings)
+        self.menu.addSeparator()
+        self.menu.addAction("Quit", on_quit)
+        self.setContextMenu(self.menu)
+        self.set_hotkey(hotkey)
+        self.activated.connect(
+            lambda reason: on_open() if reason == QSystemTrayIcon.ActivationReason.Trigger else None
+        )
+
+    def set_hotkey(self, hotkey: str) -> None:
+        """Update the tooltip with the shortcut.
+
+        Args:
+            hotkey: Shortcut text.
+        """
+        self.setToolTip(f"Grifo — {pretty_hotkey(hotkey)}")
+
+    def notify(self, message: str) -> None:
+        """Show a balloon message from the tray.
+
+        Args:
+            message: The text.
+        """
+        self.showMessage("Grifo", message, QSystemTrayIcon.MessageIcon.Warning)

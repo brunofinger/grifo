@@ -209,7 +209,7 @@ keyboard and clipboard.
     provider.
   - Save calls `save()` with the new values.
 
-## T13 — Tray, global shortcut and app (`ui/tray.py`, `adapters/windows/hotkey.py`, `app.py`)  ·  [ ]
+## T13 — Tray, global shortcut and app (`ui/tray.py`, `adapters/windows/hotkey.py`, `app.py`)  ·  [x]
 - Acceptance:
   - The tray menu has "Open palette", "Settings", "Quit" (pytest-qt).
   - The listener's `triggered` signal calls `capture_selection` and opens the palette with

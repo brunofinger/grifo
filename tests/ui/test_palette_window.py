@@ -1,4 +1,5 @@
 import threading
+import types
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt
@@ -245,7 +246,9 @@ def test_closes_when_it_loses_focus(make):
 def test_show_near_cursor(make, monkeypatch):
     w = make()
     w.hide()
-    monkeypatch.setattr("grifo.ui.palette.window.QCursor.pos", lambda: QPoint(10, 10))
+    # Swap the module's QCursor, never patch the Qt class itself (unsafe with Shiboken).
+    fake_cursor = types.SimpleNamespace(pos=lambda: QPoint(10, 10))
+    monkeypatch.setattr("grifo.ui.palette.window.QCursor", fake_cursor)
     w.show_near_cursor()
     area = QGuiApplication.primaryScreen().availableGeometry()
     assert w.isVisible()

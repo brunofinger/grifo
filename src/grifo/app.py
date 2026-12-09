@@ -1,31 +1,397 @@
-"""Grifo entry point."""
+"""Grifo entry point and composition root: builds the services, windows and Windows hooks."""
+
+from __future__ import annotations
 
 import argparse
+import logging
+import logging.handlers
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+import httpx
+from PySide6.QtCore import QObject, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QGuiApplication
+from PySide6.QtWidgets import QApplication
 
 from grifo import __version__
+from grifo.adapters.selection import capture_selection
+from grifo.adapters.storage import config
+from grifo.adapters.storage.config import Settings
+from grifo.adapters.storage.vault import SecretStore
+from grifo.core.ports import Desktop
+from grifo.services.palette_service import PaletteService
+from grifo.services.settings_service import SettingsService
+from grifo.services.single_instance import SingleInstance
+from grifo.ui.icon import app_icon
+from grifo.ui.palette.window import PaletteWindow
+from grifo.ui.settings.window import SettingsWindow
+from grifo.ui.tray import Tray
+
+log = logging.getLogger(__name__)
+
+NOT_WINDOWS = 'Grifo runs on Windows. To try the palette here, use: grifo --demo "some text"'
+
+
+class Listener(Protocol):
+    """The global shortcut listener (`win32.HotkeyListener` on Windows)."""
+
+    def start(self, hotkey: str) -> bool:
+        """Register the shortcut.
+
+        Args:
+            hotkey: Shortcut text.
+
+        Returns:
+            Whether it was registered.
+        """
+        ...
+
+    def stop(self) -> None:
+        """Unregister the shortcut."""
+        ...
+
+
+ListenerFactory = Callable[[Callable[[], None], Callable[[str], None]], Listener]
+
+
+@dataclass
+class WindowsParts:
+    """The pieces that only exist on Windows.
+
+    Attributes:
+        desktop: Real clipboard and keyboard.
+        listener_factory: Builds the shortcut listener from its two callbacks.
+        autostart: Turns "Start with Windows" on or off.
+    """
+
+    desktop: Desktop
+    listener_factory: ListenerFactory
+    autostart: Callable[[bool], None]
+
+
+def autostart_command(frozen: bool, executable: str) -> str:
+    """Build the command line that starts Grifo at sign-in.
+
+    Args:
+        frozen: Whether this is the packaged `.exe` (`sys.frozen`).
+        executable: `sys.executable`.
+
+    Returns:
+        The quoted `.exe` path, or the Python interpreter with `-m grifo` when running from
+        source.
+    """
+    return f'"{executable}"' if frozen else f'"{executable}" -m grifo'
+
+
+def windows_parts() -> WindowsParts:
+    """Load the Windows implementations (import only on Windows).
+
+    Returns:
+        The desktop, the listener factory and the autostart switch.
+    """
+    from grifo.adapters.windows import win32
+
+    command = autostart_command(bool(getattr(sys, "frozen", False)), sys.executable)
+    return WindowsParts(
+        desktop=win32.Win32Desktop(),
+        listener_factory=win32.HotkeyListener,
+        autostart=lambda enabled: win32.set_autostart(enabled, command),
+    )
+
+
+def open_url(url: str) -> None:
+    """Open an address in the default browser.
+
+    Args:
+        url: The address.
+    """
+    QDesktopServices.openUrl(QUrl(url))
+
+
+def copy_text(text: str) -> None:
+    """Put text on the clipboard through Qt.
+
+    Args:
+        text: The text.
+    """
+    QGuiApplication.clipboard().setText(text)
+
+
+class GrifoApp(QObject):
+    """Everything that runs while Grifo is in the tray.
+
+    The shortcut listener calls back on its own thread; its callbacks only emit these
+    signals, which Qt delivers on the main thread.
+
+    Attributes:
+        hotkey_pressed: Emitted when the user presses the shortcut.
+        hotkey_failed: Emitted with a message when the shortcut cannot be registered.
+        palette: The open palette, if any.
+        settings_window: The settings window, if it was opened.
+    """
+
+    hotkey_pressed = Signal()
+    hotkey_failed = Signal(str)
+
+    def __init__(
+        self,
+        store: SecretStore,
+        client: httpx.Client,
+        *,
+        desktop: Desktop | None = None,
+        listener_factory: ListenerFactory | None = None,
+        autostart: Callable[[bool], None] | None = None,
+        config_file: Path | None = None,
+        open_url: Callable[[str], None] = open_url,
+        copy: Callable[[str], None] = copy_text,
+        quit_app: Callable[[], None] = QApplication.quit,
+    ):
+        """Build the services, the tray and the listener (nothing is shown yet).
+
+        Args:
+            store: Vault.
+            client: Shared HTTP client.
+            desktop: Real clipboard and keyboard; `None` outside Windows.
+            listener_factory: Builds the shortcut listener; `None` disables the shortcut.
+            autostart: Applies "Start with Windows"; `None` outside Windows.
+            config_file: Settings file; defaults to the standard path.
+            open_url: Opens an address in the browser.
+            copy: Puts text on the clipboard.
+            quit_app: Leaves the Qt event loop.
+        """
+        super().__init__()
+        self._desktop = desktop
+        self._autostart = autostart
+        self._open_url = open_url
+        self._copy = copy
+        self._quit_app = quit_app
+        self.settings = SettingsService(store, client, config_file, on_saved=self._apply)
+        self.palette_service = PaletteService(
+            lambda: self.settings.settings, store, desktop, client
+        )
+        self.palette: PaletteWindow | None = None
+        self.settings_window: SettingsWindow | None = None
+        self.tray = Tray(
+            self.settings.settings.hotkey,
+            on_open=self.open_palette_from_tray,
+            on_settings=self.open_settings,
+            on_quit=self.quit,
+        )
+        self.hotkey_pressed.connect(self.on_hotkey)
+        self.hotkey_failed.connect(self.tray.notify)
+        self._listener = (
+            listener_factory(self.hotkey_pressed.emit, self.hotkey_failed.emit)
+            if listener_factory is not None
+            else None
+        )
+
+    def start(self) -> None:
+        """Show the tray icon and register the shortcut."""
+        self.tray.show()
+        if self._listener is not None:
+            self._listener.start(self.settings.settings.hotkey)
+
+    def _apply(self, saved: Settings) -> None:
+        """Apply saved settings: shortcut, tooltip and "Start with Windows".
+
+        Args:
+            saved: The settings just saved.
+        """
+        self.tray.set_hotkey(saved.hotkey)
+        if self._listener is not None:
+            self._listener.start(saved.hotkey)
+        if self._autostart is not None:
+            try:
+                self._autostart(saved.start_with_windows)
+            except OSError as exc:
+                log.warning("Could not change Start with Windows: %s", type(exc).__name__)
+                self.tray.notify("Could not change Start with Windows.")
+
+    def on_hotkey(self) -> None:
+        """Copy the selection of the focused program and open the palette with it."""
+        text = ""
+        if self._desktop is not None:
+            try:
+                text = capture_selection(self._desktop)
+            except OSError as exc:
+                log.warning("Could not read the selection: %s", type(exc).__name__)
+        self.open_palette(text)
+
+    def open_palette_from_tray(self) -> None:
+        """Open the palette from the tray, with the clipboard text (nothing is selected)."""
+        text = ""
+        if self._desktop is not None:
+            try:
+                text = self._desktop.get_clipboard() or ""
+            except OSError:
+                text = ""
+        self.open_palette(text)
+
+    def open_palette(self, text: str) -> PaletteWindow:
+        """Open a new palette for the text (closing any open one).
+
+        Args:
+            text: The selected text.
+
+        Returns:
+            The palette.
+        """
+        if self.palette is not None:
+            self.palette.close()
+        service = self.palette_service
+        self.palette = PaletteWindow(
+            actions=service.actions(),
+            text=text,
+            run=service.run,
+            copy=self._copy,
+            replace=service.replace,
+            open_url=self._open_url,
+            open_settings=self.open_settings,
+            footer_text=service.footer_text(),
+        )
+        self.palette.show_near_cursor()
+        return self.palette
+
+    def open_settings(self) -> SettingsWindow:
+        """Show the settings window, reusing it while it is open.
+
+        Returns:
+            The settings window.
+        """
+        if self.settings_window is None or not self.settings_window.isVisible():
+            self.settings_window = SettingsWindow(self.settings, self._open_url)
+        self.settings_window.show()
+        self.settings_window.raise_()
+        self.settings_window.activateWindow()
+        return self.settings_window
+
+    def quit(self) -> None:
+        """Unregister the shortcut, hide the tray and leave the event loop."""
+        if self._listener is not None:
+            self._listener.stop()
+        self.tray.hide()
+        self._quit_app()
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser.
 
     Returns:
-        The parser with the `--version` option.
+        The parser with the `--version` and `--demo` options.
     """
     parser = argparse.ArgumentParser(
         prog="grifo", description="Quick actions on the selected text."
     )
     parser.add_argument("--version", action="version", version=f"grifo {__version__}")
+    parser.add_argument(
+        "--demo", metavar="TEXT", help="open only the palette with TEXT (works on any system)"
+    )
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def _qt_app() -> QApplication:
+    """Return the Qt application, creating it if needed.
+
+    Returns:
+        The application.
+    """
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setApplicationName("Grifo")
+    app.setWindowIcon(app_icon())
+    return app  # type: ignore[return-value]
+
+
+def _exec(app: QApplication) -> int:
+    """Run the Qt event loop (tests replace this).
+
+    Args:
+        app: The application.
+
+    Returns:
+        The exit code.
+    """
+    return app.exec()
+
+
+def _setup_logging() -> None:
+    """Log to `grifo.log` next to the settings (the `.exe` has no console)."""
+    path = config.config_path().with_name("grifo.log")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handler = logging.handlers.RotatingFileHandler(
+        path, maxBytes=512_000, backupCount=2, encoding="utf-8"
+    )
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
+
+
+def run_demo(text: str) -> int:
+    """Open only the palette with the text; quit when it closes.
+
+    Args:
+        text: The text to act on.
+
+    Returns:
+        The exit code.
+    """
+    app = _qt_app()
+    app.setQuitOnLastWindowClosed(True)
+    with httpx.Client() as client:
+        grifo = GrifoApp(SecretStore(), client)
+        grifo.open_palette(text)
+        return _exec(app)
+
+
+def run_windows(parts: WindowsParts | None = None) -> int:
+    """Run Grifo in the tray with the global shortcut (one instance per user).
+
+    Args:
+        parts: The Windows pieces; defaults to `windows_parts()`.
+
+    Returns:
+        The exit code (0 also when another Grifo is already running).
+    """
+    _setup_logging()
+    app = _qt_app()
+    app.setQuitOnLastWindowClosed(False)
+    holder: list[GrifoApp] = []
+    guard = SingleInstance(lambda: holder[0].open_settings() if holder else None)
+    if not guard.acquire():
+        log.info("Grifo is already running; asked it to show the settings")
+        return 0
+    parts = parts or windows_parts()
+    with httpx.Client() as client:
+        grifo = GrifoApp(
+            SecretStore(),
+            client,
+            desktop=parts.desktop,
+            listener_factory=parts.listener_factory,
+            autostart=parts.autostart,
+        )
+        holder.append(grifo)
+        grifo.start()
+        try:
+            return _exec(app)
+        finally:
+            guard.release()
+
+
+def main(argv: list[str] | None = None, platform: str = sys.platform) -> int:
     """Entry point of the `grifo` command.
 
     Args:
         argv: Command-line arguments; defaults to `sys.argv[1:]`.
+        platform: Value of `sys.platform` (injectable in tests).
 
     Returns:
         The process exit code.
     """
-    build_parser().parse_args(argv)
-    return 0
+    args = build_parser().parse_args(argv)
+    if args.demo is not None:
+        return run_demo(args.demo)
+    if platform != "win32":
+        print(NOT_WINDOWS, file=sys.stderr)
+        return 2
+    return run_windows()

@@ -1,6 +1,7 @@
 """Architecture and documentation rules that apply to all the code in `src/grifo`."""
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -82,3 +83,38 @@ def test_every_module_class_and_function_has_a_docstring(path):
 def test_layers_exist():
     for layer in ("core", "adapters"):
         assert (SRC / layer / "__init__.py").exists()
+
+
+TESTS = Path(__file__).resolve().parent
+# monkeypatch.setattr(QSomething, ...), (module.QSomething, ...) or ("pkg.QSomething.attr", ...)
+_QT_CLASS_PATCH = re.compile(
+    r'monkeypatch\.setattr\(\s*(?:"[\w.]*\.Q[A-Z]\w*\.\w+"|(?:[\w.]+\.)?Q[A-Z]\w*\s*,)'
+)
+
+
+def test_bug_tests_never_monkeypatch_qt_classes():
+    # Patching (and un-patching) methods of Qt/Shiboken classes corrupted memory now and
+    # then ("malloc_consolidate(): unaligned fastbin chunk") and crashed the test run.
+    # Swap the module's reference instead, or inject the behavior.
+    offenders = [
+        f"{path.relative_to(TESTS)}:{n}"
+        for path in TESTS.rglob("*.py")
+        if path.name != "test_architecture.py"  # this file holds the examples
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if _QT_CLASS_PATCH.search(line)
+    ]
+    assert not offenders, f"tests patch Qt classes: {offenders}"
+
+
+@pytest.mark.parametrize(
+    ("line", "bad"),
+    [
+        ('monkeypatch.setattr(QLocalServer, "listen", f)', True),
+        ('monkeypatch.setattr(app.QDesktopServices, "openUrl", f)', True),
+        ('monkeypatch.setattr("grifo.ui.palette.window.QCursor.pos", f)', True),
+        ('monkeypatch.setattr("grifo.ui.palette.window.QCursor", fake)', False),
+        ('monkeypatch.setattr(app, "QDesktopServices", fake)', False),
+    ],
+)
+def test_qt_class_patch_pattern(line, bad):
+    assert bool(_QT_CLASS_PATCH.search(line)) is bad

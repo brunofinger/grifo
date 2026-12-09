@@ -1,7 +1,90 @@
-import pytest
+import functools
+import logging
+import sys
+import threading
+import types
+import uuid
 
-from grifo import __version__
-from grifo.app import main
+import httpx
+import pytest
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from grifo import __version__, app
+from grifo.adapters.storage import config
+from grifo.adapters.storage.vault import PlainCipher, SecretStore
+from grifo.app import GrifoApp, WindowsParts, autostart_command, main
+from grifo.services.single_instance import SingleInstance
+from tests.fakes import FakeDesktop
+
+
+class FakeListener:
+    def __init__(self, on_triggered, on_failed, ok=True):
+        self.on_triggered, self.on_failed, self.ok = on_triggered, on_failed, ok
+        self.started, self.stopped = [], 0
+
+    def start(self, hotkey):
+        self.started.append(hotkey)
+        if not self.ok:
+            self.on_failed(f"Could not register the shortcut {hotkey}.")
+        return self.ok
+
+    def stop(self):
+        self.stopped += 1
+
+
+@pytest.fixture(autouse=True)
+def isolated_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.delenv("GRIFO_AI_API_KEY", raising=False)
+
+
+@pytest.fixture
+def store(tmp_path):
+    return SecretStore(tmp_path / "vault.bin", PlainCipher())
+
+
+@pytest.fixture
+def client():
+    with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404))) as c:
+        yield c
+
+
+@pytest.fixture
+def make(qtbot, store, client, tmp_path):
+    made = []
+
+    def _make(desktop=None, ok=True, autostart=None):
+        holder = {}
+
+        def factory(on_triggered, on_failed):
+            holder["listener"] = FakeListener(on_triggered, on_failed, ok)
+            return holder["listener"]
+
+        grifo = GrifoApp(
+            store,
+            client,
+            desktop=desktop,
+            listener_factory=factory,
+            autostart=autostart,
+            config_file=tmp_path / "settings.json",
+            open_url=lambda url: None,
+            copy=lambda text: None,
+        )
+        grifo.listener = holder["listener"]
+        made.append(grifo)
+        return grifo
+
+    yield _make
+    for grifo in made:
+        if grifo.palette is not None:
+            grifo.palette.close()
+        if grifo.settings_window is not None:
+            grifo.settings_window.close()
+        grifo.tray.hide()
+
+
+# --- command line ------------------------------------------------------------------
 
 
 def test_version(capsys):
@@ -11,5 +94,281 @@ def test_version(capsys):
     assert capsys.readouterr().out.strip() == f"grifo {__version__}"
 
 
-def test_main_without_args_returns_zero():
-    assert main([]) == 0
+def test_without_windows_explains_demo(capsys):
+    assert main([], platform="linux") == 2
+    assert "--demo" in capsys.readouterr().err
+
+
+def test_main_on_windows_runs_the_tray(monkeypatch):
+    monkeypatch.setattr(app, "run_windows", lambda: 7)
+    assert main([], platform="win32") == 7
+
+
+def test_main_demo(monkeypatch):
+    monkeypatch.setattr(app, "run_demo", lambda text: len(text))
+    assert main(["--demo", "hello"]) == 5
+
+
+@pytest.mark.parametrize(
+    ("frozen", "expected"),
+    [(True, '"C:\\Grifo\\Grifo.exe"'), (False, '"C:\\Grifo\\Grifo.exe" -m grifo')],
+)
+def test_autostart_command(frozen, expected):
+    assert autostart_command(frozen, "C:\\Grifo\\Grifo.exe") == expected
+
+
+# --- tray and shortcut ---------------------------------------------------------------
+
+
+def test_start_shows_tray_and_registers_shortcut(make):
+    grifo = make()
+    grifo.start()
+    assert grifo.listener.started == ["ctrl+alt+space"]
+    assert grifo.tray.toolTip() == "Grifo — Ctrl+Alt+Space"
+    texts = [a.text() for a in grifo.tray.menu.actions() if not a.isSeparator()]
+    assert texts == ["Open palette", "Settings", "Quit"]
+
+
+def test_shortcut_captures_selection_and_opens_palette(make, qtbot):
+    desktop = FakeDesktop(clipboard="old", copied="selected words")
+    grifo = make(desktop=desktop)
+    grifo.start()
+    # The real listener calls back on its own thread.
+    threading.Thread(target=grifo.listener.on_triggered).start()
+    qtbot.waitUntil(lambda: grifo.palette is not None and grifo.palette.isVisible())
+    assert grifo.palette.strip.text().startswith("selected words")
+    assert ("send_copy", 0) in desktop.calls
+    assert desktop.clipboard == "old"
+
+
+def test_selection_error_opens_empty_palette(make):
+    desktop = FakeDesktop()
+
+    def broken():
+        raise OSError("busy")
+
+    desktop.get_clipboard = broken
+    grifo = make(desktop=desktop)
+    grifo.on_hotkey()
+    assert grifo.palette.has_text is False
+
+
+def test_shortcut_without_desktop_opens_empty_palette(make):
+    grifo = make()
+    grifo.on_hotkey()
+    assert grifo.palette.has_text is False
+
+
+def test_shortcut_failure_shows_tray_message(make, qtbot):
+    grifo = make(ok=False)
+    messages = []
+    grifo.tray.notify = messages.append
+    grifo.hotkey_failed.disconnect()
+    grifo.hotkey_failed.connect(messages.append)
+    grifo.start()
+    qtbot.waitUntil(lambda: bool(messages))
+    assert "ctrl+alt+space" in messages[0]
+
+
+def test_new_palette_replaces_the_open_one(make):
+    grifo = make()
+    first = grifo.open_palette("one")
+    second = grifo.open_palette("two")
+    assert not first.isVisible() and second.isVisible()
+
+
+def test_tray_open_uses_clipboard_text(make):
+    grifo = make(desktop=FakeDesktop(clipboard="from clipboard"))
+    grifo.open_palette_from_tray()
+    assert grifo.palette.strip.text().startswith("from clipboard")
+
+
+def test_tray_open_without_desktop_or_with_error(make):
+    grifo = make()
+    grifo.open_palette_from_tray()
+    assert grifo.palette.has_text is False
+    desktop = FakeDesktop()
+    desktop.get_clipboard = lambda: (_ for _ in ()).throw(OSError("busy"))
+    grifo = make(desktop=desktop)
+    grifo.open_palette_from_tray()
+    assert grifo.palette.has_text is False
+
+
+def test_tray_open_with_empty_clipboard(make):
+    grifo = make(desktop=FakeDesktop(clipboard=None))
+    grifo.open_palette_from_tray()
+    assert grifo.palette.has_text is False
+
+
+def test_settings_window_is_reused_while_open(make):
+    grifo = make()
+    first = grifo.open_settings()
+    assert grifo.open_settings() is first
+    first.close()
+    assert grifo.open_settings() is not first
+
+
+def test_palette_open_settings(make):
+    grifo = make()
+    palette = grifo.open_palette("x")
+    palette._go_to_settings()
+    assert grifo.settings_window.isVisible() and not palette.isVisible()
+
+
+def test_saving_settings_reapplies_shortcut_and_autostart(make, tmp_path):
+    switches = []
+    grifo = make(autostart=switches.append)
+    grifo.start()
+    new = grifo.settings.settings
+    new.hotkey = "ctrl+shift+g"
+    new.start_with_windows = True
+    grifo.settings.save(new, None)
+    assert grifo.listener.started == ["ctrl+alt+space", "ctrl+shift+g"]
+    assert grifo.tray.toolTip() == "Grifo — Ctrl+Shift+G"
+    assert switches == [True]
+    assert config.load(tmp_path / "settings.json").hotkey == "ctrl+shift+g"
+
+
+def test_autostart_failure_is_reported(make):
+    def broken(enabled):
+        raise PermissionError("registry")
+
+    grifo = make(autostart=broken)
+    messages = []
+    grifo.tray.notify = messages.append
+    grifo.settings.save(grifo.settings.settings, None)
+    assert messages == ["Could not change Start with Windows."]
+
+
+def test_quit_stops_listener(make):
+    quits = []
+    grifo = make()
+    grifo._quit_app = lambda: quits.append(1)
+    grifo.start()
+    grifo.quit()
+    assert grifo.listener.stopped == 1 and quits == [1]
+
+
+def test_app_without_listener(store, client, tmp_path):
+    grifo = GrifoApp(store, client, config_file=tmp_path / "s.json", quit_app=lambda: None)
+    grifo.start()
+    grifo.settings.save(grifo.settings.settings, None)
+    grifo.quit()
+
+
+# --- demo and Windows run --------------------------------------------------------------
+
+
+def test_run_demo_opens_palette(monkeypatch, qapp):
+    seen = {}
+
+    def fake_exec(application):
+        seen["visible"] = [w for w in application.topLevelWidgets() if w.isVisible()]
+        for widget in seen["visible"]:
+            widget.close()
+        return 0
+
+    monkeypatch.setattr(app, "_exec", fake_exec)
+    assert app.run_demo("hello") == 0
+    palettes = [w for w in seen["visible"] if type(w).__name__ == "PaletteWindow"]
+    assert palettes and palettes[0].strip.text().startswith("hello")
+
+
+def fake_parts(listeners):
+    def factory(on_triggered, on_failed):
+        listener = FakeListener(on_triggered, on_failed)
+        listeners.append(listener)
+        return listener
+
+    return WindowsParts(desktop=FakeDesktop(), listener_factory=factory, autostart=lambda e: None)
+
+
+@pytest.fixture
+def unique_guard(monkeypatch):
+    name = f"grifo-test-{uuid.uuid4().hex}"
+    monkeypatch.setattr(app, "SingleInstance", functools.partial(SingleInstance, name=name))
+    return name
+
+
+@pytest.fixture
+def restore_logging():
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    yield
+    for handler in root.handlers:
+        handler.close()
+    root.handlers[:] = handlers
+    root.setLevel(level)
+
+
+def test_run_windows_starts_and_second_run_shows_settings(
+    monkeypatch, qapp, unique_guard, restore_logging, tmp_path
+):
+    listeners = []
+    seen = {}
+
+    def fake_exec(application):
+        # A second Grifo starts: it must give up and make this one show the settings.
+        seen["second"] = SingleInstance(lambda: None, unique_guard).acquire()
+        deadline = 50
+        while deadline and not any(
+            type(w).__name__ == "SettingsWindow" and w.isVisible()
+            for w in application.topLevelWidgets()
+        ):
+            QTest.qWait(20)
+            deadline -= 1
+        seen["settings_shown"] = deadline > 0
+        for widget in application.topLevelWidgets():
+            widget.close()
+        return 0
+
+    monkeypatch.setattr(app, "_exec", fake_exec)
+    assert app.run_windows(fake_parts(listeners)) == 0
+    assert seen == {"second": False, "settings_shown": True}
+    assert listeners[0].started == ["ctrl+alt+space"]
+    assert (tmp_path / "cfg" / "grifo" / "grifo.log").exists()
+
+
+def test_run_windows_exits_when_already_running(monkeypatch, qapp, unique_guard, restore_logging):
+    first = SingleInstance(lambda: None, unique_guard)
+    assert first.acquire()
+    try:
+        monkeypatch.setattr(app, "_exec", lambda application: pytest.fail("must not run"))
+        assert app.run_windows(fake_parts([])) == 0
+    finally:
+        first.release()
+
+
+def test_windows_parts_uses_win32(monkeypatch):
+    fake = types.ModuleType("grifo.adapters.windows.win32")
+    calls = []
+    fake.Win32Desktop = lambda: "desktop"
+    fake.HotkeyListener = "listener-class"
+    fake.set_autostart = lambda enabled, command: calls.append((enabled, command))
+    monkeypatch.setitem(sys.modules, "grifo.adapters.windows.win32", fake)
+    import grifo.adapters.windows as windows_pkg
+
+    monkeypatch.setattr(windows_pkg, "win32", fake, raising=False)
+    parts = app.windows_parts()
+    assert parts.desktop == "desktop" and parts.listener_factory == "listener-class"
+    parts.autostart(True)
+    assert calls == [(True, f'"{sys.executable}" -m grifo')]
+
+
+def test_qt_helpers(monkeypatch, qapp):
+    # Replace the module's reference, never a method of a Qt class: patching Qt
+    # (Shiboken) classes corrupted memory now and then.
+    opened = []
+    fake = types.SimpleNamespace(openUrl=lambda url: opened.append(url.toString()))
+    monkeypatch.setattr(app, "QDesktopServices", fake)
+    app.open_url("https://example.com")
+    assert opened == ["https://example.com"]
+    app.copy_text("copied")
+    assert QApplication.clipboard().text() == "copied"
+
+
+def test_exec_runs_the_event_loop(qapp):
+    from PySide6.QtCore import QTimer
+
+    QTimer.singleShot(0, qapp.quit)
+    assert app._exec(qapp) == 0

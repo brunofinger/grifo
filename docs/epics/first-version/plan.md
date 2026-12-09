@@ -487,9 +487,22 @@ above. Empty → `ActionError("Nothing to replace")`.
 
 ### ui/tray.py, services/ and app.py
 Tray with an icon, tooltip "Grifo — Ctrl+Alt+Space", menu "Open palette", "Settings",
-"Quit". Single instance with `QLocalServer`/`QLocalSocket` (a second run just notifies and
-exits). `app.main()` wires everything; outside Windows, it runs only the demo palette
-(`--demo "text"`) for development on WSLg.
+"Quit". Single instance with `QLocalServer`/`QLocalSocket` (`services/single_instance.py`):
+a second run asks the first one to show the Settings and exits with code 0. `app.main()`
+wires everything; outside Windows, it runs only the demo palette (`--demo "text"`) for
+development on WSLg, and without `--demo` it explains that and exits with code 2.
+- `app.GrifoApp` is the composition root. The listener's callbacks only emit the Qt signals
+  `hotkey_pressed` / `hotkey_failed`, which Qt delivers on the main thread; there the
+  shortcut runs `capture_selection` and opens a new palette near the cursor.
+- "Open palette" from the tray uses the clipboard text (clicking the tray moved the focus,
+  so there is no selection to copy).
+- Saving the settings re-registers the shortcut, updates the tooltip and applies "Start
+  with Windows" (`win32.set_autostart` with the quoted `.exe` path, or `python -m grifo`
+  from source); a registry failure shows a tray message.
+- Logs go to `grifo.log` (rotating, 512 KB × 3) next to `config.json`, since the `.exe`
+  has no console. Errors are logged by type only.
+- Tests never monkeypatch methods of Qt classes (it corrupted memory now and then);
+  `test_architecture.py` enforces it.
 
 ## Decisions
 | Decision | Alternatives | Reason |
