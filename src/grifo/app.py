@@ -182,7 +182,7 @@ class GrifoApp(QObject):
             on_quit=self.quit,
         )
         self.hotkey_pressed.connect(self.on_hotkey)
-        self.hotkey_failed.connect(self.tray.notify)
+        self.hotkey_failed.connect(self._hotkey_failed)
         self._listener = (
             listener_factory(self.hotkey_pressed.emit, self.hotkey_failed.emit)
             if listener_factory is not None
@@ -192,8 +192,26 @@ class GrifoApp(QObject):
     def start(self) -> None:
         """Show the tray icon and register the shortcut."""
         self.tray.show()
-        if self._listener is not None:
-            self._listener.start(self.settings.settings.hotkey)
+        self._register(self.settings.settings.hotkey)
+
+    def _register(self, hotkey: str) -> None:
+        """Register the shortcut and log it (a failure arrives through `hotkey_failed`).
+
+        Args:
+            hotkey: Shortcut text.
+        """
+        if self._listener is not None and self._listener.start(hotkey):
+            log.info("Shortcut %s registered", hotkey)
+
+    def _hotkey_failed(self, message: str) -> None:
+        """Make a taken shortcut impossible to miss: log, tray message and Settings.
+
+        Args:
+            message: Why the shortcut could not be registered.
+        """
+        log.warning(message)
+        self.tray.notify(message)
+        self.open_settings().show_hotkey_problem(message)
 
     def _apply(self, saved: Settings) -> None:
         """Apply saved settings: shortcut, tooltip and "Start with Windows".
@@ -202,8 +220,7 @@ class GrifoApp(QObject):
             saved: The settings just saved.
         """
         self.tray.set_hotkey(saved.hotkey)
-        if self._listener is not None:
-            self._listener.start(saved.hotkey)
+        self._register(saved.hotkey)
         if self._autostart is not None:
             try:
                 self._autostart(saved.start_with_windows)

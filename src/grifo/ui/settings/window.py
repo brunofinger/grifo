@@ -316,8 +316,21 @@ class SettingsWindow(QWidget):
     def _check_hotkey(self) -> None:
         """Disable Save and show "Invalid shortcut" while the shortcut is invalid."""
         valid = self._service.valid_hotkey(self.hotkey.text())
+        self.hotkey_error.setText("Invalid shortcut")
         self.hotkey_error.setVisible(not valid)
         self.save_button.setEnabled(valid)
+
+    def show_hotkey_problem(self, message: str) -> None:
+        """Say next to the shortcut that it could not be registered (Save stays enabled).
+
+        Args:
+            message: Why, e.g. another program already uses the shortcut.
+        """
+        self.hotkey_error.setText(message)
+        self.hotkey_error.setWordWrap(True)
+        self.hotkey_error.show()
+        self.hotkey.setFocus()
+        self.hotkey.selectAll()
 
     def _add_language(self) -> None:
         """Add the typed language (blanks and repeats are ignored)."""

@@ -64,5 +64,5 @@ if ($current) {
 
 if (-not $NoStart) {
     Start-Process $exe
-    Write-Host "Grifo is running: look for its icon in the tray (press Ctrl+Alt+Space on selected text)."
+    Write-Host "Grifo is running: look for its icon in the tray, then select text and press your shortcut (default Ctrl+Alt+Space)."
 }

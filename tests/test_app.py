@@ -120,9 +120,11 @@ def test_autostart_command(frozen, expected):
 # --- tray and shortcut ---------------------------------------------------------------
 
 
-def test_start_shows_tray_and_registers_shortcut(make):
+def test_start_shows_tray_and_registers_shortcut(make, caplog):
+    caplog.set_level(logging.INFO)
     grifo = make()
     grifo.start()
+    assert "Shortcut ctrl+alt+space registered" in caplog.text
     assert grifo.listener.started == ["ctrl+alt+space"]
     assert grifo.tray.toolTip() == "Grifo — Ctrl+Alt+Space"
     texts = [a.text() for a in grifo.tray.menu.actions() if not a.isSeparator()]
@@ -159,15 +161,35 @@ def test_shortcut_without_desktop_opens_empty_palette(make):
     assert grifo.palette.has_text is False
 
 
-def test_shortcut_failure_shows_tray_message(make, qtbot):
+def test_bug_taken_shortcut_is_logged_and_shown_in_settings(make, qtbot, caplog):
+    # When another program owned Ctrl+Alt+Space, Grifo only showed a tray balloon (which
+    # Windows may hide) and logged nothing: pressing the shortcut silently did nothing.
+    # Now the failure is logged and Settings opens with the problem next to the shortcut.
     grifo = make(ok=False)
     messages = []
     grifo.tray.notify = messages.append
-    grifo.hotkey_failed.disconnect()
-    grifo.hotkey_failed.connect(messages.append)
+    caplog.set_level(logging.WARNING)
     grifo.start()
-    qtbot.waitUntil(lambda: bool(messages))
-    assert "ctrl+alt+space" in messages[0]
+    qtbot.waitUntil(lambda: grifo.settings_window is not None)
+    window = grifo.settings_window
+    assert window.isVisible()
+    assert window.hotkey_error.isVisible()
+    assert "ctrl+alt+space" in window.hotkey_error.text()
+    assert window.save_button.isEnabled()  # the user must be able to pick another one
+    assert messages and "ctrl+alt+space" in messages[0]
+    assert "ctrl+alt+space" in caplog.text
+
+
+def test_editing_the_shortcut_clears_the_problem(make, qtbot):
+    grifo = make(ok=False)
+    grifo.tray.notify = lambda message: None
+    grifo.start()
+    qtbot.waitUntil(lambda: grifo.settings_window is not None)
+    window = grifo.settings_window
+    window.hotkey.setText("ctrl+shift+space")
+    assert not window.hotkey_error.isVisible()
+    window.hotkey.setText("ctrl+")
+    assert window.hotkey_error.text() == "Invalid shortcut"
 
 
 def test_new_palette_replaces_the_open_one(make):

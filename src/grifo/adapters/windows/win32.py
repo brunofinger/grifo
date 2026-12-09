@@ -484,7 +484,8 @@ class HotkeyListener:
         if not result[0]:
             thread.join()
             self._on_failed(
-                f"Could not register the shortcut {hotkey}. Another program may be using it."
+                f"Could not register the shortcut {hotkey}: another program is using it. "
+                "Choose another one in Settings."
             )
             return False
         self._thread = thread
