@@ -63,7 +63,7 @@ de transferência reais.
   - `uv run pytest` falha com cobertura abaixo de 90%.
   - `scripts/test-windows.ps1` roda os testes da DPAPI no Windows.
 
-## T5 — Prompts e provedor compatível (`core/prompts.py`, `core/ports.py`, `adapters/ai/factory.py`, `adapters/ai/compatible.py`)  ·  [ ]
+## T5 — Prompts e provedor compatível (`core/prompts.py`, `core/ports.py`, `adapters/ai/compatible.py`)  ·  [x]
 - Aceite (`httpx.MockTransport`):
   - `prompt_for("ai_translate:Inglês", "oi")` → `Prompt` com as `instructions` do plano e
     `user` contendo "Traduza o texto abaixo para Inglês" e "oi"; `prompt_for("uppercase", "oi") is None`.
@@ -75,8 +75,6 @@ de transferência reais.
     erro 401: bad key".
   - Chave `"k"` → `Authorization: Bearer k`; chave vazia → sem `Authorization`.
   - Timeout → "A IA não respondeu em 30 s"; conexão → começa com "Não foi possível conectar à IA".
-  - `get_provider` devolve `CompatibleProvider` com `ai_provider="compatible"` e
-    `ChatGPTProvider` com `"chatgpt"`.
 
 ## T6 — Login com o ChatGPT (`adapters/ai/chatgpt_auth.py`)  ·  [ ]
 - Aceite (`httpx.MockTransport`, navegador falso):
@@ -104,7 +102,7 @@ de transferência reais.
     o cofre; porta 1455 ocupada → usa outra porta.
   - Nenhum token aparece em mensagens de erro (verificar o texto das exceções).
 
-## T7 — Provedor ChatGPT na Responses API (`adapters/ai/chatgpt.py`)  ·  [ ]
+## T7 — Provedor ChatGPT na Responses API (`adapters/ai/chatgpt.py`, `adapters/ai/factory.py`)  ·  [ ]
 - Aceite (`httpx.MockTransport` devolvendo SSE):
   - Sem tokens → `ActionError(kind="sign_in")`; sem modelo → `ActionError(kind="not_configured")`.
   - O corpo enviado tem `model`, `instructions`, `input` com 1 mensagem user, `store` False e
@@ -121,6 +119,8 @@ de transferência reais.
   - 401 na primeira chamada → refresh e nova tentativa; 401 de novo → `kind="sign_in"` e
     tokens apagados.
   - `list_models` devolve só os `visibility == "list"`, como `(slug, display_name)`.
+  - `get_provider` (em `adapters/ai/factory.py`) devolve `CompatibleProvider` com `ai_provider="compatible"` e
+    `ChatGPTProvider` com `"chatgpt"`.
 
 ## T8 — Executor (`core/executor.py`)  ·  [ ]
 - Aceite (provedor falso):

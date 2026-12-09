@@ -234,12 +234,15 @@ def get_provider(settings, store: SecretStore, client: httpx.Client | None = Non
 ```
 
 ### adapters/ai/compatible.py — API compatível com OpenAI (chat completions)
+`CompatibleProvider(base_url, model, api_key: Callable[[], str], client=None)` — a chave é
+lida a cada chamada (variável de ambiente ou cofre); sem `client`, cada chamada cria e fecha
+o seu `httpx.Client`. Funções puras: `endpoint`, `build_body(model, prompt)`, `parse_response`.
 - `check_ready`: `ai_base_url` ou `ai_model` vazios →
   `ActionError("Configure a IA em Configurações", kind="not_configured")`. Chave vazia é
   aceita (Ollama).
 - `endpoint(base_url)`: tira `/` do fim e soma `/chat/completions` (se já tiver, mantém).
 - Corpo: `{"model", "messages": [{"role":"system","content":instructions},{"role":"user","content":user}], "temperature": 0.2, "stream": False}`.
-- `Authorization: Bearer <chave>` só com chave não vazia (`store.get_api_key()`).
+- `Authorization: Bearer <chave>` só com chave não vazia (`api_key()`, que o factory liga a `store.get_api_key`).
 - Resposta: 2xx → `choices[0].message.content.strip()`; vazio → "A IA devolveu uma resposta
   vazia"; não-JSON → "Resposta inválida da IA"; outro status → "A IA respondeu com erro
   <status>: <error.message ou 200 primeiros caracteres>".
