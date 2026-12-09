@@ -1,13 +1,26 @@
+import threading
+
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QLabel
 
-from grifo.core.actions import Action, Kind, default_actions
+from grifo.core.actions import (
+    Action,
+    ActionError,
+    Kind,
+    LabeledText,
+    MultiResult,
+    OpenUrlResult,
+    TextResult,
+    default_actions,
+)
 from grifo.services.palette_service import CHATGPT_FOOTER
+from grifo.ui.palette import result_view
 from grifo.ui.palette.window import (
     HEIGHT,
     NO_TEXT,
+    UNEXPECTED,
     WIDTH,
     ActionRow,
     PaletteWindow,
@@ -21,6 +34,16 @@ ACTIONS = default_actions(["English", "Spanish"])
 class Calls:
     def __init__(self):
         self.run, self.copy, self.replace, self.urls, self.settings = [], [], [], [], 0
+        self.outcome = TextResult("done")
+        self.gate = None  # a threading.Event that run waits on, if set
+
+    def do_run(self, key, text):
+        self.run.append((key, text))
+        if self.gate is not None:
+            self.gate.wait(5)
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return self.outcome
 
 
 @pytest.fixture
@@ -34,9 +57,9 @@ def make(qtbot, calls):
         w = PaletteWindow(
             actions=actions,
             text=text,
-            run=lambda key, t: calls.run.append((key, t)),
+            run=calls.do_run,
             copy=calls.copy.append,
-            replace=calls.replace.append,
+            replace=lambda text, hide: (calls.replace.append(text), hide()),
             open_url=calls.urls.append,
             open_settings=lambda: setattr(calls, "settings", calls.settings + 1),
             footer_text=footer_text,
@@ -106,6 +129,7 @@ def test_down_and_enter_run_the_second_action(make, qtbot, calls):
     w = make(text="hello")
     qtbot.keyClick(w.search, Qt.Key.Key_Down)
     qtbot.keyClick(w.search, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: w.result_view is not None)
     assert calls.run == [(ACTIONS[1].key, "hello")]
 
 
@@ -121,6 +145,7 @@ def test_arrows_stop_at_the_ends(make, qtbot):
 def test_keypad_enter_runs(make, qtbot, calls):
     w = make(text="hello")
     qtbot.keyClick(w.search, Qt.Key.Key_Enter)
+    qtbot.waitUntil(lambda: w.result_view is not None)
     assert calls.run == [(ACTIONS[0].key, "hello")]
 
 
@@ -136,12 +161,14 @@ def test_double_click_runs(make, qtbot, calls):
     w = make(text="hello")
     item = w.list.item(2)
     w.list.itemDoubleClicked.emit(item)
+    qtbot.waitUntil(lambda: w.result_view is not None)
     assert calls.run == [(ACTIONS[2].key, "hello")]
 
 
-def test_activated_item_runs(make, calls):
+def test_activated_item_runs(make, qtbot, calls):
     w = make(text="hello")
     w.list.itemActivated.emit(w.list.item(3))
+    qtbot.waitUntil(lambda: w.result_view is not None)
     assert calls.run == [(ACTIONS[3].key, "hello")]
 
 
@@ -255,3 +282,207 @@ def test_selected_row_is_marked(make, qtbot):
     assert rows[0].property("selected") is True
     qtbot.keyClick(w.search, Qt.Key.Key_Down)
     assert rows[0].property("selected") is False and rows[1].property("selected") is True
+
+
+# --- T11: running state and results --------------------------------------------------
+
+
+def key_of(name):
+    return next(a.key for a in ACTIONS if a.name == name)
+
+
+def run_action(w, qtbot, name):
+    w.search.setText(name)
+    qtbot.keyClick(w.search, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: not w.busy)
+
+
+def button_texts(view):
+    return [b.text() for b in view.buttons]
+
+
+@pytest.mark.parametrize(("name", "label"), [("Fix text", "Thinking…"), ("Lowercase", "Running…")])
+def test_running_state_and_second_enter_ignored(make, qtbot, calls, name, label):
+    calls.gate = threading.Event()
+    w = make(text="hello")
+    w.search.setText(name)
+    qtbot.keyClick(w.search, Qt.Key.Key_Return)
+    row = w.list.itemWidget(w.list.currentItem())
+    assert row.description.text() == label
+    assert w.busy
+    qtbot.keyClick(w.search, Qt.Key.Key_Return)
+    w.list.itemDoubleClicked.emit(w.list.currentItem())
+    calls.gate.set()
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    assert calls.run == [(key_of(name), "hello")]
+
+
+def test_text_result_screen(make, qtbot, calls):
+    calls.outcome = TextResult("AÇÃO RÁPIDA")
+    w = make(text="ação rápida")
+    run_action(w, qtbot, "Uppercase")
+    view = w.result_view
+    assert w.stack.currentWidget() is view
+    assert view.title.text() == "Uppercase"
+    assert view.text.toPlainText() == "AÇÃO RÁPIDA"
+    assert view.text.isReadOnly()
+    assert button_texts(view) == ["Copy", "Replace", "Back"]
+    assert view.buttons[0].hasFocus() or w.focusWidget() is view.buttons[0]
+
+
+def test_copy_shows_copied_then_resets(make, qtbot, calls, monkeypatch):
+    monkeypatch.setattr(result_view, "COPIED_MS", 20)
+    calls.outcome = TextResult("AÇÃO RÁPIDA")
+    w = make()
+    run_action(w, qtbot, "Uppercase")
+    copy = w.result_view.buttons[0]
+    qtbot.mouseClick(copy, Qt.MouseButton.LeftButton)
+    assert calls.copy == ["AÇÃO RÁPIDA"]
+    assert copy.text() == "Copied"
+    qtbot.waitUntil(lambda: copy.text() == "Copy")
+    assert w.isVisible()
+
+
+def test_replace_button_calls_replace_and_closes(make, qtbot, calls):
+    calls.outcome = TextResult("NEW")
+    w = make()
+    run_action(w, qtbot, "Uppercase")
+    qtbot.mouseClick(w.result_view.buttons[1], Qt.MouseButton.LeftButton)
+    assert calls.replace == ["NEW"]
+    assert not w.isVisible()
+
+
+@pytest.mark.parametrize("key", [Qt.Key.Key_Return, Qt.Key.Key_Enter])
+def test_ctrl_enter_replaces(make, qtbot, calls, key):
+    calls.outcome = TextResult("NEW")
+    w = make()
+    w.activateWindow()
+    run_action(w, qtbot, "Uppercase")
+    qtbot.keyClick(w.result_view.text, key, Qt.KeyboardModifier.ControlModifier)
+    assert calls.replace == ["NEW"]
+
+
+def test_replace_failure_shows_the_error(make, qtbot, calls):
+    calls.outcome = TextResult("NEW")
+    w = make()
+
+    def failing(text, hide):
+        hide()
+        raise ActionError("Replace is only available on Windows")
+
+    w._replace = failing
+    run_action(w, qtbot, "Uppercase")
+    qtbot.mouseClick(w.result_view.buttons[1], Qt.MouseButton.LeftButton)
+    assert w.isVisible()
+    assert w.result_view.message.text() == "Replace is only available on Windows"
+
+
+def test_back_returns_to_list_with_empty_search(make, qtbot, calls):
+    w = make()
+    run_action(w, qtbot, "Uppercase")
+    qtbot.mouseClick(w.result_view.buttons[-1], Qt.MouseButton.LeftButton)
+    assert w.result_view is None
+    assert w.stack.currentWidget() is w.list_page
+    assert w.search.text() == ""
+    assert len(w.visible_keys()) == len(ACTIONS)
+    row = w.list.itemWidget(w.list.item(0))
+    assert row.description.text() == ACTIONS[0].description
+
+
+def test_backspace_goes_back(make, qtbot, calls):
+    w = make()
+    w.activateWindow()
+    run_action(w, qtbot, "Uppercase")
+    qtbot.keyClick(w.result_view.buttons[0], Qt.Key.Key_Backspace)
+    assert w.result_view is None
+
+
+def test_multi_result(make, qtbot, calls):
+    calls.outcome = MultiResult([LabeledText("English", "Hello"), LabeledText("Spanish", "Hola")])
+    w = make()
+    run_action(w, qtbot, "Translate to all languages")
+    view = w.result_view
+    labels = [lbl.text() for lbl in view.findChildren(QLabel, "blockLabel")]
+    texts = [lbl.text() for lbl in view.findChildren(QLabel, "blockText")]
+    assert labels == ["English", "Spanish"] and texts == ["Hello", "Hola"]
+    assert len(view.copy_buttons) == 2
+    assert button_texts(view) == ["Back"]
+    qtbot.mouseClick(view.copy_buttons[1], Qt.MouseButton.LeftButton)
+    assert calls.copy == ["Hola"]
+
+
+def test_open_url_result_opens_and_closes(make, qtbot, calls):
+    calls.outcome = OpenUrlResult("https://www.google.com/search?q=hi")
+    w = make(text="hi")
+    run_action(w, qtbot, "Search Google")
+    assert calls.urls == ["https://www.google.com/search?q=hi"]
+    assert not w.isVisible()
+
+
+@pytest.mark.parametrize(
+    ("kind", "buttons"),
+    [
+        ("not_configured", ["Open Settings", "Back"]),
+        ("sign_in", ["Sign in with ChatGPT", "Back"]),
+        ("usage_limit", ["Manage usage", "Back"]),
+        ("generic", ["Back"]),
+    ],
+)
+def test_error_buttons_by_kind(make, qtbot, calls, kind, buttons):
+    calls.outcome = ActionError("Something failed", kind=kind)
+    w = make()
+    run_action(w, qtbot, "Fix text")
+    view = w.result_view
+    assert w.isVisible()
+    assert view.message.text() == "Something failed"
+    assert button_texts(view) == buttons
+
+
+@pytest.mark.parametrize("kind", ["not_configured", "sign_in"])
+def test_error_button_opens_settings(make, qtbot, calls, kind):
+    calls.outcome = ActionError("Set up the AI in Settings", kind=kind)
+    w = make()
+    run_action(w, qtbot, "Fix text")
+    qtbot.mouseClick(w.result_view.buttons[0], Qt.MouseButton.LeftButton)
+    assert calls.settings == 1
+    assert not w.isVisible()
+
+
+def test_usage_limit_opens_usage_page(make, qtbot, calls):
+    calls.outcome = ActionError("Your ChatGPT plan usage limit was reached", kind="usage_limit")
+    w = make()
+    run_action(w, qtbot, "Fix text")
+    button = w.result_view.buttons[0]
+    assert button.isDefault()
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+    assert calls.urls == ["https://chatgpt.com/settings/usage"]
+    assert w.isVisible()
+
+
+def test_unexpected_exception_shows_generic_message(make, qtbot, calls, caplog):
+    calls.outcome = RuntimeError("token=SECRET")
+    w = make()
+    run_action(w, qtbot, "Fix text")
+    assert w.result_view.message.text() == UNEXPECTED
+    assert "SECRET" not in caplog.text
+    assert "RuntimeError" in caplog.text
+
+
+def test_result_after_close_is_ignored(make, qtbot, calls):
+    calls.gate = threading.Event()
+    w = make()
+    w.search.setText("Fix text")
+    qtbot.keyClick(w.search, Qt.Key.Key_Return)
+    w.close()
+    calls.gate.set()
+    qtbot.waitUntil(lambda: not w.busy)
+    assert w.result_view is None
+
+
+def test_second_result_replaces_the_first(make, qtbot, calls):
+    w = make()
+    run_action(w, qtbot, "Uppercase")
+    first = w.result_view
+    w.show_result("Other", TextResult("x"))
+    assert w.result_view is not first
+    assert w.stack.count() == 2

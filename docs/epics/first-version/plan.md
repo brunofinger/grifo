@@ -443,6 +443,14 @@ above. Empty → `ActionError("Nothing to replace")`.
   **Copy** (becomes "Copied" for 1.5 s), **Replace**, **Back**; `Ctrl+Enter` replaces,
   `Backspace` goes back.
 - `MultiResult`: one block per item (bold label, text, Copy), Back at the end, no Replace.
+- `OpenUrlResult`: `open_url(url)` and the palette closes. Replace hides the palette, pastes
+  and closes it; if replace fails, its error is shown instead.
+- An exception that is not an `ActionError` shows "Something went wrong. Try again." and is
+  logged by type only (its message could contain a secret).
+- `services/worker.run_in_background(fn, *args, on_done, on_error)`: runs `fn` on the
+  `QThreadPool` and calls back on the main thread through a main-thread `QObject` bridge.
+  The palette passes `run(key, text) -> Result` (blocking) and
+  `replace(text, hide)`; results that arrive after the palette closed are ignored.
 - Error: shows the `ActionError` message; button by `kind`:
   `not_configured` → "Open Settings"; `sign_in` → "Sign in with ChatGPT" (opens Settings);
   `usage_limit` → **"Manage usage"** as the primary action (opens

@@ -174,7 +174,7 @@ keyboard and clipboard.
     ChatGPT's; clicking the link calls `open_url("https://chatgpt.com/settings/usage")`.
   - Esc closes the window.
 
-## T11 — Results in the palette (`ui/palette/result_view.py`, `services/worker.py`)  ·  [ ]
+## T11 — Results in the palette (`ui/palette/result_view.py`, `services/worker.py`)  ·  [x]
 - Acceptance (pytest-qt):
   - Until the worker finishes, the item shows "Thinking…" (AI) / "Running…" (local) and a
     second Enter does not call `run` again.
