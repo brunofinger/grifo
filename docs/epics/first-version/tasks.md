@@ -232,7 +232,7 @@ keyboard and clipboard.
     a smoke run of `Grifo.exe` stays up, writes `grifo.log`, and a second run exits with 0.
     The brief's end-to-end script (real ChatGPT sign-in, Notepad) is the user's manual check.
 
-## T15 — UI polish: theme and effects (`ui/theme.py`, `ui/palette/`, `ui/settings/`, `adapters/windows/`)  ·  [ ]
+## T15 — UI polish: theme and effects (`ui/theme.py`, `ui/palette/`, `ui/settings/`, `adapters/windows/`)  ·  [x]
 Goal: a modern Windows 11 look for the palette and the settings, keeping PySide6 and no
 new heavy dependency (QFluentWidgets is the fallback if our own theme is not enough).
 Before building, show a short design direction (colors, spacing, effects) for approval.

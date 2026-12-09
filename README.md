@@ -5,7 +5,8 @@ Quick actions on the selected text, on Windows. Select text in any program, pres
 summarize, explain, change to uppercase/lowercase or search. The result can be copied or
 pasted straight over the selection.
 
-> First version: feature-complete and packaged; UI polish planned (T15). Planning in
+> First version: complete (T1–T15), packaged, with a theme that follows the Windows
+> accent color and light/dark mode (see [`.design/system.md`](.design/system.md)). Planning in
 > [`docs/epics/first-version/`](docs/epics/first-version/).
 
 ## Inspirations
