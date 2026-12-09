@@ -34,7 +34,7 @@ de transferência reais.
     sem exceção.
   - A escrita é atômica (nada de arquivo pela metade se `os.replace` não rodar).
 
-## T4 — Ações locais e filtro (`actions.py`, `textfilter.py`)  ·  [ ]
+## T4 — Ações locais e filtro (`actions.py`, `textfilter.py`)  ·  [x]
 - Aceite:
   - `default_actions(["Inglês", "Espanhol"])` começa com `ai_fix`, `ai_translate:Inglês`,
     `ai_translate:Espanhol`, `ai_translate_all` e termina com `uppercase`, `lowercase`,

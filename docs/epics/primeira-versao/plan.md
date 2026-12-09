@@ -166,7 +166,7 @@ Ordem de `default_actions` (chave · nome · descrição):
 11. `remove_line_breaks` · Remover quebras de linha · Junta as linhas num parágrafo (LOCAL)
 12. `web_search` · Pesquisar no Google · Abre a busca no navegador (OPEN_URL)
 
-Regras: `remove_line_breaks` troca `\r\n`, `\n`, `\r` por espaço, colapsa espaços repetidos e
+Regras: `remove_line_breaks` troca qualquer sequência de espaços em branco (`\r\n`, `\n`, `\r`, tabs, espaços) por um espaço e
 faz `strip()`. `search_url` = `https://www.google.com/search?q=` + `urllib.parse.quote_plus`.
 
 ### prompts.py
