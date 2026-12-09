@@ -45,7 +45,7 @@ src/grifo/
     actions.py              # Action, resultados, ActionError, default_actions, run_local
     prompts.py              # prompt_for
     textfilter.py           # normalize, filter_actions
-    executor.py             # execute(key, text, settings, provider)
+    executor.py             # execute(key, text, languages, provider)
   adapters/
     storage/
       config.py             # Settings + JSON
@@ -348,12 +348,15 @@ class ChatGPTProvider:
 - `test_connection`: `complete(Prompt(instructions=..., user="Responda apenas: OK"))` → "Conexão OK".
 
 ### core/executor.py
-`execute(key, text, settings, provider) -> TextResult | MultiResult | OpenUrlResult`
+`execute(key, text, languages, provider) -> TextResult | MultiResult | OpenUrlResult`
+(recebe `languages` e não `Settings`, porque o núcleo não importa adaptadores; `provider`
+pode ser `None`, e aí só as ações locais funcionam)
 - Texto vazio/só espaços → `ActionError("Nenhum texto selecionado")`; chave desconhecida →
   `ActionError("Ação desconhecida: <chave>")`.
 - Chaves com `prompt_for` → `provider.check_ready()` → `provider.complete` → `TextResult`.
 - `ai_translate_all` → `check_ready()` uma vez; uma chamada por idioma em paralelo
-  (`ThreadPoolExecutor(max_workers=4)`), na ordem da lista; falha de um idioma vira
+  (`ThreadPoolExecutor`, no máximo 4 ao mesmo tempo), na ordem da lista; sem idiomas →
+  `ActionError(kind="not_configured")`; exceção inesperada num idioma vira "Erro: falha inesperada"; falha de um idioma vira
   `"Erro: <mensagem>"` só naquele item. Se **todos** falharem com `usage_limit` ou `sign_in`,
   propaga esse `ActionError` (para a UI mostrar o botão certo).
 - Demais → `run_local`.

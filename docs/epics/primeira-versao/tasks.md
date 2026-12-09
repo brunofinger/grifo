@@ -126,7 +126,7 @@ de transferência reais.
   - `get_provider` (em `adapters/ai/factory.py`) devolve `CompatibleProvider` com `ai_provider="compatible"` e
     `ChatGPTProvider` com `"chatgpt"`.
 
-## T8 — Executor (`core/executor.py`)  ·  [ ]
+## T8 — Executor (`core/executor.py`)  ·  [x]
 - Aceite (provedor falso):
   - Texto `"   "` → `ActionError("Nenhum texto selecionado")`; chave `"xyz"` →
     `ActionError("Ação desconhecida: xyz")`.
