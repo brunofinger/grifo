@@ -59,6 +59,7 @@ class ResultView(QWidget):
         self.title = QLabel(title, objectName="resultTitle")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
         layout.addWidget(self.title)
         bottom = QHBoxLayout()
         bottom.addStretch(1)
@@ -68,6 +69,7 @@ class ResultView(QWidget):
             layout.addWidget(self.text, 1)
             self._add_copy(bottom, outcome.value)
             replace_button = self._add_button(bottom, "Replace", lambda: replace(outcome.value))
+            replace_button.setProperty("primary", True)
             shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
             shortcut.activated.connect(replace_button.click)
             shortcut = QShortcut(QKeySequence("Ctrl+Enter"), self)
@@ -155,7 +157,8 @@ class ResultView(QWidget):
         """
         content = QWidget()
         column = QVBoxLayout(content)
-        column.setContentsMargins(0, 0, 0, 0)
+        column.setContentsMargins(0, 0, 8, 0)
+        column.setSpacing(6)
         for item in outcome.items:
             header = QHBoxLayout()
             header.addWidget(QLabel(item.label, objectName="blockLabel"), 1)

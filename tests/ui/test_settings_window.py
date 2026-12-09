@@ -404,3 +404,14 @@ def test_cancel_closes_without_saving(make, qtbot, path):
     qtbot.mouseClick(w.cancel_button, Qt.MouseButton.LeftButton)
     assert not w.isVisible()
     assert config.load(path).ai_model == ""
+
+
+def test_title_bar_follows_the_theme(qtbot, store, path, fake_api):
+    seen = []
+    service = SettingsService(
+        store, httpx.Client(transport=httpx.MockTransport(fake_api)), path, environ={}
+    )
+    w = SettingsWindow(service, lambda url: None, title_bar=lambda h, d: seen.append((h, d)))
+    qtbot.addWidget(w)
+    assert len(seen) == 1 and isinstance(seen[0][0], int) and seen[0][1] is False
+    assert w.objectName() == "settings"

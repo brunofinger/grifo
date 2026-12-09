@@ -489,3 +489,80 @@ def test_second_result_replaces_the_first(make, qtbot, calls):
     w.show_result("Other", TextResult("x"))
     assert w.result_view is not first
     assert w.stack.count() == 2
+
+
+# --- T15: look ---------------------------------------------------------------------------
+
+
+def make_bare(qtbot, calls, backdrop=None):
+    w = PaletteWindow(
+        actions=ACTIONS,
+        text="some text",
+        run=calls.do_run,
+        copy=calls.copy.append,
+        replace=lambda text, hide: None,
+        open_url=calls.urls.append,
+        open_settings=lambda: None,
+        backdrop=backdrop,
+    )
+    qtbot.addWidget(w)
+    return w
+
+
+def test_each_action_row_has_an_icon(make):
+    from grifo.ui.icon import icon_name
+    from grifo.ui.palette.window import IconView
+
+    w = make()
+    for i, action in enumerate(ACTIONS):
+        row = w.list.itemWidget(w.list.item(i))
+        assert isinstance(row.icon, IconView) and not row.icon.pixmap.isNull()
+        assert row.icon_name == icon_name(action.key)
+    w.repaint()  # paints the icons
+
+
+def test_selected_icon_is_drawn_in_the_text_on_accent_color(make):
+    from grifo.ui import theme
+
+    w = make()
+    row = w.list.itemWidget(w.list.item(0))
+    image = row.icon.pixmap.toImage()
+    painted = {
+        image.pixelColor(x, y).name().upper()
+        for x in range(image.width())
+        for y in range(image.height())
+        if image.pixelColor(x, y).alpha() == 255
+    }
+    assert painted == {theme.current().on_accent}
+
+
+def test_palette_fades_in_to_full_opacity(make, qtbot):
+    from grifo.ui.palette.window import FADE_MS
+
+    w = make()
+    w.show_near_cursor()
+    assert w._fade.duration() == FADE_MS
+    qtbot.waitUntil(lambda: w.windowOpacity() == 1.0, timeout=2000)
+
+
+def test_solid_palette_has_a_rounded_card_with_a_shadow(qtbot, calls):
+    from PySide6.QtWidgets import QGraphicsDropShadowEffect
+
+    w = make_bare(qtbot, calls)
+    assert not w.has_backdrop and w.card.property("backdrop") is False
+    assert isinstance(w.card.graphicsEffect(), QGraphicsDropShadowEffect)
+    assert w.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+
+def test_acrylic_palette_drops_the_shadow(qtbot, calls):
+    seen = []
+    w = make_bare(qtbot, calls, backdrop=lambda hwnd, dark: seen.append((hwnd, dark)) or True)
+    assert seen and isinstance(seen[0][0], int) and isinstance(seen[0][1], bool)
+    assert w.has_backdrop and w.card.property("backdrop") is True
+    assert w.card.graphicsEffect() is None
+    assert w.layout().contentsMargins().left() == 0
+
+
+def test_refused_acrylic_keeps_the_shadow(qtbot, calls):
+    w = make_bare(qtbot, calls, backdrop=lambda hwnd, dark: False)
+    assert not w.has_backdrop and w.card.graphicsEffect() is not None

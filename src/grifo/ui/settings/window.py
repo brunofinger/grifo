@@ -33,6 +33,7 @@ from grifo.services.settings_service import (
     add_language,
 )
 from grifo.services.worker import run_in_background
+from grifo.ui import theme
 from grifo.ui.settings.welcome import ChatGPTWelcome
 
 log = logging.getLogger(__name__)
@@ -65,14 +66,21 @@ class SettingsWindow(QWidget):
         welcome: The welcome notice, while it is open (for tests).
     """
 
-    def __init__(self, service: SettingsService, open_url: Callable[[str], None]):
+    def __init__(
+        self,
+        service: SettingsService,
+        open_url: Callable[[str], None],
+        title_bar: Callable[[int, bool], None] | None = None,
+    ):
         """Build the window from the current settings.
 
         Args:
             service: Settings service.
             open_url: Opens an address in the browser.
+            title_bar: `(window handle, dark)`: matches the Windows title bar to the mode.
         """
-        super().__init__()
+        super().__init__(objectName="settings")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.setWindowTitle("Grifo — Settings")
         self._service = service
         self._open_url = open_url
@@ -112,6 +120,8 @@ class SettingsWindow(QWidget):
         provider_row = QFormLayout()
         provider_row.addRow("AI provider", self.provider)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(12)
         layout.addLayout(provider_row)
         layout.addWidget(self.chatgpt_box)
         layout.addWidget(self.compatible_box)
@@ -119,6 +129,8 @@ class SettingsWindow(QWidget):
         layout.addWidget(self.save_error)
         layout.addLayout(bottom)
         self.setMinimumWidth(520)
+        if title_bar is not None:
+            title_bar(int(self.winId()), theme.current().dark)
 
         self._show_provider()
         self._show_account(service.signed_in(), current.chatgpt_email)
@@ -162,9 +174,6 @@ class SettingsWindow(QWidget):
         self.usage_button = QPushButton("Manage usage", objectName="usageLink")
         self.usage_button.setFlat(True)
         self.usage_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.usage_button.setStyleSheet(
-            "border: none; color: palette(link); text-decoration: underline; padding: 0 6px;"
-        )
         self.usage_button.clicked.connect(lambda: self._open_url(USAGE_URL))
         self.sign_out_button = QPushButton("Sign out")
         self.sign_out_button.clicked.connect(self._sign_out)
@@ -235,7 +244,7 @@ class SettingsWindow(QWidget):
             The section.
         """
         box = QGroupBox("General")
-        self.languages = QListWidget()
+        self.languages = QListWidget(objectName="languages")
         self.languages.setMaximumHeight(110)
         self.languages.addItems(self._languages)
         self.new_language = QLineEdit(placeholderText="Add a language, e.g. French")
@@ -251,7 +260,6 @@ class SettingsWindow(QWidget):
         self.hotkey = QLineEdit(current.hotkey)
         self.hotkey.textChanged.connect(self._check_hotkey)
         self.hotkey_error = QLabel("Invalid shortcut", objectName="hotkeyError")
-        self.hotkey_error.setStyleSheet("color: #c62828;")
         self.hotkey_error.hide()
         hotkey_row = QHBoxLayout()
         hotkey_row.addWidget(self.hotkey, 1)

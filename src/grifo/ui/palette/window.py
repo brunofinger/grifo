@@ -5,9 +5,28 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
-from PySide6.QtGui import QCursor, QGuiApplication, QKeyEvent
+from PySide6.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QObject,
+    QPoint,
+    QPropertyAnimation,
+    QRect,
+    QSize,
+    Qt,
+)
+from PySide6.QtGui import (
+    QColor,
+    QCursor,
+    QGuiApplication,
+    QKeyEvent,
+    QPainter,
+    QPaintEvent,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
+    QFrame,
+    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -31,6 +50,8 @@ from grifo.core.actions import (
 from grifo.core.textfilter import filter_actions
 from grifo.services.palette_service import CHATGPT_FOOTER, USAGE_URL
 from grifo.services.worker import run_in_background
+from grifo.ui import theme
+from grifo.ui.icon import icon_name, icon_pixmap
 from grifo.ui.palette.result_view import ResultView
 
 log = logging.getLogger(__name__)
@@ -42,20 +63,14 @@ UNEXPECTED = "Something went wrong. Try again."
 _KEY_ROLE = Qt.ItemDataRole.UserRole
 _CURSOR_OFFSET = 12
 
-_STYLE = """
-#palette { border: 1px solid palette(mid); }
-#strip, #empty, #footer { color: palette(placeholder-text); }
-#actionName, #resultTitle, #blockLabel { font-weight: 600; }
-#actionDescription { color: palette(placeholder-text); }
-#aiTag {
-    border: 1px solid palette(mid); border-radius: 4px; padding: 0 6px; font-size: 11px;
-}
-QWidget[selected="true"] QLabel, QWidget[selected="true"] #actionDescription {
-    color: palette(highlighted-text);
-}
-QWidget[selected="true"] #aiTag { border-color: palette(highlighted-text); }
-#usageLink { border: none; color: palette(link); text-decoration: underline; padding: 0; }
-"""
+SHADOW_MARGIN = 14
+SHADOW_BLUR = 28
+SHADOW_OFFSET = 6
+SHADOW_ALPHA = 60
+FADE_MS = 120
+ICON_SIZE = 18
+
+Backdrop = Callable[[int, bool], bool]
 
 
 def strip_text(text: str) -> str:
@@ -99,8 +114,52 @@ def place_within(anchor: QPoint, size: QSize, area: QRect) -> QPoint:
     return QPoint(x, y)
 
 
+class IconView(QWidget):
+    """A fixed-size widget that paints one icon pixmap (not a label, so row texts stay labels).
+
+    Attributes:
+        pixmap: The icon being shown.
+    """
+
+    def __init__(self, size: int):
+        """Create an empty icon area.
+
+        Args:
+            size: Width and height in device-independent pixels.
+        """
+        super().__init__(objectName="actionIcon")
+        self.setFixedSize(size, size)
+        self.pixmap = QPixmap()
+
+    def setPixmap(self, pixmap: QPixmap) -> None:  # noqa: N802 (Qt-style name)
+        """Show a new icon.
+
+        Args:
+            pixmap: The icon.
+        """
+        self.pixmap = pixmap
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 (Qt name)
+        """Paint the icon.
+
+        Args:
+            event: The paint event.
+        """
+        painter = QPainter(self)
+        painter.drawPixmap(0, 0, self.pixmap)
+        painter.end()
+
+
 class ActionRow(QWidget):
-    """One row of the list: name, description and an "AI" tag for AI actions."""
+    """One row of the list: icon, name, description and an "AI" tag for AI actions.
+
+    Attributes:
+        icon: Shows the action's icon.
+        icon_name: Which icon it shows.
+        description: The description label (shows "Thinking…" while running).
+        tag: The "AI" tag, or `None` for local actions.
+    """
 
     def __init__(self, action: Action):
         """Create the row.
@@ -109,6 +168,8 @@ class ActionRow(QWidget):
             action: The action shown.
         """
         super().__init__()
+        self.icon_name = icon_name(action.key)
+        self.icon = IconView(ICON_SIZE)
         name = QLabel(action.name, objectName="actionName")
         self.description = QLabel(action.description, objectName="actionDescription")
         texts = QVBoxLayout()
@@ -116,12 +177,29 @@ class ActionRow(QWidget):
         texts.addWidget(name)
         texts.addWidget(self.description)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 4, 8, 4)
+        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setSpacing(10)
+        layout.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(texts, 1)
         self.tag: QLabel | None = None
         if action.kind == Kind.AI:
             self.tag = QLabel("AI", objectName="aiTag")
             layout.addWidget(self.tag, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.set_selected(False)
+
+    def set_selected(self, selected: bool) -> None:
+        """Mark the row as selected and redraw its icon in the matching color.
+
+        Args:
+            selected: Whether the row is the current one.
+        """
+        tokens = theme.current()
+        color = tokens.on_accent if selected else tokens.muted
+        self.setProperty("selected", selected)
+        self.icon.setPixmap(icon_pixmap(self.icon_name, color, ICON_SIZE, self.devicePixelRatioF()))
+        for widget in (self, *self.findChildren(QLabel)):
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
 
 
 class PaletteWindow(QWidget):
@@ -144,6 +222,7 @@ class PaletteWindow(QWidget):
         open_url: Callable[[str], None],
         open_settings: Callable[[], None],
         footer_text: str = "",
+        backdrop: Backdrop | None = None,
     ):
         """Create the palette.
 
@@ -157,6 +236,8 @@ class PaletteWindow(QWidget):
             open_url: Opens an address in the browser.
             open_settings: Opens the settings window.
             footer_text: `CHATGPT_FOOTER`, `"AI: <model>"` or `""`.
+            backdrop: `(window handle, dark) -> bool`: asks Windows 11 for acrylic behind
+                the window; `None` or `False` keeps the solid background and the shadow.
         """
         super().__init__(
             None,
@@ -165,8 +246,7 @@ class PaletteWindow(QWidget):
             | Qt.WindowType.WindowStaysOnTopHint,
         )
         self.setObjectName("palette")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        self.setStyleSheet(_STYLE)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setWindowTitle("Grifo")
         self.resize(WIDTH, HEIGHT)
         self._actions = actions
@@ -183,7 +263,7 @@ class PaletteWindow(QWidget):
         self.search.installEventFilter(self)
         self.search.textChanged.connect(self._refresh)
         self.strip = QLabel(strip_text(text), objectName="strip")
-        self.list = QListWidget()
+        self.list = QListWidget(objectName="actions")
         self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.list.itemActivated.connect(lambda item: self._activate(item))
         self.list.itemDoubleClicked.connect(lambda item: self._activate(item))
@@ -198,6 +278,7 @@ class PaletteWindow(QWidget):
         self.usage_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.usage_button.clicked.connect(lambda: self._open_url(USAGE_URL))
         footer = QHBoxLayout()
+        footer.setContentsMargins(4, 0, 4, 0)
         footer.addWidget(self.footer)
         footer.addWidget(self.usage_button)
         footer.addStretch(1)
@@ -206,6 +287,7 @@ class PaletteWindow(QWidget):
         self.list_page = QWidget()
         page = QVBoxLayout(self.list_page)
         page.setContentsMargins(0, 0, 0, 0)
+        page.setSpacing(8)
         page.addWidget(self.search)
         page.addWidget(self.strip)
         page.addWidget(self.list, 1)
@@ -213,11 +295,37 @@ class PaletteWindow(QWidget):
         self.stack = QStackedWidget()
         self.stack.addWidget(self.list_page)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 12, 12, 8)
-        layout.addWidget(self.stack, 1)
-        layout.addLayout(footer)
+        footer_line = QFrame(objectName="footerLine")
+        self.card = QFrame(objectName="card")
+        inside = QVBoxLayout(self.card)
+        inside.setContentsMargins(12, 12, 12, 8)
+        inside.setSpacing(8)
+        inside.addWidget(self.stack, 1)
+        inside.addWidget(footer_line)
+        inside.addLayout(footer)
+        self._outer = QVBoxLayout(self)
+        self._outer.addWidget(self.card)
+        self.has_backdrop = bool(backdrop and backdrop(int(self.winId()), theme.current().dark))
+        self._set_depth()
+        self._fade = QPropertyAnimation(self, b"windowOpacity", self)
+        self._fade.setDuration(FADE_MS)
+        self._fade.setStartValue(0.0)
+        self._fade.setEndValue(1.0)
+        self._fade.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._refresh()
+
+    def _set_depth(self) -> None:
+        """Use the system acrylic when available; otherwise a soft shadow around the card."""
+        self.card.setProperty("backdrop", self.has_backdrop)
+        if self.has_backdrop:
+            self._outer.setContentsMargins(0, 0, 0, 0)
+            return
+        self._outer.setContentsMargins(*(SHADOW_MARGIN,) * 4)
+        shadow = QGraphicsDropShadowEffect(self.card)
+        shadow.setBlurRadius(SHADOW_BLUR)
+        shadow.setOffset(0, SHADOW_OFFSET)
+        shadow.setColor(QColor(0, 0, 0, SHADOW_ALPHA))
+        self.card.setGraphicsEffect(shadow)
 
     @property
     def has_text(self) -> bool:
@@ -261,7 +369,7 @@ class PaletteWindow(QWidget):
     def _mark_selected(
         self, current: QListWidgetItem | None, previous: QListWidgetItem | None
     ) -> None:
-        """Restyle the rows so the selected one is readable on the highlight color.
+        """Restyle the rows so the selected one is readable on the accent color.
 
         Args:
             current: The newly selected item.
@@ -269,13 +377,8 @@ class PaletteWindow(QWidget):
         """
         for item, selected in ((previous, False), (current, True)):
             row = self.list.itemWidget(item) if item is not None else None
-            if row is not None:
-                row.setProperty("selected", selected)
-                row.style().unpolish(row)
-                row.style().polish(row)
-                for child in row.findChildren(QLabel):
-                    child.style().unpolish(child)
-                    child.style().polish(child)
+            if isinstance(row, ActionRow):
+                row.set_selected(selected)
 
     def visible_keys(self) -> list[str]:
         """List the keys of the actions currently shown.
@@ -465,11 +568,13 @@ class PaletteWindow(QWidget):
         return super().event(event)
 
     def show_near_cursor(self) -> None:
-        """Show the window next to the mouse cursor, inside that screen, focused."""
+        """Show the window next to the mouse cursor, inside that screen, focused, fading in."""
         anchor = QCursor.pos()
         screen = QGuiApplication.screenAt(anchor) or QGuiApplication.primaryScreen()
         self.move(place_within(anchor, self.size(), screen.availableGeometry()))
+        self.setWindowOpacity(0.0)
         self.show()
+        self._fade.start()
         self.raise_()
         self.activateWindow()
         self.search.setFocus()

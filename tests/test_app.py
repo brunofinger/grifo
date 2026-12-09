@@ -369,6 +369,8 @@ def test_windows_parts_uses_win32(monkeypatch):
     calls = []
     fake.Win32Desktop = lambda: "desktop"
     fake.HotkeyListener = "listener-class"
+    fake.dwm_set_attribute = lambda hwnd, attribute, value: 0
+    fake.dwm_extend_frame = lambda hwnd: 0
     monkeypatch.setitem(sys.modules, "grifo.adapters.windows.win32", fake)
     monkeypatch.setattr(
         "grifo.adapters.windows.autostart.set_autostart",
@@ -381,6 +383,7 @@ def test_windows_parts_uses_win32(monkeypatch):
     assert parts.desktop == "desktop" and parts.listener_factory == "listener-class"
     parts.autostart(True)
     assert calls == [(True, f'"{sys.executable}" -m grifo')]
+    assert parts.effects.popup(1, False) is False  # not Windows 11 here: build 0
 
 
 def test_qt_helpers(monkeypatch, qapp):
@@ -400,3 +403,42 @@ def test_exec_runs_the_event_loop(qapp):
 
     QTimer.singleShot(0, qapp.quit)
     assert app._exec(qapp) == 0
+
+
+class FakeEffects:
+    def __init__(self):
+        self.popups, self.title_bars = [], []
+
+    def popup(self, hwnd, dark):
+        self.popups.append(hwnd)
+        return True
+
+    def title_bar(self, hwnd, dark):
+        self.title_bars.append(hwnd)
+
+
+def test_effects_reach_the_palette_and_settings(store, client, tmp_path):
+    effects = FakeEffects()
+    grifo = GrifoApp(
+        store,
+        client,
+        effects=effects,
+        config_file=tmp_path / "s.json",
+        open_url=lambda url: None,
+        quit_app=lambda: None,
+    )
+    palette = grifo.open_palette("hi")
+    assert palette.has_backdrop and len(effects.popups) == 1
+    grifo.open_settings()
+    assert len(effects.title_bars) == 1
+    palette.close()
+    grifo.settings_window.close()
+
+
+def test_qt_app_applies_the_theme_once(qapp):
+    from grifo.ui.theme import Theme
+
+    app._qt_app()
+    app._qt_app()
+    assert len(qapp.findChildren(Theme)) == 1
+    assert qapp.styleSheet()

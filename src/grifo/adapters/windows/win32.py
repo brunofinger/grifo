@@ -524,3 +524,47 @@ class HotkeyListener:
         _user32.PostThreadMessageW(self._thread_id, _WM_QUIT, 0, 0)
         thread.join(timeout=5)
         self._thread = None
+
+
+_dwmapi = ctypes.WinDLL("dwmapi")
+
+
+class _Margins(ctypes.Structure):
+    """Win32 `MARGINS` structure: how far the frame extends into the window."""
+
+    _fields_ = [
+        ("cxLeftWidth", ctypes.c_int),
+        ("cxRightWidth", ctypes.c_int),
+        ("cyTopHeight", ctypes.c_int),
+        ("cyBottomHeight", ctypes.c_int),
+    ]
+
+
+def dwm_set_attribute(hwnd: int, attribute: int, value: int) -> int:
+    """Set one integer DWM window attribute.
+
+    Args:
+        hwnd: Window handle.
+        attribute: `DWMWA_*` attribute number.
+        value: The value.
+
+    Returns:
+        The `HRESULT` (0 on success).
+    """
+    data = ctypes.c_int(value)
+    return _dwmapi.DwmSetWindowAttribute(
+        wintypes.HWND(hwnd), wintypes.DWORD(attribute), ctypes.byref(data), ctypes.sizeof(data)
+    )
+
+
+def dwm_extend_frame(hwnd: int) -> int:
+    """Extend the DWM frame over the whole window, so the system backdrop shows through.
+
+    Args:
+        hwnd: Window handle.
+
+    Returns:
+        The `HRESULT` (0 on success).
+    """
+    margins = _Margins(-1, -1, -1, -1)
+    return _dwmapi.DwmExtendFrameIntoClientArea(wintypes.HWND(hwnd), ctypes.byref(margins))

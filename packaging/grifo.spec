@@ -25,6 +25,9 @@ a = Analysis(
     [str(ROOT / "packaging" / "grifo_entry.py")],
     pathex=[str(ROOT / "src")],
     excludes=EXCLUDES,
+    # Action icons (SVG, Tabler, MIT), read at run time by grifo.ui.icon.
+    datas=[(str(ROOT / "src" / "grifo" / "ui" / "assets"), "grifo/ui/assets")],
+    hiddenimports=["PySide6.QtSvg"],
     noarchive=False,
 )
 # Qt files Grifo does not need: the virtual keyboard (pulls in Quick/QML), the PDF image

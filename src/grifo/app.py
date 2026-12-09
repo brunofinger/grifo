@@ -28,6 +28,7 @@ from grifo.services.single_instance import SingleInstance
 from grifo.ui.icon import app_icon
 from grifo.ui.palette.window import PaletteWindow
 from grifo.ui.settings.window import SettingsWindow
+from grifo.ui.theme import Theme
 from grifo.ui.tray import Tray
 
 log = logging.getLogger(__name__)
@@ -57,6 +58,31 @@ class Listener(Protocol):
 ListenerFactory = Callable[[Callable[[], None], Callable[[str], None]], Listener]
 
 
+class Effects(Protocol):
+    """Windows window effects (`effects.WindowEffects` on Windows)."""
+
+    def popup(self, hwnd: int, dark: bool) -> bool:
+        """Put acrylic behind a pop-up.
+
+        Args:
+            hwnd: Window handle.
+            dark: Whether the theme is dark.
+
+        Returns:
+            Whether the acrylic is on.
+        """
+        ...
+
+    def title_bar(self, hwnd: int, dark: bool) -> None:
+        """Match a window's title bar to the theme.
+
+        Args:
+            hwnd: Window handle.
+            dark: Whether the theme is dark.
+        """
+        ...
+
+
 @dataclass
 class WindowsParts:
     """The pieces that only exist on Windows.
@@ -65,11 +91,13 @@ class WindowsParts:
         desktop: Real clipboard and keyboard.
         listener_factory: Builds the shortcut listener from its two callbacks.
         autostart: Turns "Start with Windows" on or off.
+        effects: Acrylic and title bar effects, if available.
     """
 
     desktop: Desktop
     listener_factory: ListenerFactory
     autostart: Callable[[bool], None]
+    effects: Effects | None = None
 
 
 def autostart_command(frozen: bool, executable: str) -> str:
@@ -94,12 +122,15 @@ def windows_parts() -> WindowsParts:
     """
     from grifo.adapters.windows import win32
     from grifo.adapters.windows.autostart import set_autostart
+    from grifo.adapters.windows.effects import WindowEffects, windows_build
 
     command = autostart_command(bool(getattr(sys, "frozen", False)), sys.executable)
+    build = windows_build()
     return WindowsParts(
         desktop=win32.Win32Desktop(),
         listener_factory=win32.HotkeyListener,
         autostart=lambda enabled: set_autostart(enabled, command),
+        effects=WindowEffects(build, win32.dwm_set_attribute, win32.dwm_extend_frame),
     )
 
 
@@ -145,6 +176,7 @@ class GrifoApp(QObject):
         desktop: Desktop | None = None,
         listener_factory: ListenerFactory | None = None,
         autostart: Callable[[bool], None] | None = None,
+        effects: Effects | None = None,
         config_file: Path | None = None,
         open_url: Callable[[str], None] = open_url,
         copy: Callable[[str], None] = copy_text,
@@ -158,6 +190,7 @@ class GrifoApp(QObject):
             desktop: Real clipboard and keyboard; `None` outside Windows.
             listener_factory: Builds the shortcut listener; `None` disables the shortcut.
             autostart: Applies "Start with Windows"; `None` outside Windows.
+            effects: Windows 11 window effects; `None` keeps the solid look.
             config_file: Settings file; defaults to the standard path.
             open_url: Opens an address in the browser.
             copy: Puts text on the clipboard.
@@ -166,6 +199,7 @@ class GrifoApp(QObject):
         super().__init__()
         self._desktop = desktop
         self._autostart = autostart
+        self._effects = effects
         self._open_url = open_url
         self._copy = copy
         self._quit_app = quit_app
@@ -269,6 +303,7 @@ class GrifoApp(QObject):
             open_url=self._open_url,
             open_settings=self.open_settings,
             footer_text=service.footer_text(),
+            backdrop=self._effects.popup if self._effects is not None else None,
         )
         self.palette.show_near_cursor()
         return self.palette
@@ -280,7 +315,11 @@ class GrifoApp(QObject):
             The settings window.
         """
         if self.settings_window is None or not self.settings_window.isVisible():
-            self.settings_window = SettingsWindow(self.settings, self._open_url)
+            self.settings_window = SettingsWindow(
+                self.settings,
+                self._open_url,
+                title_bar=self._effects.title_bar if self._effects is not None else None,
+            )
         self.settings_window.show()
         self.settings_window.raise_()
         self.settings_window.activateWindow()
@@ -311,7 +350,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _qt_app() -> QApplication:
-    """Return the Qt application, creating it if needed.
+    """Return the Qt application with Grifo's theme, creating it if needed.
 
     Returns:
         The application.
@@ -319,6 +358,9 @@ def _qt_app() -> QApplication:
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("Grifo")
     app.setWindowIcon(app_icon())
+    if app.findChild(Theme) is None:
+        tokens = Theme(app).apply()
+        log.info("Theme: %s, accent %s", "dark" if tokens.dark else "light", tokens.accent)
     return app  # type: ignore[return-value]
 
 
@@ -387,6 +429,7 @@ def run_windows(parts: WindowsParts | None = None) -> int:
             desktop=parts.desktop,
             listener_factory=parts.listener_factory,
             autostart=parts.autostart,
+            effects=parts.effects,
         )
         holder.append(grifo)
         grifo.start()
