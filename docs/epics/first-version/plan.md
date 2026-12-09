@@ -432,6 +432,11 @@ above. Empty → `ActionError("Nothing to replace")`.
 - Receives by injection: `actions`, `run(key, text)`, `copy(text)`, `replace(text)`,
   `open_url(url)`, `open_settings()`, `footer_text` — so it can be tested without Windows or
   network.
+- `services/palette_service.PaletteService(settings, store, desktop, client)`: `actions()`,
+  `run(key, text)` (blocking; the worker calls it), `replace(text, hide)` and `footer_text()`
+  (`CHATGPT_FOOTER` = "Using ChatGPT plan" when signed in, `"AI: <model>"` for the
+  compatible provider). It reads the settings through a getter, so saved changes apply at
+  once. It re-exports `USAGE_URL` so the UI never imports adapters.
 
 ### ui/palette/result_view.py
 - `TextResult`: title (action name), text in a read-only `QPlainTextEdit`, buttons

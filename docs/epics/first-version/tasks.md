@@ -162,7 +162,7 @@ keyboard and clipboard.
   - Manual on Windows: select text in Notepad and check that capture and replace work and the
     clipboard is restored (needs the palette, T13).
 
-## T10 — Palette: list, search and navigation (`ui/palette/`, `services/palette_service.py`)  ·  [ ]
+## T10 — Palette: list, search and navigation (`ui/palette/`, `services/palette_service.py`)  ·  [x]
 - Acceptance (pytest-qt, offscreen):
   - Field with placeholder "Search actions…" and all the actions; first item selected.
   - 80-character text → strip with the first 60 + "…" and "· 80 characters".
