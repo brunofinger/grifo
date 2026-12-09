@@ -389,7 +389,8 @@ class Desktop(Protocol):
     def sleep(self, ms: int) -> None: ...
 ```
 `win32.py` also implements `DpapiCipher` (`CryptProtectData`/`CryptUnprotectData` via
-ctypes, user scope) and the `HKCU\...\Run` registry entry (via `winreg`).
+ctypes, user scope). The `HKCU\...\Run` entry lives in `autostart.py`, which takes the
+registry module as a parameter so it is tested with a fake `winreg` on any system.
 - `hotkey.parse_hotkey("ctrl+alt+space") -> (modifiers, vk)`: accepts ctrl, alt, shift, win,
   letters, digits, F1–F24, space, enter, tab; invalid → `ValueError`. Always `MOD_NOREPEAT`.
 - `win32.HotkeyListener(on_triggered, on_failed)`: `start(hotkey) -> bool`, `stop()`. It runs
@@ -400,8 +401,11 @@ ctypes, user scope) and the `HKCU\...\Run` registry entry (via `winreg`).
 - `win32.Win32Desktop` implements `Desktop` (`CF_UNICODETEXT`, `GetClipboardSequenceNumber`,
   `GetAsyncKeyState`, `SendInput`). Its writes also set the clipboard formats that keep them out
   of clipboard history (Win+V) and cloud sync.
-- `win32.autostart_enabled()` / `set_autostart(enabled, command)`: the `Grifo` value in
+- `autostart.autostart_enabled()` / `set_autostart(enabled, command)`: the `Grifo` value in
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+- Packaging: `packaging/grifo.spec` (PyInstaller one-folder, windowed, `grifo.ico`) drops Qt
+  parts Grifo never uses; `scripts/build-windows.ps1` exports the runtime pins from
+  `uv.lock`, builds in `%TEMP%` (fast even from a WSL share) and copies `dist\Grifo` back.
 
 ### adapters/selection.py
 `capture_selection(desktop, timeout_ms=400) -> str`:

@@ -326,7 +326,10 @@ def test_run_windows_starts_and_second_run_shows_settings(
     assert app.run_windows(fake_parts(listeners)) == 0
     assert seen == {"second": False, "settings_shown": True}
     assert listeners[0].started == ["ctrl+alt+space"]
-    assert (tmp_path / "cfg" / "grifo" / "grifo.log").exists()
+    log_file = tmp_path / "cfg" / "grifo" / "grifo.log"
+    for handler in logging.getLogger().handlers:
+        handler.flush()
+    assert f"Grifo {__version__} started" in log_file.read_text(encoding="utf-8")
 
 
 def test_run_windows_exits_when_already_running(monkeypatch, qapp, unique_guard, restore_logging):
@@ -344,8 +347,11 @@ def test_windows_parts_uses_win32(monkeypatch):
     calls = []
     fake.Win32Desktop = lambda: "desktop"
     fake.HotkeyListener = "listener-class"
-    fake.set_autostart = lambda enabled, command: calls.append((enabled, command))
     monkeypatch.setitem(sys.modules, "grifo.adapters.windows.win32", fake)
+    monkeypatch.setattr(
+        "grifo.adapters.windows.autostart.set_autostart",
+        lambda enabled, command: calls.append((enabled, command)),
+    )
     import grifo.adapters.windows as windows_pkg
 
     monkeypatch.setattr(windows_pkg, "win32", fake, raising=False)

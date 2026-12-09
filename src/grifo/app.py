@@ -93,12 +93,13 @@ def windows_parts() -> WindowsParts:
         The desktop, the listener factory and the autostart switch.
     """
     from grifo.adapters.windows import win32
+    from grifo.adapters.windows.autostart import set_autostart
 
     command = autostart_command(bool(getattr(sys, "frozen", False)), sys.executable)
     return WindowsParts(
         desktop=win32.Win32Desktop(),
         listener_factory=win32.HotkeyListener,
-        autostart=lambda enabled: win32.set_autostart(enabled, command),
+        autostart=lambda enabled: set_autostart(enabled, command),
     )
 
 
@@ -372,6 +373,7 @@ def run_windows(parts: WindowsParts | None = None) -> int:
         )
         holder.append(grifo)
         grifo.start()
+        log.info("Grifo %s started", __version__)
         try:
             return _exec(app)
         finally:

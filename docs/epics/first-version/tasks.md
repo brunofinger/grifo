@@ -219,7 +219,7 @@ keyboard and clipboard.
   - `uv run grifo --demo "text"` opens the palette on Linux (offscreen smoke test).
   - Manual on Windows: Ctrl+Alt+Space in Notepad opens the palette with the text.
 
-## T14 — Executable and start with Windows  ·  [ ]
+## T14 — Executable and start with Windows  ·  [x]
 - `packaging/grifo.spec` (PyInstaller `--onedir --windowed`, icon), script
   `scripts/build-windows.ps1`, Start with Windows option via `HKCU\...\Run`.
 - Acceptance:
@@ -227,6 +227,10 @@ keyboard and clipboard.
   - Manual: `scripts/build-windows.ps1` produces `dist/Grifo/Grifo.exe`, which passes the
     brief's "How to test at the end" script, including signing in with ChatGPT and Fix text
     using the plan.
+  - Done: `adapters/windows/autostart.py` tested with a fake `winreg` (and the real registry on
+    Windows); the build gives a 78 MB `dist/Grifo` (unused Qt parts filtered in the spec);
+    a smoke run of `Grifo.exe` stays up, writes `grifo.log`, and a second run exits with 0.
+    The brief's end-to-end script (real ChatGPT sign-in, Notepad) is the user's manual check.
 
 ## T15 — UI polish: theme and effects (`ui/theme.py`, `ui/palette/`, `ui/settings/`, `adapters/windows/`)  ·  [ ]
 Goal: a modern Windows 11 look for the palette and the settings, keeping PySide6 and no

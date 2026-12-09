@@ -5,11 +5,9 @@ Import this module only when `sys.platform == "win32"`.
 
 from __future__ import annotations
 
-import contextlib
 import ctypes
 import threading
 import time
-import winreg
 from collections.abc import Callable
 from ctypes import wintypes
 
@@ -525,45 +523,3 @@ class HotkeyListener:
         _user32.PostThreadMessageW(self._thread_id, _WM_QUIT, 0, 0)
         thread.join(timeout=5)
         self._thread = None
-
-
-# --- start with Windows ----------------------------------------------------------------
-
-RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-APP_VALUE = "Grifo"
-
-
-def autostart_enabled(name: str = APP_VALUE) -> bool:
-    """Tell whether Grifo starts with Windows.
-
-    Args:
-        name: Value name in the `Run` key.
-
-    Returns:
-        `True` if the current user's `Run` key has the value.
-    """
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
-            winreg.QueryValueEx(key, name)
-    except FileNotFoundError:
-        return False
-    return True
-
-
-def set_autostart(enabled: bool, command: str, name: str = APP_VALUE) -> None:
-    """Turn starting with Windows on or off for the current user.
-
-    Args:
-        enabled: Whether to start with Windows.
-        command: Command line to run at sign-in (e.g. the quoted `.exe` path).
-        name: Value name in the `Run` key.
-
-    Raises:
-        OSError: If the registry refuses the change.
-    """
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
-        if enabled:
-            winreg.SetValueEx(key, name, 0, winreg.REG_SZ, command)
-        else:
-            with contextlib.suppress(FileNotFoundError):
-                winreg.DeleteValue(key, name)

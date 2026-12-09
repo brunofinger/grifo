@@ -96,7 +96,7 @@ def test_hotkey_rejects_invalid_text():
 
 
 def test_autostart_roundtrip():
-    from grifo.adapters.windows.win32 import autostart_enabled, set_autostart
+    from grifo.adapters.windows.autostart import autostart_enabled, set_autostart
 
     name = "GrifoTest"
     try:

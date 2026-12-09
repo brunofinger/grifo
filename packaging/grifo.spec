@@ -1,0 +1,70 @@
+# PyInstaller spec for Grifo.exe (one folder, no console). Build with scripts/build-windows.ps1.
+# ruff: noqa
+from pathlib import Path
+
+ROOT = Path(SPECPATH).parent
+
+# Qt modules Grifo never imports; leaving them out keeps dist/Grifo small.
+EXCLUDES = [
+    "PySide6.QtWebEngineCore",
+    "PySide6.QtWebEngineWidgets",
+    "PySide6.QtWebEngineQuick",
+    "PySide6.QtQml",
+    "PySide6.QtQuick",
+    "PySide6.Qt3DCore",
+    "PySide6.QtMultimedia",
+    "PySide6.QtCharts",
+    "PySide6.QtDataVisualization",
+    "PySide6.QtPdf",
+    "PySide6.QtSql",
+    "PySide6.QtTest",
+    "tkinter",
+]
+
+a = Analysis(
+    [str(ROOT / "packaging" / "grifo_entry.py")],
+    pathex=[str(ROOT / "src")],
+    excludes=EXCLUDES,
+    noarchive=False,
+)
+# Qt files Grifo does not need: the virtual keyboard (pulls in Quick/QML), the PDF image
+# plugin (pulls in Qt PDF), software OpenGL, Qt's own TLS (httpx uses Python's ssl),
+# translations (the UI is English) and the non-Windows platform plugins.
+DROP = (
+    "opengl32sw.dll",
+    "qtvirtualkeyboardplugin",
+    "Qt6VirtualKeyboard",
+    "Qt6Quick",
+    "Qt6Qml",
+    "Qt6Pdf",
+    "imageformats\\qpdf",
+    "PySide6\\translations",
+    "\\tls\\",
+    "networkinformation",
+    "qdirect2d",
+    "qoffscreen",
+    "qminimal",
+)
+
+
+def keep(entry):
+    """Tell whether a bundled file is needed."""
+    name = entry[0].replace("/", "\\")
+    return not any(part.lower() in name.lower() for part in DROP)
+
+
+a.binaries = [b for b in a.binaries if keep(b)]
+a.datas = [d for d in a.datas if keep(d)]
+
+pyz = PYZ(a.pure)
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="Grifo",
+    icon=str(ROOT / "packaging" / "grifo.ico"),
+    console=False,
+    upx=False,
+)
+coll = COLLECT(exe, a.binaries, a.datas, name="Grifo", upx=False)
