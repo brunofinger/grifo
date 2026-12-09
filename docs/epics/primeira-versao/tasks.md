@@ -106,7 +106,7 @@ de transferência reais.
   - `invalid_client` no refresh → `SessionExpired(reset_registration=True)`.
   - `Settings.chatgpt_client_id` guarda o ID emitido entre logins.
 
-## T7 — Provedor ChatGPT na Responses API (`adapters/ai/chatgpt.py`, `adapters/ai/factory.py`)  ·  [ ]
+## T7 — Provedor ChatGPT na Responses API (`adapters/ai/chatgpt.py`, `adapters/ai/factory.py`)  ·  [x]
 - Aceite (`httpx.MockTransport` devolvendo SSE):
   - Sem tokens → `ActionError(kind="sign_in")`; sem modelo → `ActionError(kind="not_configured")`.
   - O corpo enviado tem `model`, `instructions`, `input` com 1 mensagem user, `store` False e

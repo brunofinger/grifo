@@ -784,3 +784,12 @@ def test_sign_in_timeout(client, fake, store):
             timeout_s=0.2,
             preferred_port=free_port(),
         )
+
+
+def test_session_signed_in_and_clear(client, store):
+    session = Session(store, client)
+    assert session.signed_in() is False
+    store.set_chatgpt(tokens())
+    assert session.signed_in() is True
+    session.clear()
+    assert session.signed_in() is False and store.get_chatgpt() is None

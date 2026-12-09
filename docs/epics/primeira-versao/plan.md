@@ -314,9 +314,11 @@ Regras:
 ### adapters/ai/chatgpt.py — Responses API com o plano do ChatGPT
 ```python
 class ChatGPTProvider:
-    def __init__(self, settings, store, client, now=time.time): ...
+    def __init__(self, model: str, session: Session, client: httpx.Client, sleep=time.sleep): ...
     def list_models(self) -> list[tuple[str, str]]   # [(slug, display_name)] com visibility == "list"
 ```
+- Os tokens vêm da `Session` da T6 (renovação e lock ficam lá); `get_provider` monta
+  `Session(store, client)`.
 - `check_ready`: sem tokens → `ActionError("Entre com o ChatGPT em Configurações", kind="sign_in")`;
   sem `chatgpt_model` → `ActionError("Escolha um modelo do ChatGPT em Configurações", kind="not_configured")`.
 - Antes de cada chamada: se `expires_at - now() < 120` → `refresh` e salva. `SessionExpired`

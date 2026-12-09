@@ -711,6 +711,19 @@ class Session:
         self._store.set_chatgpt(fresh)
         return fresh
 
+    def signed_in(self) -> bool:
+        """Diz se há login salvo, sem renovar nada.
+
+        Returns:
+            `True` se o cofre tem tokens do ChatGPT.
+        """
+        return self._store.get_chatgpt() is not None
+
+    def clear(self) -> None:
+        """Apaga os tokens locais (a sessão foi recusada de vez pela API)."""
+        with self._lock:
+            self._store.set_chatgpt(None)
+
     def tokens(self) -> ChatGPTTokens | None:
         """Devolve tokens válidos, renovando antes se estiverem para expirar.
 
