@@ -7,6 +7,7 @@
 | Interface | PySide6 (Qt 6) |
 | Projeto e dependências | uv (`pyproject.toml`, `uv.lock`) |
 | HTTP (IA e OAuth) | httpx (inclui leitura de SSE com `client.stream`) |
+| Validação do `id_token` | PyJWT + cryptography (RS256 pelo JWKS) |
 | IA — provedor padrão | **ChatGPT**: "Sign in with ChatGPT" (OAuth 2.0 + PKCE, app open-source) e Responses API usando o plano do usuário |
 | IA — provedor alternativo | **API compatível com OpenAI** (chat completions): OpenAI com chave, OpenRouter, Ollama, LM Studio |
 | Segredos (tokens, chave) | arquivo cifrado com DPAPI do Windows (`CryptProtectData` via ctypes); chave da API também pela variável `GRIFO_AI_API_KEY` |
@@ -289,8 +290,17 @@ Regras:
   (`oaiapp_…`) vem no callback do primeiro registro e é guardado em `ChatGPTTokens.client_id`.
   Se o `scope` devolvido não contiver `chatgpt.tokens.use.direct` →
   `AuthError("Você não autorizou o uso do plano do ChatGPT no Grifo")`.
-  O e-mail vem do `id_token` (payload JWT decodificado sem validar assinatura — é só para
-  exibir; a segurança vem do TLS e do PKCE).
+  O `id_token` é **validado** (exigência da doc oficial): assinatura RS256 pelo JWKS do
+  `jwks_uri` da descoberta, emissor, audiência = ID emitido, expiração e o `nonce` desta
+  tentativa (PyJWT com `cryptography`). O e-mail sai das declarações validadas.
+- O ID emitido fica em `Settings.chatgpt_client_id` (não é segredo), para sobreviver a um
+  logout ou sessão expirada; o callback de reautorização pode omitir `client_id`, e um
+  `client_id` diferente do pendente é rejeitado. `invalid_client` no refresh descarta o
+  registro (`SessionExpired(reset_registration=True)`) e o próximo login recomeça com
+  `dynamic_agent_client`.
+- `Session(store, client)` mantém o `access_token` válido: `tokens()` renova quando faltam
+  menos de 120 s; `force_refresh(token_recusado)` renova após um 401, sem renovar de novo se
+  outra thread já renovou. Sessão expirada apaga os tokens; erro temporário os mantém.
 - `refresh`: POST form `grant_type=refresh_token`, `client_id` emitido, `refresh_token`,
   `resource`; sem `scope`. Guarda **sempre** o novo `refresh_token`. Erros `invalid_grant`,
   `invalid_refresh_token`, `token_expired`, `refresh_token_expired`,

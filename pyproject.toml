@@ -8,6 +8,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "pyside6>=6.8",
     "httpx>=0.28",
+    "pyjwt[crypto]>=2.9",
 ]
 
 [project.scripts]

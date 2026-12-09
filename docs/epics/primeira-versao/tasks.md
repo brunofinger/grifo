@@ -76,7 +76,7 @@ de transferência reais.
   - Chave `"k"` → `Authorization: Bearer k`; chave vazia → sem `Authorization`.
   - Timeout → "A IA não respondeu em 30 s"; conexão → começa com "Não foi possível conectar à IA".
 
-## T6 — Login com o ChatGPT (`adapters/ai/chatgpt_auth.py`)  ·  [ ]
+## T6 — Login com o ChatGPT (`adapters/ai/chatgpt_auth.py`)  ·  [x]
 - Aceite (`httpx.MockTransport`, navegador falso):
   - `make_pkce()`: `challenge == base64url(sha256(verifier))` sem `=`; dois PKCE diferentes.
   - `authorize_url(first_time=True)` tem `client_id=dynamic_agent_client`,
@@ -101,6 +101,10 @@ de transferência reais.
     navegador falso faz GET no `redirect_uri` com `code` e `state` certos; os tokens vão para
     o cofre; porta 1455 ocupada → usa outra porta.
   - Nenhum token aparece em mensagens de erro (verificar o texto das exceções).
+  - `id_token` com `nonce`, audiência, emissor, assinatura ou expiração errados → `AuthError`.
+  - Callback de reautorização sem `client_id` usa o pendente; com outro `client_id` → `AuthError`.
+  - `invalid_client` no refresh → `SessionExpired(reset_registration=True)`.
+  - `Settings.chatgpt_client_id` guarda o ID emitido entre logins.
 
 ## T7 — Provedor ChatGPT na Responses API (`adapters/ai/chatgpt.py`, `adapters/ai/factory.py`)  ·  [ ]
 - Aceite (`httpx.MockTransport` devolvendo SSE):

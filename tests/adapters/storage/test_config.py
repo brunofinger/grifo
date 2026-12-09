@@ -19,6 +19,7 @@ def test_load_missing_file_returns_defaults(path):
     assert s.ai_provider == "chatgpt"
     assert s.chatgpt_model == ""
     assert s.chatgpt_email == ""
+    assert s.chatgpt_client_id == ""
     assert s.chatgpt_welcome_shown is False
     assert s.ai_base_url == "https://api.openai.com/v1"
     assert s.ai_model == ""

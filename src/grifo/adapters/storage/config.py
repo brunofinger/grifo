@@ -29,7 +29,10 @@ class Settings:
     Attributes:
         ai_provider: `chatgpt` (plano do ChatGPT) ou `compatible` (API compatível com OpenAI).
         chatgpt_model: Slug do modelo escolhido na lista do ChatGPT.
-        chatgpt_email: E-mail da conta conectada, só para exibir.
+        chatgpt_email: E-mail da conta conectada, só para exibir e como `login_hint`.
+        chatgpt_client_id: ID emitido para esta instalação no primeiro login (`oaiapp_…`).
+            Não é segredo e fica aqui (não no cofre) para sobreviver a um logout ou a uma
+            sessão expirada: o próximo login reaproveita o mesmo registro.
         chatgpt_welcome_shown: Se o aviso "Você está usando seu plano do ChatGPT" já apareceu.
         ext_agent_host_id: Identificador desta instalação, exigido pelo login do ChatGPT.
             É gerado uma vez e nunca muda.
@@ -43,6 +46,7 @@ class Settings:
     ai_provider: str = "chatgpt"
     chatgpt_model: str = ""
     chatgpt_email: str = ""
+    chatgpt_client_id: str = ""
     chatgpt_welcome_shown: bool = False
     ext_agent_host_id: str = ""
     ai_base_url: str = "https://api.openai.com/v1"
