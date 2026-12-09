@@ -18,6 +18,10 @@ Comandos de verificação (sempre): `uv run pytest` e `uv run ruff check .`.
   - O JSON salvo não contém nenhuma chave de API.
   - `set_api_key("k")` / `get_api_key()` usam `keyring` com serviço `"Grifo"` (testado com
     backend falso); `set_api_key("")` apaga.
+  - Com `GRIFO_AI_API_KEY=" env-k "` no ambiente, `get_api_key()` devolve `"env-k"` mesmo
+    com outra chave no keyring; com a variável vazia ou ausente, usa o keyring.
+  - `OPENAI_API_KEY` no ambiente é ignorada.
+  - Keyring que lança exceção → `get_api_key()` devolve `""` sem propagar.
 
 ## T3 — Ações locais e filtro (`actions.py`, `textfilter.py`)  ·  [ ]
 - Aceite:
@@ -106,6 +110,8 @@ Comandos de verificação (sempre): `uv run pytest` e `uv run ruff check .`.
   - Atalho inválido desabilita Salvar e mostra "Atalho inválido".
   - Testar conexão mostra "Testando…" e depois "Conexão OK" (ou o erro).
   - Salvar chama `save()` com os novos valores e `set_api_key` com a chave.
+  - Com `GRIFO_AI_API_KEY` definida, o campo da chave fica desabilitado com o texto
+    "Usando a variável de ambiente GRIFO_AI_API_KEY" e Salvar não chama `set_api_key`.
 
 ## T10 — Bandeja, atalho global e app (`ui/tray.py`, `platform/hotkey.py`, `app.py`)  ·  [ ]
 - Aceite:

@@ -7,7 +7,7 @@
 | Interface | PySide6 (Qt 6) |
 | Projeto e dependências | uv (`pyproject.toml`, `uv.lock`) |
 | HTTP (IA) | httpx |
-| Chave da IA | keyring (Gerenciador de Credenciais do Windows) |
+| Chave da IA | variável `GRIFO_AI_API_KEY`; senão keyring (Gerenciador de Credenciais do Windows) |
 | Windows (atalho, teclado, foco) | ctypes sobre a API Win32 (`RegisterHotKey`, `SendInput`, `GetAsyncKeyState`) |
 | Testes | pytest + pytest-qt (Qt `offscreen`) |
 | Lint/format | ruff |
@@ -19,7 +19,7 @@ src/grifo/
   __init__.py        # __version__
   __main__.py        # python -m grifo → app.main()
   app.py             # QApplication, bandeja, liga atalho → captura → paleta
-  config.py          # Settings (dataclass), load/save JSON, chave via keyring
+  config.py          # Settings (dataclass), load/save JSON, chave via env ou keyring
   actions.py         # Action, resultados, default_actions(), run_local()
   ai.py              # AiConfig, endpoint, build_body, parse_response, complete()
   prompts.py         # messages_for(key, text)
@@ -71,10 +71,15 @@ class Settings:
 def config_path() -> Path            # %APPDATA%\Grifo\config.json (ou ~/.config/grifo fora do Windows)
 def load(path: Path | None = None) -> Settings   # arquivo ausente ou inválido → padrões; chaves desconhecidas ignoradas
 def save(s: Settings, path: Path | None = None) -> None   # cria a pasta; JSON UTF-8 com indent 2
-def get_api_key() -> str             # keyring.get_password("Grifo", "ai_api_key") or ""
-def set_api_key(key: str) -> None    # vazio → apaga a credencial
+API_KEY_ENV = "GRIFO_AI_API_KEY"
+def api_key_from_env(environ=os.environ) -> str | None   # valor com strip(); ausente/vazio → None
+def get_api_key(environ=os.environ) -> str           # variável de ambiente primeiro; senão keyring.get_password("Grifo", "ai_api_key") or ""
+def set_api_key(key: str) -> None    # grava no keyring; vazio → apaga a credencial
 ```
-A chave **nunca** vai para o JSON.
+A chave **nunca** vai para o JSON. Ordem de leitura: `GRIFO_AI_API_KEY` (se definida e não
+vazia) → Gerenciador de Credenciais → `""`. Só a variável `GRIFO_AI_API_KEY` é lida
+(não `OPENAI_API_KEY`, para não mandar a chave da OpenAI a outro endereço sem querer).
+Erros do keyring (sem backend, etc.) viram `""` com log de aviso, nunca exceção.
 
 ### actions.py
 ```python
@@ -223,6 +228,8 @@ tradução (lista + adicionar/remover; sem vazio nem repetido ignorando maiúscu
 (validado com `parse_hotkey`), Iniciar com o Windows. Botões Testar conexão
 ("Testando…" → resultado em verde ou erro em vermelho, rodando no `QThreadPool`), Salvar,
 Cancelar. Salvar grava o JSON, a chave no keyring e re-registra o atalho.
+Com `GRIFO_AI_API_KEY` definida, o campo Chave da API fica desabilitado e mostra
+"Usando a variável de ambiente GRIFO_AI_API_KEY"; Salvar não mexe no keyring.
 Iniciar com o Windows: valor `Grifo` em `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
 (via `winreg`, atrás do `Desktop`/módulo do Windows).
 
@@ -241,7 +248,7 @@ Bandeja com ícone, tooltip "Grifo — Ctrl+Alt+Espaço", menu "Abrir paleta", "
 | Captura por Ctrl+C simulado | UI Automation | Funciona em quase todo programa; a área de transferência é restaurada |
 | IA no formato OpenAI chat completions | Anthropic, Gemini nativos | Um formato cobre OpenAI, OpenRouter, Ollama, LM Studio e outros |
 | Sem streaming | Streaming | Trechos curtos; fica para depois |
-| Chave no keyring | No JSON | Não fica em texto puro no disco |
+| Chave pela variável `GRIFO_AI_API_KEY`, com o keyring como alternativa | Só keyring; chave no JSON | A variável é prática para quem já guarda chaves assim; o keyring permite digitar a chave no app sem deixá-la em texto puro no disco |
 | Protocol `Desktop` com fake nos testes | Testar só no Windows | Testes rodam no WSL e no CI Linux |
 | PyInstaller `--onedir` | Nuitka, `--onefile` | Build simples e abre mais rápido que onefile |
 

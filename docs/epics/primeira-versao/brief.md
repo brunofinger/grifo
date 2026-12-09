@@ -47,8 +47,9 @@ atalho, com um botão **Testar conexão**.
 ## Escopo
 - Incluído:
   - Projeto Python novo (uv, pytest, ruff) com o pacote `grifo`.
-  - Configurações em JSON em `%APPDATA%\Grifo\config.json`; chave da IA no Gerenciador de
-    Credenciais do Windows (`keyring`).
+  - Configurações em JSON em `%APPDATA%\Grifo\config.json`; chave da IA lida da variável
+    de ambiente `GRIFO_AI_API_KEY` ou, se ela não existir, do Gerenciador de Credenciais do
+    Windows (`keyring`), onde fica a chave digitada nas configurações.
   - Atalho global, captura do texto selecionado e ícone na bandeja (Windows).
   - Paleta com busca, navegação por teclado e exibição de resultados.
   - Cliente de IA (chat completions compatível com OpenAI, sem streaming) e as ações de IA.

@@ -17,7 +17,13 @@ resultado pode ser copiado ou colado direto no lugar da seleção.
 Python 3.12 · PySide6 (Qt 6) · httpx · keyring · uv · pytest + pytest-qt · ruff · PyInstaller.
 
 As ações de IA usam qualquer API compatível com a OpenAI (OpenAI, OpenRouter, Ollama,
-LM Studio…), configurada no próprio app.
+LM Studio…), configurada no próprio app. A chave vem da variável de ambiente
+`GRIFO_AI_API_KEY` ou, se ela não existir, da chave digitada nas configurações (guardada no
+Gerenciador de Credenciais do Windows, nunca no `config.json`):
+
+```powershell
+setx GRIFO_AI_API_KEY "sua-chave"
+```
 
 ## Desenvolvimento
 ```bash
