@@ -1,4 +1,4 @@
-"""Ações da paleta: a lista padrão, os tipos de resultado e as ações locais (sem IA)."""
+"""Palette actions: the default list, the result types and the local (non-AI) actions."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from urllib.parse import quote_plus
 
 
 class Kind(StrEnum):
-    """Tipo de uma ação, usado pela interface para rótulos e comportamento."""
+    """Type of an action, used by the interface for labels and behavior."""
 
     LOCAL = "local"
     AI = "ai"
@@ -18,13 +18,13 @@ class Kind(StrEnum):
 
 @dataclass(frozen=True)
 class Action:
-    """Uma ação que aparece na paleta.
+    """An action shown in the palette.
 
     Attributes:
-        key: Identificador estável (ex.: `ai_fix`, `ai_translate:Inglês`).
-        name: Nome mostrado na lista.
-        description: Texto curto abaixo do nome; também entra na busca.
-        kind: Tipo da ação.
+        key: Stable identifier (e.g. `ai_fix`, `ai_translate:English`).
+        name: Name shown in the list.
+        description: Short text under the name; also used by the search.
+        kind: Type of the action.
     """
 
     key: str
@@ -35,10 +35,10 @@ class Action:
 
 @dataclass(frozen=True)
 class TextResult:
-    """Resultado com um único texto (pode ser copiado ou substituir a seleção).
+    """Result with a single text (can be copied or replace the selection).
 
     Attributes:
-        value: O texto resultante.
+        value: The resulting text.
     """
 
     value: str
@@ -46,11 +46,11 @@ class TextResult:
 
 @dataclass(frozen=True)
 class LabeledText:
-    """Um item de um resultado múltiplo.
+    """One item of a multi-text result.
 
     Attributes:
-        label: Rótulo do item (ex.: o idioma).
-        value: O texto do item.
+        label: Item label (e.g. the language).
+        value: Item text.
     """
 
     label: str
@@ -59,10 +59,10 @@ class LabeledText:
 
 @dataclass(frozen=True)
 class MultiResult:
-    """Resultado com vários textos rotulados (ex.: Traduzir para todos os idiomas).
+    """Result with several labeled texts (e.g. Translate to all languages).
 
     Attributes:
-        items: Os itens, na ordem em que devem ser mostrados.
+        items: The items, in display order.
     """
 
     items: list[LabeledText]
@@ -70,10 +70,10 @@ class MultiResult:
 
 @dataclass(frozen=True)
 class OpenUrlResult:
-    """Resultado que pede para abrir um endereço no navegador.
+    """Result that asks to open an address in the browser.
 
     Attributes:
-        url: O endereço a abrir.
+        url: The address to open.
     """
 
     url: str
@@ -85,70 +85,70 @@ ERROR_KINDS = ("generic", "not_configured", "sign_in", "usage_limit")
 
 
 class ActionError(Exception):
-    """Erro mostrado ao usuário na paleta.
+    """Error shown to the user in the palette.
 
     Attributes:
-        kind: Qual botão a interface oferece: `generic` (nenhum), `not_configured`
-            (Abrir configurações), `sign_in` (Entrar com o ChatGPT) ou `usage_limit`
-            (Gerenciar uso).
+        kind: Which button the interface offers: `generic` (none), `not_configured`
+            (Open Settings), `sign_in` (Sign in with ChatGPT) or `usage_limit`
+            (Manage usage).
     """
 
     def __init__(self, message: str, kind: str = "generic"):
-        """Cria o erro.
+        """Create the error.
 
         Args:
-            message: Mensagem em português, mostrada como está.
-            kind: Um dos valores de `ERROR_KINDS`.
+            message: Message shown as is.
+            kind: One of `ERROR_KINDS`.
 
         Raises:
-            ValueError: Se `kind` não for um dos valores conhecidos.
+            ValueError: If `kind` is not a known value.
         """
         if kind not in ERROR_KINDS:
-            raise ValueError(f"kind inválido: {kind}")
+            raise ValueError(f"invalid kind: {kind}")
         super().__init__(message)
         self.kind = kind
 
 
 TRANSLATE_PREFIX = "ai_translate:"
 
-_AI_BEFORE_LANGUAGES = [("ai_fix", "Corrigir texto", "Corrige ortografia e gramática")]
+_AI_BEFORE_LANGUAGES = [("ai_fix", "Fix text", "Fixes spelling and grammar")]
 _AI_AFTER_LANGUAGES = [
-    ("ai_improve", "Melhorar texto", "Deixa o texto mais claro"),
-    ("ai_formal", "Mais formal", "Reescreve em tom formal"),
-    ("ai_casual", "Mais informal", "Reescreve em tom informal"),
-    ("ai_summarize", "Resumir", "Resumo curto"),
-    ("ai_explain", "Explicar", "Explica em linguagem simples"),
+    ("ai_improve", "Improve text", "Makes the text clearer"),
+    ("ai_formal", "More formal", "Rewrites in a formal tone"),
+    ("ai_casual", "More casual", "Rewrites in a casual tone"),
+    ("ai_summarize", "Summarize", "Short summary"),
+    ("ai_explain", "Explain", "Explains in plain language"),
 ]
 _LOCAL = [
-    ("uppercase", "Maiúsculas", "Converte para MAIÚSCULAS", Kind.LOCAL),
-    ("lowercase", "Minúsculas", "Converte para minúsculas", Kind.LOCAL),
-    ("remove_line_breaks", "Remover quebras de linha", "Junta as linhas num parágrafo", Kind.LOCAL),
-    ("web_search", "Pesquisar no Google", "Abre a busca no navegador", Kind.OPEN_URL),
+    ("uppercase", "Uppercase", "Converts to UPPERCASE", Kind.LOCAL),
+    ("lowercase", "Lowercase", "Converts to lowercase", Kind.LOCAL),
+    ("remove_line_breaks", "Remove line breaks", "Joins the lines into one paragraph", Kind.LOCAL),
+    ("web_search", "Search Google", "Opens the search in the browser", Kind.OPEN_URL),
 ]
 
 
 def default_actions(languages: list[str]) -> list[Action]:
-    """Monta a lista de ações da paleta, na ordem em que aparecem.
+    """Build the palette's action list, in display order.
 
     Args:
-        languages: Idiomas configurados para tradução; cada um vira uma ação
-            "Traduzir para <idioma>".
+        languages: Languages configured for translation; each one becomes a
+            "Translate to <language>" action.
 
     Returns:
-        As ações de IA primeiro e as locais no fim. "Traduzir para todos os idiomas"
-        só aparece com 2 ou mais idiomas.
+        The AI actions first and the local ones last. "Translate to all languages" only
+        appears with 2 or more languages.
     """
     actions = [Action(k, n, d, Kind.AI) for k, n, d in _AI_BEFORE_LANGUAGES]
     actions += [
-        Action(f"{TRANSLATE_PREFIX}{lang}", f"Traduzir para {lang}", "Tradução por IA", Kind.AI)
+        Action(f"{TRANSLATE_PREFIX}{lang}", f"Translate to {lang}", "AI translation", Kind.AI)
         for lang in languages
     ]
     if len(languages) >= 2:
         actions.append(
             Action(
                 "ai_translate_all",
-                "Traduzir para todos os idiomas",
-                "Uma tradução por idioma",
+                "Translate to all languages",
+                "One translation per language",
                 Kind.AI,
             )
         )
@@ -158,42 +158,41 @@ def default_actions(languages: list[str]) -> list[Action]:
 
 
 def remove_line_breaks(text: str) -> str:
-    """Junta as linhas num parágrafo só.
+    """Join the lines into a single paragraph.
 
     Args:
-        text: Texto com quebras de linha, tabs ou espaços repetidos.
+        text: Text with line breaks, tabs or repeated spaces.
 
     Returns:
-        O texto com cada sequência de espaços em branco trocada por um espaço, sem
-        espaços nas pontas.
+        The text with every run of whitespace replaced by one space, trimmed.
     """
     return re.sub(r"\s+", " ", text).strip()
 
 
 def search_url(text: str) -> str:
-    """Monta o endereço de busca do Google para o texto.
+    """Build the Google search address for the text.
 
     Args:
-        text: Texto a pesquisar.
+        text: Text to search for.
 
     Returns:
-        `https://www.google.com/search?q=` seguido do texto codificado.
+        `https://www.google.com/search?q=` followed by the encoded text.
     """
     return "https://www.google.com/search?q=" + quote_plus(text.strip())
 
 
 def run_local(key: str, text: str) -> TextResult | OpenUrlResult:
-    """Executa uma ação que não usa IA.
+    """Run an action that does not use AI.
 
     Args:
-        key: Chave da ação (`uppercase`, `lowercase`, `remove_line_breaks` ou `web_search`).
-        text: Texto selecionado.
+        key: Action key (`uppercase`, `lowercase`, `remove_line_breaks` or `web_search`).
+        text: Selected text.
 
     Returns:
-        O texto transformado ou, para `web_search`, o endereço a abrir.
+        The transformed text or, for `web_search`, the address to open.
 
     Raises:
-        ActionError: Se a chave não for de uma ação local.
+        ActionError: If the key is not a local action.
     """
     match key:
         case "uppercase":
@@ -204,4 +203,4 @@ def run_local(key: str, text: str) -> TextResult | OpenUrlResult:
             return TextResult(remove_line_breaks(text))
         case "web_search":
             return OpenUrlResult(search_url(text))
-    raise ActionError(f"Ação desconhecida: {key}")
+    raise ActionError(f"Unknown action: {key}")

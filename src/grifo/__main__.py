@@ -1,4 +1,4 @@
-"""Permite rodar com `python -m grifo`."""
+"""Allows running with `python -m grifo`."""
 
 from grifo.app import main
 

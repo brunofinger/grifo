@@ -1,18 +1,18 @@
-"""Login "Sign in with ChatGPT" para apps open-source (OAuth 2.0 + PKCE, cliente público).
+"""ChatGPT sign-in for open-source apps (OAuth 2.0 + PKCE, public client).
 
-Segue a documentação oficial em
-https://developers.openai.com/siwc/token-sharing-open-source/sign-in (recurso em preview):
+Follows the official docs at
+https://developers.openai.com/siwc/token-sharing-open-source/sign-in (preview feature):
 
-- O primeiro login usa `client_id=dynamic_agent_client` com `agent_name_hint` e
-  `ext_agent_host_id`; o callback devolve o ID emitido (`oaiapp_…`) em `client_id`. Os
-  logins seguintes usam o ID emitido, sem `agent_name_hint`.
-- O callback é um servidor local em `127.0.0.1` (nunca `localhost`), que sobe antes de
-  abrir o navegador. Só a porta pode variar entre tentativas.
-- A troca do código usa o ID emitido, o `code_verifier` e o mesmo `redirect_uri`.
-- O `id_token` é validado (assinatura pelo JWKS, emissor, audiência, expiração e `nonce`).
-- O `refresh_token` muda a cada renovação; as renovações são feitas uma por vez.
+- The first sign-in uses `client_id=dynamic_agent_client` with `agent_name_hint` and
+  `ext_agent_host_id`; the callback returns the issued ID (`oaiapp_…`) in `client_id`.
+  Later sign-ins use the issued ID, without `agent_name_hint`.
+- The callback is a local server on `127.0.0.1` (never `localhost`), started before the
+  browser opens. Only the port may vary between attempts.
+- The code exchange uses the issued ID, the `code_verifier` and the same `redirect_uri`.
+- The `id_token` is validated (JWKS signature, issuer, audience, expiry and `nonce`).
+- The `refresh_token` rotates on every renewal; renewals happen one at a time.
 
-Nenhum token aparece em logs, URLs ou mensagens de erro.
+No token appears in logs, URLs or error messages.
 """
 
 from __future__ import annotations
@@ -63,38 +63,38 @@ _SESSION_EXPIRED_CODES = {
 
 
 class AuthError(Exception):
-    """Falha no login ou na sessão do ChatGPT, com mensagem para o usuário."""
+    """ChatGPT sign-in or session failure, with a message for the user."""
 
 
 class SessionExpired(AuthError):
-    """A sessão acabou de vez: é preciso entrar de novo.
+    """The session is over for good: the user must sign in again.
 
     Attributes:
-        reset_registration: Se o registro do app (o ID emitido) também ficou inválido e o
-            próximo login deve começar do zero com `dynamic_agent_client`.
+        reset_registration: Whether the app registration (the issued ID) is also invalid
+            and the next sign-in must start over with `dynamic_agent_client`.
     """
 
     def __init__(self, message: str, reset_registration: bool = False):
-        """Cria o erro.
+        """Create the error.
 
         Args:
-            message: Mensagem para o usuário.
-            reset_registration: Se o ID emitido também deve ser descartado.
+            message: Message for the user.
+            reset_registration: Whether the issued ID must be discarded too.
         """
         super().__init__(message)
         self.reset_registration = reset_registration
 
 
-# --- PKCE e URL de autorização ---------------------------------------------------------
+# --- PKCE and authorization URL --------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Pkce:
-    """Par PKCE de uma tentativa de login.
+    """PKCE pair of one sign-in attempt.
 
     Attributes:
-        verifier: Segredo aleatório que fica com o app.
-        challenge: `base64url(sha256(verifier))`, sem `=`, enviado na autorização.
+        verifier: Random secret kept by the app.
+        challenge: `base64url(sha256(verifier))`, without `=`, sent on authorization.
     """
 
     verifier: str
@@ -102,22 +102,22 @@ class Pkce:
 
 
 def _b64url(data: bytes) -> str:
-    """Codifica em base64url sem o preenchimento `=`.
+    """Encode as base64url without `=` padding.
 
     Args:
-        data: Bytes a codificar.
+        data: Bytes to encode.
 
     Returns:
-        O texto codificado.
+        The encoded text.
     """
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
 def make_pkce() -> Pkce:
-    """Gera um par PKCE novo (S256).
+    """Generate a new PKCE pair (S256).
 
     Returns:
-        O verificador e o desafio.
+        The verifier and the challenge.
     """
     verifier = secrets.token_urlsafe(64)
     challenge = _b64url(hashlib.sha256(verifier.encode("ascii")).digest())
@@ -126,14 +126,14 @@ def make_pkce() -> Pkce:
 
 @dataclass(frozen=True)
 class AuthRequest:
-    """Uma tentativa de login em andamento.
+    """A sign-in attempt in progress.
 
     Attributes:
-        client_id: `dynamic_agent_client` no primeiro login; depois, o ID emitido.
-        redirect_uri: Endereço do callback local desta tentativa.
-        state: Valor aleatório para conferir o callback.
-        nonce: Valor aleatório que precisa voltar dentro do `id_token`.
-        pkce: Par PKCE desta tentativa.
+        client_id: `dynamic_agent_client` on the first sign-in; afterwards, the issued ID.
+        redirect_uri: Local callback URL of this attempt.
+        state: Random value to check the callback.
+        nonce: Random value that must come back inside the `id_token`.
+        pkce: PKCE pair of this attempt.
     """
 
     client_id: str
@@ -144,30 +144,30 @@ class AuthRequest:
 
     @property
     def first_time(self) -> bool:
-        """Se esta tentativa é o primeiro registro do app.
+        """Whether this attempt is the app's first registration.
 
         Returns:
-            `True` quando o `client_id` é `dynamic_agent_client`.
+            `True` when the `client_id` is `dynamic_agent_client`.
         """
         return self.client_id == DYNAMIC_CLIENT_ID
 
 
 def authorize_url(req: AuthRequest, host_id: str, login_hint: str | None = None) -> str:
-    """Monta o endereço que o navegador abre para o login.
+    """Build the URL the browser opens to sign in.
 
     Args:
-        req: A tentativa de login.
-        host_id: O `ext_agent_host_id` estável desta instalação.
-        login_hint: E-mail da conta, para pré-preencher nos logins seguintes.
+        req: The sign-in attempt.
+        host_id: The stable `ext_agent_host_id` of this installation.
+        login_hint: Account email, to prefill on later sign-ins.
 
     Returns:
-        A URL completa de autorização.
+        The full authorization URL.
 
     Raises:
-        ValueError: Se `host_id` estiver vazio.
+        ValueError: If `host_id` is empty.
     """
     if not host_id.strip():
-        raise ValueError("ext_agent_host_id vazio")
+        raise ValueError("empty ext_agent_host_id")
     params = {
         "response_type": "code",
         "client_id": req.client_id,
@@ -192,11 +192,11 @@ def authorize_url(req: AuthRequest, host_id: str, login_hint: str | None = None)
 
 @dataclass(frozen=True)
 class CallbackResult:
-    """O que voltou no callback depois do login.
+    """What came back in the callback after sign-in.
 
     Attributes:
-        code: Código de autorização, trocado por tokens.
-        client_id: ID emitido para esta instalação.
+        code: Authorization code, exchanged for tokens.
+        client_id: ID issued to this installation.
     """
 
     code: str
@@ -204,79 +204,79 @@ class CallbackResult:
 
 
 def _first(query: dict[str, list[str]], name: str) -> str:
-    """Pega o primeiro valor de um parâmetro da query.
+    """Get the first value of a query parameter.
 
     Args:
-        query: Query já decodificada por `parse_qs`.
-        name: Nome do parâmetro.
+        query: Query already decoded by `parse_qs`.
+        name: Parameter name.
 
     Returns:
-        O valor, ou `""` se faltar.
+        The value, or `""` if missing.
     """
     values = query.get(name)
     return values[0] if values else ""
 
 
 def parse_callback(query_string: str, req: AuthRequest) -> CallbackResult:
-    """Confere o callback e extrai o código e o ID emitido.
+    """Check the callback and extract the code and the issued ID.
 
     Args:
-        query_string: A parte depois do `?` no endereço do callback.
-        req: A tentativa de login a que o callback deve corresponder.
+        query_string: The part after `?` in the callback URL.
+        req: The sign-in attempt the callback must match.
 
     Returns:
-        O código e o ID emitido.
+        The code and the issued ID.
 
     Raises:
-        AuthError: Se o `state` não bater, se o login tiver sido negado ou se faltar o
-            código ou o ID emitido.
+        AuthError: If the `state` does not match, the sign-in was denied, or the code or
+            the issued ID is missing.
     """
     query = parse_qs(query_string, keep_blank_values=True)
     if not secrets.compare_digest(_first(query, "state"), req.state):
-        raise AuthError("Resposta de login inválida (state diferente). Tente de novo.")
+        raise AuthError("Invalid sign-in response (state mismatch). Try again.")
     error = _first(query, "error")
     if error == "access_denied":
-        raise AuthError("Login cancelado no navegador.")
+        raise AuthError("Sign-in was cancelled in the browser.")
     if error:
-        raise AuthError(f"O login do ChatGPT falhou: {error}")
+        raise AuthError(f"ChatGPT sign-in failed: {error}")
     code = _first(query, "code")
     if not code:
-        raise AuthError("Resposta de login sem código. Tente de novo.")
+        raise AuthError("Sign-in response has no code. Try again.")
     returned_id = _first(query, "client_id")
     if req.first_time:
         if not returned_id or returned_id == DYNAMIC_CLIENT_ID:
-            raise AuthError("Registro do Grifo no ChatGPT incompleto. Tente de novo.")
+            raise AuthError("Grifo's registration with ChatGPT is incomplete. Try again.")
         client_id = returned_id
     else:
         if returned_id and returned_id != req.client_id:
-            raise AuthError("Resposta de login de outro registro. Tente de novo.")
+            raise AuthError("Sign-in response belongs to another registration. Try again.")
         client_id = req.client_id
     return CallbackResult(code=code, client_id=client_id)
 
 
 _PAGE = (
-    "<!doctype html><html lang='pt-BR'><meta charset='utf-8'><title>Grifo</title>"
+    "<!doctype html><html lang='en'><meta charset='utf-8'><title>Grifo</title>"
     "<body style='font-family:system-ui;text-align:center;padding-top:4em'>"
     "<h1>{title}</h1><p>{body}</p></body></html>"
 )
 
 
 class LoopbackServer:
-    """Servidor HTTP local que recebe o callback do login.
+    """Local HTTP server that receives the sign-in callback.
 
-    Escuta em `127.0.0.1`, na porta 1455 se estiver livre, senão numa porta livre
-    qualquer. Responde uma página simples e guarda a primeira query recebida no caminho
-    do callback; outros caminhos recebem 404 e são ignorados.
+    Listens on `127.0.0.1`, on port 1455 if free, otherwise on any free port. Replies
+    with a simple page and keeps the first query received on the callback path; other
+    paths get 404 and are ignored.
 
     Attributes:
-        redirect_uri: O endereço a usar como `redirect_uri` nesta tentativa.
+        redirect_uri: The URL to use as `redirect_uri` in this attempt.
     """
 
     def __init__(self, preferred_port: int = PREFERRED_PORT):
-        """Sobe o servidor numa thread.
+        """Start the server in a thread.
 
         Args:
-            preferred_port: Porta tentada primeiro.
+            preferred_port: Port tried first.
         """
         self._query: str | None = None
         self._received = threading.Event()
@@ -291,28 +291,28 @@ class LoopbackServer:
         self._thread.start()
 
     def _make_handler(self) -> type[BaseHTTPRequestHandler]:
-        """Cria a classe que atende as requisições deste servidor.
+        """Create the class that serves this server's requests.
 
         Returns:
-            A classe de handler ligada a esta instância.
+            The handler class bound to this instance.
         """
         server = self
 
         class Handler(BaseHTTPRequestHandler):
-            """Atende o callback e responde a página de conclusão."""
+            """Serves the callback and replies with the completion page."""
 
-            def do_GET(self) -> None:  # noqa: N802 (nome exigido pelo http.server)
-                """Recebe o callback; outros caminhos dão 404."""
+            def do_GET(self) -> None:  # noqa: N802 (name required by http.server)
+                """Receive the callback; other paths get 404."""
                 parts = urlsplit(self.path)
                 if parts.path != CALLBACK_PATH:
                     self.send_error(404)
                     return
                 ok = "code=" in parts.query and "error=" not in parts.query
-                title = "Pronto!" if ok else "Login não concluído"
+                title = "Done!" if ok else "Sign-in not completed"
                 body = (
-                    "Pode fechar esta janela e voltar ao Grifo."
+                    "You can close this window and go back to Grifo."
                     if ok
-                    else "Volte ao Grifo para ver o que aconteceu."
+                    else "Go back to Grifo to see what happened."
                 )
                 page = _PAGE.format(title=html.escape(title), body=html.escape(body))
                 data = page.encode("utf-8")
@@ -326,121 +326,121 @@ class LoopbackServer:
                     server._received.set()
 
             def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-                """Silencia o log padrão, que mostraria o código na URL.
+                """Silence the default log, which would show the code in the URL.
 
                 Args:
-                    format: Formato da mensagem (ignorado).
-                    *args: Valores da mensagem (ignorados).
+                    format: Message format (ignored).
+                    *args: Message values (ignored).
                 """
 
         return Handler
 
     def wait(self, timeout_s: float, cancel: threading.Event | None = None) -> str:
-        """Espera o callback chegar.
+        """Wait for the callback to arrive.
 
         Args:
-            timeout_s: Tempo máximo de espera, em segundos.
-            cancel: Evento que, quando ligado, interrompe a espera.
+            timeout_s: Maximum wait, in seconds.
+            cancel: Event that, when set, stops the wait.
 
         Returns:
-            A query string recebida.
+            The received query string.
 
         Raises:
-            AuthError: Se o tempo acabar ou o login for cancelado.
+            AuthError: If time runs out or the sign-in is cancelled.
         """
         deadline = time.monotonic() + timeout_s
         while not self._received.wait(0.1):
             if cancel is not None and cancel.is_set():
-                raise AuthError("Login cancelado.")
+                raise AuthError("Sign-in cancelled.")
             if time.monotonic() >= deadline:
-                raise AuthError("Tempo de login esgotado. Tente de novo.")
+                raise AuthError("Sign-in timed out. Try again.")
         return self._query or ""
 
     def close(self) -> None:
-        """Para o servidor e libera a porta."""
+        """Stop the server and free the port."""
         self._httpd.shutdown()
         self._httpd.server_close()
         self._thread.join(timeout=5)
 
 
-# --- descoberta, id_token e tokens -------------------------------------------------------
+# --- discovery, id_token and tokens -----------------------------------------------------
 
 
 def _get_json(client: httpx.Client, url: str) -> dict[str, Any]:
-    """Faz um GET e devolve o JSON.
+    """Make a GET and return the JSON.
 
     Args:
-        client: Cliente HTTP.
-        url: Endereço.
+        client: HTTP client.
+        url: URL.
 
     Returns:
-        O objeto JSON da resposta.
+        The response JSON object.
 
     Raises:
-        AuthError: Em falha de rede, status diferente de 2xx ou corpo que não é objeto.
+        AuthError: On network failure, a non-2xx status or a body that is not an object.
     """
     try:
         response = client.get(url, timeout=HTTP_TIMEOUT_S)
     except httpx.HTTPError:
         raise AuthError(
-            "Não foi possível falar com o login do ChatGPT. Verifique a internet."
+            "Could not reach ChatGPT sign-in. Check your internet connection."
         ) from None
     if not response.is_success:
-        raise AuthError(f"O login do ChatGPT respondeu com erro {response.status_code}.")
+        raise AuthError(f"ChatGPT sign-in returned error {response.status_code}.")
     try:
         data = response.json()
     except ValueError:
         data = None
     if not isinstance(data, dict):
-        raise AuthError("Resposta inválida do login do ChatGPT.")
+        raise AuthError("Invalid response from ChatGPT sign-in.")
     return data
 
 
 def discover(client: httpx.Client) -> dict[str, Any]:
-    """Lê a configuração OpenID do login do ChatGPT.
+    """Read the OpenID configuration of ChatGPT sign-in.
 
     Args:
-        client: Cliente HTTP.
+        client: HTTP client.
 
     Returns:
-        O documento de descoberta (`issuer`, `jwks_uri`, `revocation_endpoint`, …).
+        The discovery document (`issuer`, `jwks_uri`, `revocation_endpoint`, …).
 
     Raises:
-        AuthError: Se não for possível ler ou se faltar `issuer` ou `jwks_uri`.
+        AuthError: If it cannot be read or `issuer` or `jwks_uri` is missing.
     """
     data = _get_json(client, DISCOVERY_URL)
     if not isinstance(data.get("issuer"), str) or not isinstance(data.get("jwks_uri"), str):
-        raise AuthError("Configuração do login do ChatGPT incompleta.")
+        raise AuthError("ChatGPT sign-in configuration is incomplete.")
     return data
 
 
 def verify_id_token(
     id_token: str, *, jwks: dict[str, Any], issuer: str, client_id: str, nonce: str
 ) -> dict[str, Any]:
-    """Valida o `id_token` e devolve seus dados.
+    """Validate the `id_token` and return its data.
 
-    Confere a assinatura pelo JWKS, o emissor, a audiência (o ID emitido), a expiração e
-    o `nonce` desta tentativa.
+    Checks the JWKS signature, the issuer, the audience (the issued ID), the expiry and
+    this attempt's `nonce`.
 
     Args:
-        id_token: O token OpenID recebido.
-        jwks: Conjunto de chaves públicas (`{"keys": [...]}`).
-        issuer: Emissor esperado.
-        client_id: ID emitido, que deve ser a audiência.
-        nonce: `nonce` enviado na autorização.
+        id_token: The received OpenID token.
+        jwks: Public key set (`{"keys": [...]}`).
+        issuer: Expected issuer.
+        client_id: Issued ID, which must be the audience.
+        nonce: `nonce` sent on authorization.
 
     Returns:
-        As declarações (claims) do token.
+        The token claims.
 
     Raises:
-        AuthError: Se qualquer conferência falhar.
+        AuthError: If any check fails.
     """
     try:
         kid = jwt.get_unverified_header(id_token).get("kid")
         key_set = jwt.PyJWKSet.from_dict(jwks)
         key = next((k for k in key_set.keys if kid is None or k.key_id == kid), None)
         if key is None:
-            raise AuthError("Chave de assinatura do login desconhecida. Tente de novo.")
+            raise AuthError("Unknown sign-in signing key. Try again.")
         claims = jwt.decode(
             id_token,
             key=key,
@@ -453,20 +453,20 @@ def verify_id_token(
     except AuthError:
         raise
     except jwt.PyJWTError:
-        raise AuthError("Resposta de login inválida (id_token). Tente de novo.") from None
+        raise AuthError("Invalid sign-in response (id_token). Try again.") from None
     if not secrets.compare_digest(str(claims.get("nonce", "")), nonce):
-        raise AuthError("Resposta de login inválida (nonce). Tente de novo.")
+        raise AuthError("Invalid sign-in response (nonce). Try again.")
     return claims
 
 
 def _oauth_error_code(response: httpx.Response) -> str:
-    """Extrai o código de erro OAuth de uma resposta.
+    """Extract the OAuth error code from a response.
 
     Args:
-        response: Resposta do endpoint de tokens.
+        response: Token endpoint response.
 
     Returns:
-        O código (`error` ou `error.code`), ou `""` se não houver.
+        The code (`error` or `error.code`), or `""` if there is none.
     """
     try:
         data = response.json()
@@ -483,37 +483,37 @@ def _oauth_error_code(response: httpx.Response) -> str:
 
 
 def _post_token(client: httpx.Client, form: dict[str, str]) -> httpx.Response:
-    """Envia um formulário ao endpoint de tokens.
+    """Send a form to the token endpoint.
 
     Args:
-        client: Cliente HTTP.
-        form: Campos do formulário.
+        client: HTTP client.
+        form: Form fields.
 
     Returns:
-        A resposta, qualquer que seja o status.
+        The response, whatever its status.
 
     Raises:
-        AuthError: Em falha de rede.
+        AuthError: On network failure.
     """
     try:
         return client.post(TOKEN_URL, data=form, timeout=HTTP_TIMEOUT_S)
     except httpx.HTTPError:
         raise AuthError(
-            "Não foi possível falar com o login do ChatGPT. Verifique a internet."
+            "Could not reach ChatGPT sign-in. Check your internet connection."
         ) from None
 
 
 def _token_json(response: httpx.Response) -> dict[str, Any]:
-    """Lê o JSON de uma resposta de tokens bem-sucedida.
+    """Read the JSON of a successful token response.
 
     Args:
-        response: Resposta 2xx do endpoint de tokens.
+        response: 2xx response from the token endpoint.
 
     Returns:
-        O objeto JSON.
+        The JSON object.
 
     Raises:
-        AuthError: Se o corpo não for um objeto com `access_token` e `expires_in`.
+        AuthError: If the body is not an object with `access_token` and `expires_in`.
     """
     try:
         data = response.json()
@@ -524,18 +524,18 @@ def _token_json(response: httpx.Response) -> dict[str, Any]:
         or not isinstance(data.get("access_token"), str)
         or not isinstance(data.get("expires_in"), int | float)
     ):
-        raise AuthError("Resposta inválida do login do ChatGPT.")
+        raise AuthError("Invalid response from ChatGPT sign-in.")
     return data
 
 
 @dataclass(frozen=True)
 class SignInResult:
-    """Resultado de um login bem-sucedido.
+    """Result of a successful sign-in.
 
     Attributes:
-        tokens: Os tokens, já salvos no cofre.
-        email: E-mail da conta (pode ser vazio).
-        client_id: ID emitido, para guardar nas configurações.
+        tokens: The tokens, already saved in the vault.
+        email: Account email (may be empty).
+        client_id: Issued ID, to keep in the settings.
     """
 
     tokens: ChatGPTTokens
@@ -551,21 +551,21 @@ def exchange_code(
     discovery: dict[str, Any],
     now: Callable[[], float] = time.time,
 ) -> SignInResult:
-    """Troca o código de autorização por tokens e valida o `id_token`.
+    """Exchange the authorization code for tokens and validate the `id_token`.
 
     Args:
-        client: Cliente HTTP.
-        req: A tentativa de login (dá o `code_verifier`, o `redirect_uri` e o `nonce`).
-        callback: O que voltou no callback.
-        discovery: Documento de descoberta (para o JWKS e o emissor).
-        now: Relógio (injetável nos testes).
+        client: HTTP client.
+        req: The sign-in attempt (gives the `code_verifier`, `redirect_uri` and `nonce`).
+        callback: What came back in the callback.
+        discovery: Discovery document (for the JWKS and the issuer).
+        now: Clock (injectable in tests).
 
     Returns:
-        Os tokens, o e-mail e o ID emitido.
+        The tokens, the email and the issued ID.
 
     Raises:
-        AuthError: Se a troca falhar, se o `id_token` for inválido, se faltar o
-            `refresh_token` ou se o uso do plano não tiver sido autorizado.
+        AuthError: If the exchange fails, the `id_token` is invalid, the `refresh_token`
+            is missing or plan usage was not allowed.
     """
     response = _post_token(
         client,
@@ -580,15 +580,15 @@ def exchange_code(
     )
     if not response.is_success:
         code = _oauth_error_code(response) or str(response.status_code)
-        raise AuthError(f"O login do ChatGPT falhou ({code}). Tente de novo.")
+        raise AuthError(f"ChatGPT sign-in failed ({code}). Try again.")
     data = _token_json(response)
     scope = data.get("scope") if isinstance(data.get("scope"), str) else ""
     if PLAN_SCOPE not in scope.split():
-        raise AuthError("Você não autorizou o uso do plano do ChatGPT no Grifo.")
+        raise AuthError("You did not allow Grifo to use your ChatGPT plan.")
     id_token = data.get("id_token")
     refresh_token = data.get("refresh_token")
     if not isinstance(id_token, str) or not isinstance(refresh_token, str):
-        raise AuthError("Resposta inválida do login do ChatGPT.")
+        raise AuthError("Invalid response from ChatGPT sign-in.")
     jwks = _get_json(client, discovery["jwks_uri"])
     claims = verify_id_token(
         id_token,
@@ -612,21 +612,21 @@ def exchange_code(
 def refresh(
     client: httpx.Client, tokens: ChatGPTTokens, now: Callable[[], float] = time.time
 ) -> ChatGPTTokens:
-    """Renova o `access_token` usando o `refresh_token`.
+    """Renew the `access_token` using the `refresh_token`.
 
     Args:
-        client: Cliente HTTP.
-        tokens: Tokens atuais (o `client_id` emitido vai junto).
-        now: Relógio (injetável nos testes).
+        client: HTTP client.
+        tokens: Current tokens (the issued `client_id` goes along).
+        now: Clock (injectable in tests).
 
     Returns:
-        Os tokens novos, com o `refresh_token` substituto. Campos que a resposta não
-        trouxer (`id_token`, `scope`) ficam como estavam.
+        The new tokens, with the replacement `refresh_token`. Fields the response does
+        not carry (`id_token`, `scope`) stay as they were.
 
     Raises:
-        SessionExpired: Se o servidor disser que a sessão ou o registro acabaram.
-        AuthError: Em falha de rede, erro temporário ou resposta inválida (os tokens
-            continuam válidos para tentar de novo).
+        SessionExpired: If the server says the session or the registration is over.
+        AuthError: On network failure, a temporary error or an invalid response (the
+            tokens stay valid for another try).
     """
     response = _post_token(
         client,
@@ -640,15 +640,13 @@ def refresh(
     if not response.is_success:
         code = _oauth_error_code(response)
         if code in _SESSION_EXPIRED_CODES:
-            raise SessionExpired("Sua sessão do ChatGPT expirou. Entre de novo em Configurações.")
+            raise SessionExpired("Your ChatGPT session expired. Sign in again in Settings.")
         if code == "invalid_client":
             raise SessionExpired(
-                "O registro do Grifo no ChatGPT não vale mais. Entre de novo em Configurações.",
+                "Grifo's ChatGPT registration is no longer valid. Sign in again in Settings.",
                 reset_registration=True,
             )
-        raise AuthError(
-            f"Não foi possível renovar a sessão do ChatGPT (erro {response.status_code})."
-        )
+        raise AuthError(f"Could not renew the ChatGPT session (error {response.status_code}).")
     data = _token_json(response)
     new_refresh = data.get("refresh_token")
     new_id = data.get("id_token")
@@ -664,10 +662,11 @@ def refresh(
 
 
 class Session:
-    """Mantém o `access_token` válido, renovando uma vez por vez.
+    """Keeps the `access_token` valid, renewing one at a time.
 
-    O `refresh_token` muda a cada renovação; duas renovações ao mesmo tempo invalidariam a
-    sessão (`refresh_token_reused`). Por isso tudo passa por um lock.
+    The `refresh_token` rotates on every renewal; two simultaneous renewals would
+    invalidate the session (`refresh_token_reused`). That is why everything goes through a
+    lock.
     """
 
     def __init__(
@@ -677,13 +676,13 @@ class Session:
         now: Callable[[], float] = time.time,
         margin_s: float = REFRESH_MARGIN_S,
     ):
-        """Cria a sessão.
+        """Create the session.
 
         Args:
-            store: Cofre onde ficam os tokens.
-            client: Cliente HTTP.
-            now: Relógio (injetável nos testes).
-            margin_s: Renova quando faltar menos que isso para expirar.
+            store: Vault holding the tokens.
+            client: HTTP client.
+            now: Clock (injectable in tests).
+            margin_s: Renew when less than this remains before expiry.
         """
         self._store = store
         self._client = client
@@ -692,16 +691,16 @@ class Session:
         self._lock = threading.Lock()
 
     def _renew(self, tokens: ChatGPTTokens) -> ChatGPTTokens:
-        """Renova e salva; se a sessão acabou, apaga os tokens.
+        """Renew and save; if the session is over, delete the tokens.
 
         Args:
-            tokens: Tokens atuais.
+            tokens: Current tokens.
 
         Returns:
-            Os tokens renovados.
+            The renewed tokens.
 
         Raises:
-            SessionExpired: Se a sessão acabou (os tokens são apagados do cofre).
+            SessionExpired: If the session is over (the tokens are deleted from the vault).
         """
         try:
             fresh = refresh(self._client, tokens, self._now)
@@ -712,27 +711,27 @@ class Session:
         return fresh
 
     def signed_in(self) -> bool:
-        """Diz se há login salvo, sem renovar nada.
+        """Tell whether a sign-in is saved, without renewing anything.
 
         Returns:
-            `True` se o cofre tem tokens do ChatGPT.
+            `True` if the vault holds ChatGPT tokens.
         """
         return self._store.get_chatgpt() is not None
 
     def clear(self) -> None:
-        """Apaga os tokens locais (a sessão foi recusada de vez pela API)."""
+        """Delete the local tokens (the API rejected the session for good)."""
         with self._lock:
             self._store.set_chatgpt(None)
 
     def tokens(self) -> ChatGPTTokens | None:
-        """Devolve tokens válidos, renovando antes se estiverem para expirar.
+        """Return valid tokens, renewing first if they are about to expire.
 
         Returns:
-            Os tokens, ou `None` se não houver login.
+            The tokens, or `None` if signed out.
 
         Raises:
-            SessionExpired: Se a sessão acabou.
-            AuthError: Se a renovação falhar por um motivo temporário.
+            SessionExpired: If the session is over.
+            AuthError: If the renewal fails for a temporary reason.
         """
         with self._lock:
             current = self._store.get_chatgpt()
@@ -743,20 +742,20 @@ class Session:
             return self._renew(current)
 
     def force_refresh(self, rejected_access_token: str) -> ChatGPTTokens | None:
-        """Renova depois que a API recusou um `access_token` (401).
+        """Renew after the API rejected an `access_token` (401).
 
-        Se outra thread já renovou enquanto esta esperava o lock, devolve os tokens novos
-        sem renovar de novo.
+        If another thread already renewed while this one waited for the lock, return the
+        new tokens without renewing again.
 
         Args:
-            rejected_access_token: O token que recebeu 401.
+            rejected_access_token: The token that got 401.
 
         Returns:
-            Os tokens renovados, ou `None` se não houver login.
+            The renewed tokens, or `None` if signed out.
 
         Raises:
-            SessionExpired: Se a sessão acabou.
-            AuthError: Se a renovação falhar por um motivo temporário.
+            SessionExpired: If the session is over.
+            AuthError: If the renewal fails for a temporary reason.
         """
         with self._lock:
             current = self._store.get_chatgpt()
@@ -768,14 +767,14 @@ class Session:
 
 
 def revoke(client: httpx.Client, store: SecretStore) -> None:
-    """Sai da conta: revoga o `refresh_token` e apaga os tokens locais.
+    """Sign out: revoke the `refresh_token` and delete the local tokens.
 
-    Os tokens locais são apagados mesmo se a revogação falhar (ela é registrada no log,
-    sem o token).
+    The local tokens are deleted even if the revocation fails (the failure is logged,
+    without the token).
 
     Args:
-        client: Cliente HTTP.
-        store: Cofre com os tokens.
+        client: HTTP client.
+        store: Vault with the tokens.
     """
     tokens = store.get_chatgpt()
     store.set_chatgpt(None)
@@ -784,7 +783,7 @@ def revoke(client: httpx.Client, store: SecretStore) -> None:
     try:
         endpoint = discover(client).get("revocation_endpoint")
         if not isinstance(endpoint, str):
-            log.warning("Login do ChatGPT sem revocation_endpoint; token não revogado")
+            log.warning("ChatGPT sign-in has no revocation_endpoint; token not revoked")
             return
         response = client.post(
             endpoint,
@@ -796,9 +795,9 @@ def revoke(client: httpx.Client, store: SecretStore) -> None:
             timeout=HTTP_TIMEOUT_S,
         )
         if not response.is_success:
-            log.warning("Revogação do token do ChatGPT falhou: HTTP %s", response.status_code)
+            log.warning("ChatGPT token revocation failed: HTTP %s", response.status_code)
     except (AuthError, httpx.HTTPError) as exc:
-        log.warning("Revogação do token do ChatGPT falhou: %s", type(exc).__name__)
+        log.warning("ChatGPT token revocation failed: %s", type(exc).__name__)
 
 
 def sign_in(
@@ -814,25 +813,25 @@ def sign_in(
     now: Callable[[], float] = time.time,
     preferred_port: int = PREFERRED_PORT,
 ) -> SignInResult:
-    """Faz o login completo: callback local, navegador, troca do código e cofre.
+    """Run the full sign-in: local callback, browser, code exchange and vault.
 
     Args:
-        client: Cliente HTTP.
-        store: Cofre onde os tokens são salvos.
-        host_id: O `ext_agent_host_id` desta instalação.
-        client_id: ID emitido num login anterior; vazio no primeiro login.
-        login_hint: E-mail da conta, para pré-preencher.
-        open_browser: Função que abre a URL no navegador.
-        timeout_s: Tempo máximo de espera pelo callback.
-        cancel: Evento que interrompe a espera.
-        now: Relógio (injetável nos testes).
-        preferred_port: Porta tentada primeiro para o callback.
+        client: HTTP client.
+        store: Vault where the tokens are saved.
+        host_id: The `ext_agent_host_id` of this installation.
+        client_id: ID issued on a previous sign-in; empty on the first sign-in.
+        login_hint: Account email, to prefill.
+        open_browser: Function that opens the URL in the browser.
+        timeout_s: Maximum wait for the callback.
+        cancel: Event that stops the wait.
+        now: Clock (injectable in tests).
+        preferred_port: Port tried first for the callback.
 
     Returns:
-        Os tokens (já salvos), o e-mail e o ID emitido.
+        The tokens (already saved), the email and the issued ID.
 
     Raises:
-        AuthError: Se qualquer etapa falhar (nada é salvo nesse caso).
+        AuthError: If any step fails (nothing is saved in that case).
     """
     discovery = discover(client)
     server = LoopbackServer(preferred_port)

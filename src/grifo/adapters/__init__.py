@@ -1,1 +1,1 @@
-"""Adaptadores: como o núcleo fala com o mundo de fora (disco, IA, Windows)."""
+"""Adapters: how the core talks to the outside world (disk, AI, Windows)."""

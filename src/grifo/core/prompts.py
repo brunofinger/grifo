@@ -1,4 +1,4 @@
-"""Prompts das ações de IA, iguais para todos os provedores."""
+"""Prompts of the AI actions, the same for every provider."""
 
 from __future__ import annotations
 
@@ -7,36 +7,38 @@ from dataclasses import dataclass
 from grifo.core.actions import TRANSLATE_PREFIX
 
 INSTRUCTIONS = (
-    "Você é um assistente de escrita. Responda somente com o texto pedido, sem explicações, "
-    "sem aspas e sem markdown, a não ser que a instrução peça outra coisa."
+    "You are a writing assistant. Reply only with the requested text, without explanations, "
+    "quotes or markdown, unless the instruction asks otherwise."
 )
 
 _TASKS = {
     "ai_fix": (
-        "Corrija ortografia, digitação, acentuação e gramática do texto abaixo. Mantenha o "
-        "idioma, o tom, a formatação e as quebras de linha. Se não houver erros, devolva o "
-        "texto igual."
+        "Fix the spelling, typos, accents and grammar of the text below. Keep the language, "
+        "tone, formatting and line breaks. If there are no mistakes, return the text unchanged."
     ),
     "ai_improve": (
-        "Reescreva o texto abaixo para ficar mais claro e fluido, no mesmo idioma e com o "
-        "mesmo sentido."
+        "Rewrite the text below to make it clearer and more fluent, in the same language and "
+        "with the same meaning."
     ),
-    "ai_formal": "Reescreva o texto abaixo num tom formal e profissional, no mesmo idioma.",
-    "ai_casual": "Reescreva o texto abaixo num tom informal e amigável, no mesmo idioma.",
-    "ai_summarize": "Resuma o texto abaixo em até 3 frases, no mesmo idioma do texto.",
+    "ai_formal": "Rewrite the text below in a formal, professional tone, in the same language.",
+    "ai_casual": "Rewrite the text below in a casual, friendly tone, in the same language.",
+    "ai_summarize": (
+        "Summarize the text below in up to 3 sentences, in the same language as the text."
+    ),
     "ai_explain": (
-        "Explique o texto abaixo em linguagem simples, em português do Brasil, em até 5 frases."
+        "Explain the text below in plain language, in up to 5 sentences, in the same language "
+        "as the text."
     ),
 }
 
 
 @dataclass(frozen=True)
 class Prompt:
-    """O pedido enviado à IA.
+    """The request sent to the AI.
 
     Attributes:
-        instructions: Instruções gerais (vão como mensagem de sistema ou `instructions`).
-        user: A tarefa e o texto, como mensagem do usuário.
+        instructions: General instructions (sent as a system message or `instructions`).
+        user: The task and the text, sent as the user message.
     """
 
     instructions: str
@@ -44,34 +46,32 @@ class Prompt:
 
 
 def _task_for(key: str) -> str | None:
-    """Acha a instrução da tarefa de uma ação.
+    """Find the task instruction of an action.
 
     Args:
-        key: Chave da ação.
+        key: Action key.
 
     Returns:
-        A instrução, ou `None` se a chave não for de uma ação de IA com chamada única.
+        The instruction, or `None` if the key is not a single-call AI action.
     """
     if key.startswith(TRANSLATE_PREFIX):
         language = key.removeprefix(TRANSLATE_PREFIX).strip()
         if not language:
             return None
-        return (
-            f"Traduza o texto abaixo para {language}. Mantenha a formatação e as quebras de linha."
-        )
+        return f"Translate the text below into {language}. Keep the formatting and line breaks."
     return _TASKS.get(key)
 
 
 def prompt_for(key: str, text: str) -> Prompt | None:
-    """Monta o prompt de uma ação de IA.
+    """Build the prompt of an AI action.
 
     Args:
-        key: Chave da ação (ex.: `ai_fix`, `ai_translate:Inglês`).
-        text: Texto selecionado, enviado sem alterações entre aspas triplas.
+        key: Action key (e.g. `ai_fix`, `ai_translate:English`).
+        text: Selected text, sent unchanged between triple quotes.
 
     Returns:
-        O prompt, ou `None` para ações que não são uma chamada única à IA (as locais,
-        `ai_translate_all` e chaves desconhecidas).
+        The prompt, or `None` for actions that are not a single AI call (the local ones,
+        `ai_translate_all` and unknown keys).
     """
     task = _task_for(key)
     if task is None:

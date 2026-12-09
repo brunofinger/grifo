@@ -1,4 +1,4 @@
-"""Executa uma ação da paleta com o provedor de IA escolhido."""
+"""Run a palette action with the chosen AI provider."""
 
 from __future__ import annotations
 
@@ -24,61 +24,61 @@ _ACTIONABLE_KINDS = ("usage_limit", "sign_in")
 
 
 def _require(provider: Provider | None) -> Provider:
-    """Garante que há um provedor pronto para uso.
+    """Make sure there is a provider ready to use.
 
     Args:
-        provider: O provedor configurado, ou `None` se não houver.
+        provider: The configured provider, or `None` if there is none.
 
     Returns:
-        O mesmo provedor.
+        The same provider.
 
     Raises:
-        ActionError: `kind="not_configured"` sem provedor, ou o erro de `check_ready`.
+        ActionError: `kind="not_configured"` without a provider, or the `check_ready` error.
     """
     if provider is None:
-        raise ActionError("Configure a IA em Configurações", kind="not_configured")
+        raise ActionError("Set up the AI in Settings", kind="not_configured")
     provider.check_ready()
     return provider
 
 
 def _translate_one(provider: Provider, language: str, text: str) -> LabeledText | ActionError:
-    """Traduz para um idioma sem deixar exceções escaparem.
+    """Translate into one language without letting exceptions escape.
 
     Args:
-        provider: Provedor já conferido.
-        language: Idioma de destino.
-        text: Texto selecionado.
+        provider: Provider already checked.
+        language: Target language.
+        text: Selected text.
 
     Returns:
-        O item traduzido, ou o `ActionError` que impediu a tradução.
+        The translated item, or the `ActionError` that prevented the translation.
     """
     prompt = prompt_for(f"{TRANSLATE_PREFIX}{language}", text)
     if prompt is None:
-        return ActionError("idioma inválido")
+        return ActionError("invalid language")
     try:
         return LabeledText(language, provider.complete(prompt))
     except ActionError as exc:
         return exc
     except Exception:
-        log.exception("Falha inesperada ao traduzir para %s", language)
-        return ActionError("falha inesperada")
+        log.exception("Unexpected failure translating into %s", language)
+        return ActionError("unexpected failure")
 
 
 def _translate_all(provider: Provider, languages: list[str], text: str) -> MultiResult:
-    """Traduz para todos os idiomas em paralelo.
+    """Translate into every language in parallel.
 
     Args:
-        provider: Provedor já conferido.
-        languages: Idiomas, na ordem em que os resultados devem aparecer.
-        text: Texto selecionado.
+        provider: Provider already checked.
+        languages: Languages, in the order the results must appear.
+        text: Selected text.
 
     Returns:
-        Um item por idioma, na ordem da lista; itens que falharam têm o valor
-        "Erro: <mensagem>".
+        One item per language, in list order; failed items have the value
+        "Error: <message>".
 
     Raises:
-        ActionError: Se todos falharem com o mesmo motivo que pede uma ação do usuário
-            (limite de uso ou entrar de novo).
+        ActionError: If every translation fails for the same reason that needs the user
+            to act (usage limit reached or sign in again).
     """
     with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL, len(languages))) as pool:
         outcomes = list(pool.map(lambda lang: _translate_one(provider, lang, text), languages))
@@ -88,33 +88,33 @@ def _translate_all(provider: Provider, languages: list[str], text: str) -> Multi
         if len(kinds) == 1 and errors[0].kind in _ACTIONABLE_KINDS:
             raise errors[0]
     items = [
-        o if isinstance(o, LabeledText) else LabeledText(lang, f"Erro: {o}")
+        o if isinstance(o, LabeledText) else LabeledText(lang, f"Error: {o}")
         for lang, o in zip(languages, outcomes, strict=True)
     ]
     return MultiResult(items)
 
 
 def execute(key: str, text: str, languages: list[str], provider: Provider | None) -> Result:
-    """Executa uma ação sobre o texto selecionado.
+    """Run an action on the selected text.
 
     Args:
-        key: Chave da ação (ex.: `ai_fix`, `ai_translate:Inglês`, `uppercase`).
-        text: Texto selecionado.
-        languages: Idiomas configurados (usados por "Traduzir para todos os idiomas").
-        provider: Provedor de IA; pode ser `None` se só ações locais forem usadas.
+        key: Action key (e.g. `ai_fix`, `ai_translate:English`, `uppercase`).
+        text: Selected text.
+        languages: Configured languages (used by "Translate to all languages").
+        provider: AI provider; may be `None` when only local actions are used.
 
     Returns:
-        O resultado da ação: um texto, vários textos rotulados ou um endereço a abrir.
+        The action result: one text, several labeled texts or an address to open.
 
     Raises:
-        ActionError: Se não houver texto, a chave for desconhecida, a IA não estiver
-            pronta ou a chamada falhar.
+        ActionError: If there is no text, the key is unknown, the AI is not ready or the
+            call fails.
     """
     if not text.strip():
-        raise ActionError("Nenhum texto selecionado")
+        raise ActionError("No text selected")
     if key == "ai_translate_all":
         if not languages:
-            raise ActionError("Adicione idiomas em Configurações", kind="not_configured")
+            raise ActionError("Add languages in Settings", kind="not_configured")
         return _translate_all(_require(provider), languages, text)
     prompt = prompt_for(key, text)
     if prompt is not None:

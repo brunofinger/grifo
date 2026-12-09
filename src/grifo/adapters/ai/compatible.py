@@ -1,6 +1,6 @@
-"""Provedor de IA para qualquer API compatível com a OpenAI (chat completions).
+"""AI provider for any OpenAI-compatible API (chat completions).
 
-Serve para OpenAI com chave, OpenRouter, Ollama, LM Studio e outros. Sem streaming.
+Works with OpenAI with a key, OpenRouter, Ollama, LM Studio and others. No streaming.
 """
 
 from __future__ import annotations
@@ -19,28 +19,28 @@ _CHAT_PATH = "/chat/completions"
 
 
 def endpoint(base_url: str) -> str:
-    """Monta o endereço de chat completions a partir do endereço base.
+    """Build the chat completions URL from the base URL.
 
     Args:
-        base_url: Endereço base (ex.: `https://api.openai.com/v1`).
+        base_url: Base URL (e.g. `https://api.openai.com/v1`).
 
     Returns:
-        O endereço terminado em `/chat/completions` (sem duplicar se já terminar assim).
+        The URL ending in `/chat/completions` (not duplicated if it already ends so).
     """
     url = base_url.strip().rstrip("/")
     return url if url.endswith(_CHAT_PATH) else url + _CHAT_PATH
 
 
 def build_body(model: str, prompt: Prompt) -> dict[str, Any]:
-    """Monta o corpo JSON da requisição.
+    """Build the JSON request body.
 
     Args:
-        model: Nome do modelo.
-        prompt: O pedido.
+        model: Model name.
+        prompt: The request.
 
     Returns:
-        O corpo com o modelo, as mensagens de sistema e de usuário, `temperature` 0.2 e
-        `stream` falso.
+        The body with the model, the system and user messages, `temperature` 0.2 and
+        `stream` false.
     """
     return {
         "model": model,
@@ -54,14 +54,14 @@ def build_body(model: str, prompt: Prompt) -> dict[str, Any]:
 
 
 def _error_detail(body: str) -> str:
-    """Extrai a mensagem de erro de uma resposta que não deu certo.
+    """Extract the error message from a failed response.
 
     Args:
-        body: Corpo da resposta.
+        body: Response body.
 
     Returns:
-        `error.message` (ou `error`, se for texto) do JSON; senão os 200 primeiros
-        caracteres do corpo; senão "sem detalhes".
+        `error.message` (or `error`, if it is a string) from the JSON; otherwise the
+        first 200 characters of the body; otherwise "no details".
     """
     try:
         data = json.loads(body)
@@ -73,29 +73,29 @@ def _error_detail(body: str) -> str:
             return error["message"]
         if isinstance(error, str):
             return error
-    return body.strip()[:200] or "sem detalhes"
+    return body.strip()[:200] or "no details"
 
 
 def parse_response(status: int, body: str) -> str:
-    """Interpreta a resposta da API.
+    """Parse the API response.
 
     Args:
-        status: Código HTTP.
-        body: Corpo da resposta.
+        status: HTTP status code.
+        body: Response body.
 
     Returns:
-        O conteúdo de `choices[0].message.content`, sem espaços nas pontas.
+        The content of `choices[0].message.content`, stripped.
 
     Raises:
-        ActionError: Se o status não for 2xx, se o corpo não for JSON ou se não houver
-            conteúdo.
+        ActionError: If the status is not 2xx, the body is not JSON or there is no
+            content.
     """
     if not 200 <= status < 300:
-        raise ActionError(f"A IA respondeu com erro {status}: {_error_detail(body)}")
+        raise ActionError(f"The AI returned error {status}: {_error_detail(body)}")
     try:
         data = json.loads(body)
     except ValueError:
-        raise ActionError("Resposta inválida da IA") from None
+        raise ActionError("Invalid response from the AI") from None
     content = None
     if isinstance(data, dict):
         choices = data.get("choices")
@@ -104,18 +104,18 @@ def parse_response(status: int, body: str) -> str:
             if isinstance(message, dict):
                 content = message.get("content")
     if not isinstance(content, str) or not content.strip():
-        raise ActionError("A IA devolveu uma resposta vazia")
+        raise ActionError("The AI returned an empty response")
     return content.strip()
 
 
 class CompatibleProvider:
-    """Chama uma API compatível com a OpenAI.
+    """Calls an OpenAI-compatible API.
 
     Attributes:
-        name: Nome mostrado ao usuário.
+        name: Name shown to the user.
     """
 
-    name = "API compatível"
+    name = "Compatible API"
 
     def __init__(
         self,
@@ -124,14 +124,14 @@ class CompatibleProvider:
         api_key: Callable[[], str],
         client: httpx.Client | None = None,
     ):
-        """Cria o provedor.
+        """Create the provider.
 
         Args:
-            base_url: Endereço base da API.
-            model: Nome do modelo.
-            api_key: Função que devolve a chave atual (lida a cada chamada; vazia = sem
-                `Authorization`, útil para Ollama).
-            client: Cliente HTTP a usar; sem ele, cada chamada cria e fecha o seu.
+            base_url: API base URL.
+            model: Model name.
+            api_key: Function returning the current key (read on every call; empty means
+                no `Authorization`, useful for Ollama).
+            client: HTTP client to use; without it, each call creates and closes its own.
         """
         self.base_url = base_url.strip()
         self.model = model.strip()
@@ -139,19 +139,19 @@ class CompatibleProvider:
         self._client = client
 
     def check_ready(self) -> None:
-        """Confere se endereço e modelo estão preenchidos.
+        """Check that the URL and model are filled in.
 
         Raises:
-            ActionError: `kind="not_configured"` se faltar endereço ou modelo.
+            ActionError: `kind="not_configured"` if the URL or model is missing.
         """
         if not self.base_url or not self.model:
-            raise ActionError("Configure a IA em Configurações", kind="not_configured")
+            raise ActionError("Set up the AI in Settings", kind="not_configured")
 
     def _headers(self) -> dict[str, str]:
-        """Monta os cabeçalhos da requisição.
+        """Build the request headers.
 
         Returns:
-            `Content-Type` e, se houver chave, `Authorization: Bearer <chave>`.
+            `Content-Type` and, if there is a key, `Authorization: Bearer <key>`.
         """
         headers = {"Content-Type": "application/json"}
         key = self._api_key().strip()
@@ -160,17 +160,17 @@ class CompatibleProvider:
         return headers
 
     def _post(self, client: httpx.Client, prompt: Prompt) -> httpx.Response:
-        """Envia a requisição, traduzindo falhas de rede para mensagens ao usuário.
+        """Send the request, turning network failures into user messages.
 
         Args:
-            client: Cliente HTTP.
-            prompt: O pedido.
+            client: HTTP client.
+            prompt: The request.
 
         Returns:
-            A resposta HTTP, qualquer que seja o status.
+            The HTTP response, whatever its status.
 
         Raises:
-            ActionError: Em timeout ou falha de conexão.
+            ActionError: On timeout or connection failure.
         """
         try:
             return client.post(
@@ -180,21 +180,21 @@ class CompatibleProvider:
                 timeout=TIMEOUT_S,
             )
         except httpx.TimeoutException:
-            raise ActionError("A IA não respondeu em 30 s") from None
+            raise ActionError("The AI did not respond within 30 s") from None
         except httpx.TransportError as exc:
-            raise ActionError(f"Não foi possível conectar à IA: {exc}") from None
+            raise ActionError(f"Could not connect to the AI: {exc}") from None
 
     def complete(self, prompt: Prompt) -> str:
-        """Envia o prompt e devolve a resposta.
+        """Send the prompt and return the answer.
 
         Args:
-            prompt: O pedido.
+            prompt: The request.
 
         Returns:
-            O texto respondido, sem espaços nas pontas.
+            The answered text, stripped.
 
         Raises:
-            ActionError: Se não estiver configurado ou em qualquer falha da chamada.
+            ActionError: If not configured or on any failure of the call.
         """
         self.check_ready()
         if self._client is not None:
@@ -205,15 +205,15 @@ class CompatibleProvider:
         return parse_response(response.status_code, response.text)
 
     def test_connection(self) -> str:
-        """Faz uma chamada mínima para conferir a configuração.
+        """Make a minimal call to check the configuration.
 
         Returns:
-            "Conexão OK".
+            "Connection OK".
 
         Raises:
-            ActionError: Em qualquer falha (a mensagem diz o motivo).
+            ActionError: On any failure (the message says why).
         """
         self.complete(
-            Prompt(instructions="Responda exatamente o que for pedido.", user="Responda apenas: OK")
+            Prompt(instructions="Reply exactly with what is asked.", user="Reply only: OK")
         )
-        return "Conexão OK"
+        return "Connection OK"

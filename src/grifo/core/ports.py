@@ -1,4 +1,4 @@
-"""Interfaces (portas) que o núcleo usa e os adaptadores implementam."""
+"""Interfaces (ports) that the core uses and the adapters implement."""
 
 from __future__ import annotations
 
@@ -8,73 +8,73 @@ from grifo.core.prompts import Prompt
 
 
 class Cipher(Protocol):
-    """Cifra reversível usada pelo cofre de segredos."""
+    """Reversible cipher used by the secrets vault."""
 
     def protect(self, data: bytes) -> bytes:
-        """Cifra os bytes.
+        """Encrypt the bytes.
 
         Args:
-            data: Bytes em claro.
+            data: Plain bytes.
 
         Returns:
-            Os bytes cifrados.
+            The encrypted bytes.
         """
         ...
 
     def unprotect(self, data: bytes) -> bytes:
-        """Decifra os bytes.
+        """Decrypt the bytes.
 
         Args:
-            data: Bytes cifrados por `protect`.
+            data: Bytes encrypted by `protect`.
 
         Returns:
-            Os bytes em claro.
+            The plain bytes.
 
         Raises:
-            ValueError: Se os bytes não puderem ser decifrados.
+            ValueError: If the bytes cannot be decrypted.
         """
         ...
 
 
 @runtime_checkable
 class Provider(Protocol):
-    """Um serviço de IA (plano do ChatGPT ou API compatível com OpenAI).
+    """An AI service (ChatGPT plan or OpenAI-compatible API).
 
     Attributes:
-        name: Nome mostrado ao usuário (ex.: "ChatGPT", "API compatível").
+        name: Name shown to the user (e.g. "ChatGPT", "Compatible API").
     """
 
     name: str
 
     def check_ready(self) -> None:
-        """Confere se dá para chamar a IA agora, sem fazer requisição.
+        """Check that the AI can be called now, without making a request.
 
         Raises:
-            ActionError: Com `kind` `not_configured` ou `sign_in` quando falta algo.
+            ActionError: With `kind` `not_configured` or `sign_in` when something is missing.
         """
         ...
 
     def complete(self, prompt: Prompt) -> str:
-        """Envia o prompt e devolve a resposta.
+        """Send the prompt and return the answer.
 
         Args:
-            prompt: O pedido.
+            prompt: The request.
 
         Returns:
-            O texto respondido, sem espaços nas pontas.
+            The answered text, trimmed.
 
         Raises:
-            ActionError: Com a mensagem para o usuário em qualquer falha.
+            ActionError: With the message for the user on any failure.
         """
         ...
 
     def test_connection(self) -> str:
-        """Faz uma chamada mínima para conferir a configuração.
+        """Make a minimal call to check the configuration.
 
         Returns:
-            "Conexão OK".
+            "Connection OK".
 
         Raises:
-            ActionError: Com a mensagem para o usuário em qualquer falha.
+            ActionError: With the message for the user on any failure.
         """
         ...

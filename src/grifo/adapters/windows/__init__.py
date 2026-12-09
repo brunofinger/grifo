@@ -1,1 +1,1 @@
-"""Implementações do Windows. `win32.py` só pode ser importado no Windows."""
+"""Windows implementations. `win32.py` may only be imported on Windows."""

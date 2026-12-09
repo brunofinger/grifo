@@ -1,1 +1,1 @@
-"""Provedores de IA: plano do ChatGPT e API compatível com OpenAI."""
+"""AI providers: ChatGPT plan and OpenAI-compatible API."""

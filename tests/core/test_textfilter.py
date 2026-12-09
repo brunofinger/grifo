@@ -1,7 +1,7 @@
 from grifo.core.actions import default_actions
 from grifo.core.textfilter import filter_actions, normalize
 
-ACTIONS = default_actions(["Inglês", "Espanhol", "Português (Brasil)"])
+ACTIONS = default_actions(["English", "Spanish", "Portuguese (Brazil)"])
 
 
 def names(actions):
@@ -10,7 +10,7 @@ def names(actions):
 
 def test_normalize():
     assert normalize("  AÇÃO Rápida ") == "  acao rapida "
-    assert normalize("Maiúsculas") == "maiusculas"
+    assert normalize("Úpper") == "upper"
 
 
 def test_empty_query_returns_all_in_order():
@@ -19,21 +19,21 @@ def test_empty_query_returns_all_in_order():
 
 
 def test_ignores_case_and_accents():
-    assert names(filter_actions(ACTIONS, "MAIU")) == ["Maiúsculas"]
-    assert names(filter_actions(ACTIONS, "maiú")) == ["Maiúsculas"]
+    assert names(filter_actions(ACTIONS, "UPPER")) == ["Uppercase"]
+    assert names(filter_actions(ACTIONS, "úpper")) == ["Uppercase"]
 
 
 def test_searches_description():
-    assert names(filter_actions(ACTIONS, "navegador")) == ["Pesquisar no Google"]
+    assert names(filter_actions(ACTIONS, "browser")) == ["Search Google"]
 
 
 def test_keeps_order_for_partial_match():
-    result = names(filter_actions(ACTIONS, "traduzir para"))
+    result = names(filter_actions(ACTIONS, "translate to"))
     assert result == [
-        "Traduzir para Inglês",
-        "Traduzir para Espanhol",
-        "Traduzir para Português (Brasil)",
-        "Traduzir para todos os idiomas",
+        "Translate to English",
+        "Translate to Spanish",
+        "Translate to Portuguese (Brazil)",
+        "Translate to all languages",
     ]
 
 

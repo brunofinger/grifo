@@ -7,17 +7,17 @@ from grifo.core.actions import ActionError, LabeledText, MultiResult, OpenUrlRes
 from grifo.core.executor import execute
 from grifo.core.prompts import Prompt
 
-LANGS = ["Inglês", "Espanhol", "Português (Brasil)"]
+LANGS = ["English", "Spanish", "Portuguese (Brazil)"]
 
 
 class FakeProvider:
-    """Provedor falso: responde por idioma/ação e registra as chamadas."""
+    """Fake provider: answers by language/action and records the calls."""
 
-    name = "Falso"
+    name = "Fake"
 
     def __init__(self, answer=None, errors=None, ready_error=None, delay=0.0):
-        self.answer = answer or (lambda prompt: "resposta")
-        self.errors = errors or {}  # trecho do prompt -> exceção
+        self.answer = answer or (lambda prompt: "answer")
+        self.errors = errors or {}  # prompt fragment -> exception
         self.ready_error = ready_error
         self.delay = delay
         self.prompts: list[Prompt] = []
@@ -47,12 +47,12 @@ class FakeProvider:
                 self.active -= 1
 
     def test_connection(self):
-        return "Conexão OK"
+        return "Connection OK"
 
 
 def translate_answer(prompt: Prompt) -> str:
-    for lang, word in [("Inglês", "Hi"), ("Espanhol", "Hola"), ("Português (Brasil)", "Oi")]:
-        if f"para {lang}." in prompt.user:
+    for lang, word in [("English", "Hi"), ("Spanish", "Hola"), ("Portuguese (Brazil)", "Oi")]:
+        if f"into {lang}." in prompt.user:
             return word
     return "?"
 
@@ -60,59 +60,59 @@ def translate_answer(prompt: Prompt) -> str:
 @pytest.mark.parametrize("text", ["", "   ", "\n\t"])
 def test_empty_text(text):
     provider = FakeProvider()
-    with pytest.raises(ActionError, match="^Nenhum texto selecionado$"):
+    with pytest.raises(ActionError, match="^No text selected$"):
         execute("ai_fix", text, LANGS, provider)
     assert provider.prompts == []
 
 
 def test_unknown_key():
-    with pytest.raises(ActionError, match="^Ação desconhecida: xyz$"):
-        execute("xyz", "oi", LANGS, FakeProvider())
+    with pytest.raises(ActionError, match="^Unknown action: xyz$"):
+        execute("xyz", "hi", LANGS, FakeProvider())
 
 
 def test_translate_with_empty_language_is_unknown():
-    with pytest.raises(ActionError, match="Ação desconhecida"):
-        execute("ai_translate:", "oi", LANGS, FakeProvider())
+    with pytest.raises(ActionError, match="Unknown action"):
+        execute("ai_translate:", "hi", LANGS, FakeProvider())
 
 
 def test_ai_action_returns_text():
-    provider = FakeProvider(answer=lambda p: "texto certo")
-    assert execute("ai_fix", "texto errado", LANGS, provider) == TextResult("texto certo")
+    provider = FakeProvider(answer=lambda p: "fixed text")
+    assert execute("ai_fix", "wrong text", LANGS, provider) == TextResult("fixed text")
     (prompt,) = provider.prompts
-    assert "Corrija ortografia" in prompt.user and "texto errado" in prompt.user
+    assert "Fix the spelling" in prompt.user and "wrong text" in prompt.user
     assert provider.ready_calls == 1
 
 
 def test_check_ready_failure_happens_before_any_call():
-    err = ActionError("Configure a IA em Configurações", kind="not_configured")
+    err = ActionError("Set up the AI in Settings", kind="not_configured")
     provider = FakeProvider(ready_error=err)
     with pytest.raises(ActionError) as exc:
-        execute("ai_fix", "oi", LANGS, provider)
+        execute("ai_fix", "hi", LANGS, provider)
     assert exc.value is err
     assert provider.prompts == []
 
 
 def test_check_ready_failure_for_translate_all():
-    provider = FakeProvider(ready_error=ActionError("Entre", kind="sign_in"))
-    with pytest.raises(ActionError, match="Entre"):
-        execute("ai_translate_all", "oi", LANGS, provider)
+    provider = FakeProvider(ready_error=ActionError("Sign in", kind="sign_in"))
+    with pytest.raises(ActionError, match="Sign in"):
+        execute("ai_translate_all", "hi", LANGS, provider)
     assert provider.prompts == []
 
 
 def test_provider_error_propagates():
-    provider = FakeProvider(errors={"Corrija": ActionError("caiu")})
-    with pytest.raises(ActionError, match="caiu"):
-        execute("ai_fix", "oi", LANGS, provider)
+    provider = FakeProvider(errors={"Fix the spelling": ActionError("went down")})
+    with pytest.raises(ActionError, match="went down"):
+        execute("ai_fix", "hi", LANGS, provider)
 
 
 def test_translate_all_returns_items_in_language_order():
     provider = FakeProvider(answer=translate_answer, delay=0.05)
-    result = execute("ai_translate_all", "olá", LANGS, provider)
+    result = execute("ai_translate_all", "hello", LANGS, provider)
     assert result == MultiResult(
         [
-            LabeledText("Inglês", "Hi"),
-            LabeledText("Espanhol", "Hola"),
-            LabeledText("Português (Brasil)", "Oi"),
+            LabeledText("English", "Hi"),
+            LabeledText("Spanish", "Hola"),
+            LabeledText("Portuguese (Brazil)", "Oi"),
         ]
     )
     assert len(provider.prompts) == 3
@@ -121,70 +121,70 @@ def test_translate_all_returns_items_in_language_order():
 
 def test_translate_all_runs_in_parallel():
     provider = FakeProvider(answer=translate_answer, delay=0.1)
-    execute("ai_translate_all", "olá", LANGS, provider)
+    execute("ai_translate_all", "hello", LANGS, provider)
     assert provider.max_active >= 2
 
 
 def test_translate_all_limits_parallel_calls_to_four():
-    langs = [f"Idioma {i}" for i in range(8)]
+    langs = [f"Language {i}" for i in range(8)]
     provider = FakeProvider(delay=0.05)
-    execute("ai_translate_all", "olá", langs, provider)
+    execute("ai_translate_all", "hello", langs, provider)
     assert provider.max_active <= 4
 
 
 def test_translate_all_one_failure_only_affects_that_item():
     provider = FakeProvider(
         answer=translate_answer,
-        errors={"para Espanhol.": ActionError("A IA respondeu com erro 500: x")},
+        errors={"into Spanish.": ActionError("The AI returned error 500: x")},
     )
-    result = execute("ai_translate_all", "olá", LANGS, provider)
-    assert [i.value for i in result.items] == ["Hi", "Erro: A IA respondeu com erro 500: x", "Oi"]
+    result = execute("ai_translate_all", "hello", LANGS, provider)
+    assert [i.value for i in result.items] == ["Hi", "Error: The AI returned error 500: x", "Oi"]
 
 
 def test_translate_all_unexpected_exception_becomes_item_error():
-    provider = FakeProvider(answer=translate_answer, errors={"para Inglês.": RuntimeError("bug")})
-    result = execute("ai_translate_all", "olá", LANGS, provider)
-    assert result.items[0].value == "Erro: falha inesperada"
+    provider = FakeProvider(answer=translate_answer, errors={"into English.": RuntimeError("bug")})
+    result = execute("ai_translate_all", "hello", LANGS, provider)
+    assert result.items[0].value == "Error: unexpected failure"
     assert result.items[1].value == "Hola"
 
 
 @pytest.mark.parametrize("kind", ["usage_limit", "sign_in"])
 def test_translate_all_all_failing_with_actionable_kind_raises(kind):
-    err = ActionError("Limite", kind=kind)
-    provider = FakeProvider(errors={"Traduza": err})
+    err = ActionError("Limit", kind=kind)
+    provider = FakeProvider(errors={"Translate the text": err})
     with pytest.raises(ActionError) as exc:
-        execute("ai_translate_all", "olá", LANGS, provider)
+        execute("ai_translate_all", "hello", LANGS, provider)
     assert exc.value.kind == kind
 
 
 def test_translate_all_all_failing_with_generic_errors_returns_items():
-    provider = FakeProvider(errors={"Traduza": ActionError("caiu")})
-    result = execute("ai_translate_all", "olá", LANGS, provider)
-    assert [i.value for i in result.items] == ["Erro: caiu"] * 3
+    provider = FakeProvider(errors={"Translate the text": ActionError("went down")})
+    result = execute("ai_translate_all", "hello", LANGS, provider)
+    assert [i.value for i in result.items] == ["Error: went down"] * 3
 
 
 def test_translate_all_mixed_kinds_returns_items():
     provider = FakeProvider(
         errors={
-            "para Inglês.": ActionError("Limite", kind="usage_limit"),
-            "para Espanhol.": ActionError("caiu"),
-            "para Português": ActionError("Limite", kind="usage_limit"),
+            "into English.": ActionError("Limit", kind="usage_limit"),
+            "into Spanish.": ActionError("went down"),
+            "into Portuguese": ActionError("Limit", kind="usage_limit"),
         }
     )
-    result = execute("ai_translate_all", "olá", LANGS, provider)
-    assert [i.value for i in result.items] == ["Erro: Limite", "Erro: caiu", "Erro: Limite"]
+    result = execute("ai_translate_all", "hello", LANGS, provider)
+    assert [i.value for i in result.items] == ["Error: Limit", "Error: went down", "Error: Limit"]
 
 
 def test_translate_all_without_languages():
     provider = FakeProvider()
     with pytest.raises(ActionError) as exc:
-        execute("ai_translate_all", "olá", [], provider)
+        execute("ai_translate_all", "hello", [], provider)
     assert exc.value.kind == "not_configured"
     assert provider.prompts == []
 
 
 def test_local_action_does_not_call_provider():
-    provider = FakeProvider(ready_error=ActionError("não devia chamar"))
+    provider = FakeProvider(ready_error=ActionError("should not be called"))
     assert execute("uppercase", "ação", LANGS, provider) == TextResult("AÇÃO")
     assert isinstance(execute("web_search", "x", LANGS, provider), OpenUrlResult)
     assert provider.ready_calls == 0
@@ -196,12 +196,12 @@ def test_local_action_works_without_provider():
 
 def test_ai_action_without_provider():
     with pytest.raises(ActionError) as exc:
-        execute("ai_fix", "oi", LANGS, None)
+        execute("ai_fix", "hi", LANGS, None)
     assert exc.value.kind == "not_configured"
 
 
 def test_translate_all_blank_language_becomes_item_error():
     provider = FakeProvider(answer=translate_answer)
-    result = execute("ai_translate_all", "olá", ["Inglês", "  "], provider)
-    assert [i.value for i in result.items] == ["Hi", "Erro: idioma inválido"]
+    result = execute("ai_translate_all", "hello", ["English", "  "], provider)
+    assert [i.value for i in result.items] == ["Hi", "Error: invalid language"]
     assert len(provider.prompts) == 1

@@ -1,4 +1,4 @@
-"""Busca da paleta: ignora maiúsculas e acentos."""
+"""Palette search: ignores case and accents."""
 
 from __future__ import annotations
 
@@ -8,28 +8,28 @@ from grifo.core.actions import Action
 
 
 def normalize(s: str) -> str:
-    """Deixa o texto pronto para comparar na busca.
+    """Prepare text for comparison in the search.
 
     Args:
-        s: Texto qualquer.
+        s: Any text.
 
     Returns:
-        O texto em minúsculas e sem acentos (ex.: "Ação" vira "acao").
+        The text in lowercase and without accents (e.g. "Ação" becomes "acao").
     """
     decomposed = unicodedata.normalize("NFD", s.lower())
     return "".join(c for c in decomposed if unicodedata.category(c) != "Mn")
 
 
 def filter_actions(actions: list[Action], query: str) -> list[Action]:
-    """Filtra as ações pelo que o usuário digitou.
+    """Filter the actions by what the user typed.
 
     Args:
-        actions: Ações na ordem da paleta.
-        query: Texto digitado na busca.
+        actions: Actions in palette order.
+        query: Text typed in the search box.
 
     Returns:
-        Todas as ações se a busca estiver vazia; senão, as que têm a busca no nome ou
-        na descrição, mantendo a ordem original.
+        All actions when the query is empty; otherwise those whose name or description
+        contains the query, keeping the original order.
     """
     q = normalize(query.strip())
     if not q:

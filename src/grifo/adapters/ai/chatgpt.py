@@ -1,9 +1,10 @@
-"""Provedor de IA que usa o plano do ChatGPT pela Responses API.
+"""AI provider that uses the ChatGPT plan through the Responses API.
 
-Regras da doc oficial (https://developers.openai.com/siwc/token-sharing-open-source/):
-`POST /v1/responses` com `store: false` e `stream: true`; sem `temperature`,
-`max_output_tokens`, `metadata` nem mensagens `role: system` (as instruções vão em
-`instructions`); sucesso só com o evento `response.completed`; modelos vêm de `GET /v1/models`.
+Rules from the official docs (https://developers.openai.com/siwc/token-sharing-open-source/):
+`POST /v1/responses` with `store: false` and `stream: true`; no `temperature`,
+`max_output_tokens`, `metadata` or `role: system` messages (the instructions go in
+`instructions`); success only with the `response.completed` event; models come from
+`GET /v1/models`.
 """
 
 from __future__ import annotations
@@ -26,8 +27,8 @@ USAGE_URL = "https://chatgpt.com/settings/usage"
 TIMEOUT_S = 60.0
 RETRY_DELAY_S = 1.0
 
-_SIGN_IN = "Entre com o ChatGPT em Configurações"
-_EXPIRED = "Sua sessão do ChatGPT expirou. Entre de novo em Configurações"
+_SIGN_IN = "Sign in with ChatGPT in Settings"
+_EXPIRED = "Your ChatGPT session expired. Sign in again in Settings"
 _UNAVAILABLE_CODES = {
     "subscription_sharing_usage_unavailable",
     "subscription_sharing_user_unavailable",
@@ -35,14 +36,14 @@ _UNAVAILABLE_CODES = {
 
 
 class _Retry(Exception):
-    """Sinal interno: o pedido pode ser repetido (401 ou indisponibilidade temporária)."""
+    """Internal signal: the request may be retried (401 or temporary unavailability)."""
 
     def __init__(self, reason: str, error: ActionError):
-        """Cria o sinal.
+        """Create the signal.
 
         Args:
-            reason: `unauthorized` ou `unavailable`.
-            error: Erro a mostrar se não der para repetir.
+            reason: `unauthorized` or `unavailable`.
+            error: Error to show if the request cannot be retried.
         """
         super().__init__(reason)
         self.reason = reason
@@ -50,15 +51,15 @@ class _Retry(Exception):
 
 
 def build_body(model: str, prompt: Prompt) -> dict[str, Any]:
-    """Monta o corpo do pedido à Responses API.
+    """Build the Responses API request body.
 
     Args:
-        model: Slug do modelo.
-        prompt: O pedido.
+        model: Model slug.
+        prompt: The request.
 
     Returns:
-        O corpo com `model`, `instructions`, uma mensagem de usuário em `input`,
-        `store` falso e `stream` verdadeiro.
+        The body with `model`, `instructions`, one user message in `input`, `store`
+        false and `stream` true.
     """
     return {
         "model": model,
@@ -70,13 +71,13 @@ def build_body(model: str, prompt: Prompt) -> dict[str, Any]:
 
 
 def _error_fields(data: Any) -> tuple[str, str, str]:
-    """Extrai código, mensagem e parâmetro de um objeto de erro da API.
+    """Extract code, message and parameter from an API error object.
 
     Args:
-        data: Objeto que pode ter `error: {code, message, param}`.
+        data: Object that may hold `error: {code, message, param}`.
 
     Returns:
-        `(code, message, param)`, com `""` no que faltar.
+        `(code, message, param)`, with `""` for anything missing.
     """
     error = data.get("error") if isinstance(data, dict) else None
     if not isinstance(error, dict):
@@ -87,46 +88,46 @@ def _error_fields(data: Any) -> tuple[str, str, str]:
 
 
 def map_error(status: int | None, code: str, message: str, param: str = "") -> ActionError | _Retry:
-    """Traduz um erro da API do ChatGPT para o que a interface mostra.
+    """Map a ChatGPT API error to what the interface shows.
 
     Args:
-        status: Código HTTP, ou `None` se o erro veio no meio do stream.
-        code: `error.code` da API.
-        message: `error.message` da API.
-        param: `error.param` da API.
+        status: HTTP status code, or `None` if the error came mid-stream.
+        code: The API's `error.code`.
+        message: The API's `error.message`.
+        param: The API's `error.param`.
 
     Returns:
-        O `ActionError` a mostrar, ou um `_Retry` quando vale repetir o pedido uma vez.
+        The `ActionError` to show, or a `_Retry` when the request is worth retrying once.
     """
     if code == "subscription_sharing_usage_limit_exceeded":
-        return ActionError("Limite de uso do seu plano do ChatGPT atingido", kind="usage_limit")
+        return ActionError("Your ChatGPT plan usage limit was reached", kind="usage_limit")
     if code == "subscription_sharing_user_not_eligible":
-        return ActionError("Sua conta do ChatGPT não pode usar o plano no Grifo")
+        return ActionError("Your ChatGPT account can't use its plan in Grifo")
     if code in _UNAVAILABLE_CODES:
         return _Retry(
             "unavailable",
-            ActionError("O uso do plano do ChatGPT está indisponível agora. Tente de novo"),
+            ActionError("ChatGPT plan usage is unavailable right now. Try again"),
         )
     if code == "subscription_sharing_unsupported_capability":
-        return ActionError(f"Recurso não suportado pelo plano: {param or 'desconhecido'}")
+        return ActionError(f"Feature not supported by the plan: {param or 'unknown'}")
     if code == "subscription_sharing_invalid_user":
         return ActionError(_EXPIRED, kind="sign_in")
     if status == 401:
         return _Retry("unauthorized", ActionError(_EXPIRED, kind="sign_in"))
-    detail = message or code or "sem detalhes"
+    detail = message or code or "no details"
     if status is None:
-        return ActionError(f"O ChatGPT não concluiu a resposta: {detail}")
-    return ActionError(f"O ChatGPT respondeu com erro {status}: {detail}")
+        return ActionError(f"ChatGPT did not finish the response: {detail}")
+    return ActionError(f"ChatGPT returned error {status}: {detail}")
 
 
 def _http_error(response: httpx.Response) -> ActionError | _Retry:
-    """Interpreta uma resposta HTTP que não deu certo.
+    """Interpret a failed HTTP response.
 
     Args:
-        response: Resposta já lida, com status diferente de 2xx.
+        response: Response already read, with a non-2xx status.
 
     Returns:
-        O erro a mostrar ou o sinal de repetir.
+        The error to show or the retry signal.
     """
     try:
         data = json.loads(response.text)
@@ -136,21 +137,21 @@ def _http_error(response: httpx.Response) -> ActionError | _Retry:
     if not code and isinstance(data, dict) and isinstance(data.get("detail"), str):
         if response.status_code == 401:
             return _Retry("unauthorized", ActionError(_EXPIRED, kind="sign_in"))
-        return ActionError(f"O ChatGPT recusou o pedido: {data['detail']}")
+        return ActionError(f"ChatGPT refused the request: {data['detail']}")
     if not message and not code:
         message = response.text.strip()[:200]
     return map_error(response.status_code, code, message, param)
 
 
 def iter_events(lines: Iterator[str]) -> Iterator[dict[str, Any]]:
-    """Lê um stream SSE e devolve cada evento JSON.
+    """Read an SSE stream and yield each JSON event.
 
     Args:
-        lines: Linhas do corpo da resposta.
+        lines: Lines of the response body.
 
     Yields:
-        O objeto JSON de cada evento (com `type`). Linhas `data: [DONE]`, comentários e
-        dados que não são JSON são ignorados.
+        The JSON object of each event (with `type`). `data: [DONE]` lines, comments and
+        non-JSON data are skipped.
     """
     data_lines: list[str] = []
     for line in [*lines, ""]:
@@ -170,18 +171,18 @@ def iter_events(lines: Iterator[str]) -> Iterator[dict[str, Any]]:
 
 
 def read_stream(lines: Iterator[str]) -> str:
-    """Junta o texto de um stream da Responses API.
+    """Join the text of a Responses API stream.
 
     Args:
-        lines: Linhas do corpo da resposta.
+        lines: Lines of the response body.
 
     Returns:
-        O texto respondido, sem espaços nas pontas.
+        The answered text, stripped.
 
     Raises:
-        ActionError: Se o stream falhar, ficar incompleto, terminar sem
-            `response.completed` ou não tiver texto.
-        _Retry: Se a falha for uma indisponibilidade temporária.
+        ActionError: If the stream fails, is incomplete, ends without
+            `response.completed` or has no text.
+        _Retry: If the failure is a temporary unavailability.
     """
     parts: list[str] = []
     for event in iter_events(lines):
@@ -191,7 +192,7 @@ def read_stream(lines: Iterator[str]) -> str:
         elif kind == "response.completed":
             text = "".join(parts).strip()
             if not text:
-                raise ActionError("A IA devolveu uma resposta vazia")
+                raise ActionError("The AI returned an empty response")
             return text
         elif kind == "response.failed":
             response = event.get("response")
@@ -200,32 +201,34 @@ def read_stream(lines: Iterator[str]) -> str:
             response = event.get("response") if isinstance(event.get("response"), dict) else {}
             details = response.get("incomplete_details")
             reason = details.get("reason") if isinstance(details, dict) else None
-            raise ActionError(f"A resposta do ChatGPT ficou incompleta ({reason or 'sem motivo'})")
+            raise ActionError(
+                f"The ChatGPT response was incomplete ({reason or 'no reason given'})"
+            )
         elif kind == "error":
             code = event.get("code") if isinstance(event.get("code"), str) else ""
             message = event.get("message") if isinstance(event.get("message"), str) else ""
             raise_error(map_error(None, code, message))
-    raise ActionError("A resposta do ChatGPT foi interrompida. Tente de novo")
+    raise ActionError("The ChatGPT response was interrupted. Try again")
 
 
 def raise_error(error: ActionError | _Retry) -> None:
-    """Lança o erro mapeado.
+    """Raise the mapped error.
 
     Args:
-        error: O erro ou o sinal de repetir.
+        error: The error or the retry signal.
 
     Raises:
-        ActionError: Quando `error` é um `ActionError`.
-        _Retry: Quando `error` é um `_Retry`.
+        ActionError: When `error` is an `ActionError`.
+        _Retry: When `error` is a `_Retry`.
     """
     raise error
 
 
 class ChatGPTProvider:
-    """Usa o plano do ChatGPT do usuário pela Responses API.
+    """Uses the user's ChatGPT plan through the Responses API.
 
     Attributes:
-        name: Nome mostrado ao usuário.
+        name: Name shown to the user.
     """
 
     name = "ChatGPT"
@@ -237,13 +240,13 @@ class ChatGPTProvider:
         client: httpx.Client,
         sleep: Callable[[float], None] = time.sleep,
     ):
-        """Cria o provedor.
+        """Create the provider.
 
         Args:
-            model: Slug do modelo escolhido.
-            session: Sessão que fornece e renova os tokens.
-            client: Cliente HTTP.
-            sleep: Pausa antes de repetir (injetável nos testes).
+            model: Slug of the chosen model.
+            session: Session that provides and renews the tokens.
+            client: HTTP client.
+            sleep: Pause before retrying (injectable in tests).
         """
         self.model = model.strip()
         self._session = session
@@ -251,30 +254,29 @@ class ChatGPTProvider:
         self._sleep = sleep
 
     def check_ready(self) -> None:
-        """Confere se há login e modelo, sem fazer requisição.
+        """Check that there is a sign-in and a model, without making a request.
 
         Raises:
-            ActionError: `kind="sign_in"` sem login; `kind="not_configured"` sem modelo.
+            ActionError: `kind="sign_in"` when signed out; `kind="not_configured"` with no
+                model.
         """
         if not self._session.signed_in():
             raise ActionError(_SIGN_IN, kind="sign_in")
         if not self.model:
-            raise ActionError(
-                "Escolha um modelo do ChatGPT em Configurações", kind="not_configured"
-            )
+            raise ActionError("Choose a ChatGPT model in Settings", kind="not_configured")
 
     def _access_token(self, rejected: str | None = None) -> str:
-        """Pega um `access_token` válido, renovando se preciso.
+        """Get a valid `access_token`, renewing it if needed.
 
         Args:
-            rejected: Token que acabou de receber 401, para forçar a renovação.
+            rejected: Token that just got a 401, to force the renewal.
 
         Returns:
-            O token de acesso.
+            The access token.
 
         Raises:
-            ActionError: `kind="sign_in"` se não houver login ou a sessão tiver acabado;
-                genérico se a renovação falhar por motivo temporário.
+            ActionError: `kind="sign_in"` if signed out or the session ended; generic if
+                the renewal fails for a temporary reason.
         """
         try:
             tokens = self._session.force_refresh(rejected) if rejected else self._session.tokens()
@@ -287,18 +289,18 @@ class ChatGPTProvider:
         return tokens.access_token
 
     def _attempt(self, token: str, prompt: Prompt) -> str:
-        """Faz um pedido com streaming.
+        """Make one streaming request.
 
         Args:
-            token: Token de acesso.
-            prompt: O pedido.
+            token: Access token.
+            prompt: The request.
 
         Returns:
-            O texto respondido.
+            The answered text.
 
         Raises:
-            ActionError: Em falha que não vale repetir.
-            _Retry: Em 401 ou indisponibilidade temporária.
+            ActionError: On a failure not worth retrying.
+            _Retry: On 401 or temporary unavailability.
         """
         headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
         try:
@@ -314,24 +316,24 @@ class ChatGPTProvider:
                     raise_error(_http_error(response))
                 return read_stream(response.iter_lines())
         except httpx.TimeoutException:
-            raise ActionError("O ChatGPT não respondeu em 60 s") from None
+            raise ActionError("ChatGPT did not respond within 60 s") from None
         except httpx.TransportError as exc:
-            raise ActionError(f"Não foi possível conectar ao ChatGPT: {exc}") from None
+            raise ActionError(f"Could not connect to ChatGPT: {exc}") from None
 
     def complete(self, prompt: Prompt) -> str:
-        """Envia o prompt usando o plano do ChatGPT.
+        """Send the prompt using the ChatGPT plan.
 
-        Repete uma vez após renovar o token se a API der 401, e uma vez após 1 s se o uso
-        do plano estiver temporariamente indisponível. Um segundo 401 apaga os tokens.
+        Retries once after renewing the token if the API returns 401, and once after 1 s
+        if plan usage is temporarily unavailable. A second 401 clears the tokens.
 
         Args:
-            prompt: O pedido.
+            prompt: The request.
 
         Returns:
-            O texto respondido, sem espaços nas pontas.
+            The answered text, stripped.
 
         Raises:
-            ActionError: Com a mensagem e o `kind` certos para a interface.
+            ActionError: With the right message and `kind` for the interface.
         """
         self.check_ready()
         token = self._access_token()
@@ -351,14 +353,14 @@ class ChatGPTProvider:
                     self._sleep(RETRY_DELAY_S)
 
     def list_models(self) -> list[tuple[str, str]]:
-        """Lista os modelos que a conta pode usar pelo plano.
+        """List the models the account can use through the plan.
 
         Returns:
-            Pares `(slug, nome para exibir)` dos modelos com `visibility == "list"`, na
-            ordem da API.
+            `(slug, display name)` pairs of the models with `visibility == "list"`, in
+            API order.
 
         Raises:
-            ActionError: Sem login, sessão expirada ou falha da API.
+            ActionError: When signed out, the session expired or the API fails.
         """
         if not self._session.signed_in():
             raise ActionError(_SIGN_IN, kind="sign_in")
@@ -368,17 +370,17 @@ class ChatGPTProvider:
                 MODELS_URL, headers={"Authorization": f"Bearer {token}"}, timeout=TIMEOUT_S
             )
         except httpx.HTTPError as exc:
-            raise ActionError(f"Não foi possível conectar ao ChatGPT: {exc}") from None
+            raise ActionError(f"Could not connect to ChatGPT: {exc}") from None
         if not response.is_success:
             error = _http_error(response)
             raise error.error if isinstance(error, _Retry) else error
         try:
             data = response.json()
         except ValueError:
-            raise ActionError("Resposta inválida do ChatGPT") from None
+            raise ActionError("Invalid response from ChatGPT") from None
         models = data.get("models") if isinstance(data, dict) else None
         if not isinstance(models, list):
-            raise ActionError("Resposta inválida do ChatGPT")
+            raise ActionError("Invalid response from ChatGPT")
         result = []
         for item in models:
             if not isinstance(item, dict) or item.get("visibility") != "list":
@@ -391,15 +393,15 @@ class ChatGPTProvider:
         return result
 
     def test_connection(self) -> str:
-        """Faz um pedido mínimo para conferir login e modelo.
+        """Make a minimal request to check the sign-in and model.
 
         Returns:
-            "Conexão OK".
+            "Connection OK".
 
         Raises:
-            ActionError: Em qualquer falha (a mensagem diz o motivo).
+            ActionError: On any failure (the message says why).
         """
         self.complete(
-            Prompt(instructions="Responda exatamente o que for pedido.", user="Responda apenas: OK")
+            Prompt(instructions="Reply exactly with what is asked.", user="Reply only: OK")
         )
-        return "Conexão OK"
+        return "Connection OK"

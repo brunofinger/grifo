@@ -20,7 +20,7 @@ from grifo.core.ports import Provider
 from grifo.core.prompts import Prompt
 
 NOW = 1_800_000_000.0
-PROMPT = Prompt(instructions="instr", user="texto")
+PROMPT = Prompt(instructions="instr", user="text")
 
 
 def sse(*events: dict, done: bool = False) -> str:
@@ -58,7 +58,7 @@ def tokens(**overrides) -> ChatGPTTokens:
 
 
 class FakeApi:
-    """API falsa: responde /v1/responses com a fila de respostas e renova tokens."""
+    """Fake API: answers /v1/responses from the response queue and refreshes tokens."""
 
     def __init__(self, *responses: httpx.Response):
         self.responses = list(responses)
@@ -106,7 +106,7 @@ def make(api: FakeApi, store: SecretStore, model: str = "gpt-x", now=lambda: NOW
     return provider, sleeps
 
 
-# --- prontidão ------------------------------------------------------------------------
+# --- readiness ------------------------------------------------------------------------
 
 
 def test_is_a_provider(store):
@@ -122,7 +122,7 @@ def test_without_login(tmp_path):
     with pytest.raises(ActionError) as exc:
         provider.complete(PROMPT)
     assert exc.value.kind == "sign_in"
-    assert str(exc.value) == "Entre com o ChatGPT em Configurações"
+    assert str(exc.value) == "Sign in with ChatGPT in Settings"
     assert api.requests == []
 
 
@@ -132,11 +132,11 @@ def test_without_model(store):
     with pytest.raises(ActionError) as exc:
         provider.complete(PROMPT)
     assert exc.value.kind == "not_configured"
-    assert str(exc.value) == "Escolha um modelo do ChatGPT em Configurações"
+    assert str(exc.value) == "Choose a ChatGPT model in Settings"
     assert api.requests == []
 
 
-# --- pedido e stream -------------------------------------------------------------------
+# --- request and stream ---------------------------------------------------------------
 
 
 def test_body_follows_plan_usage_rules():
@@ -144,7 +144,7 @@ def test_body_follows_plan_usage_rules():
     assert body == {
         "model": "gpt-x",
         "instructions": "instr",
-        "input": [{"role": "user", "content": "texto"}],
+        "input": [{"role": "user", "content": "text"}],
         "store": False,
         "stream": True,
     }
@@ -154,21 +154,21 @@ def test_body_follows_plan_usage_rules():
 
 
 def test_complete_joins_deltas(store):
-    api = FakeApi(ok(deltas("Olá", ", mundo ")))
+    api = FakeApi(ok(deltas("Hello", ", world ")))
     provider, _ = make(api, store)
-    assert provider.complete(PROMPT) == "Olá, mundo"
+    assert provider.complete(PROMPT) == "Hello, world"
     (req,) = api.calls(chatgpt.RESPONSES_URL)
     assert req.headers["Authorization"] == "Bearer acc-1"
     assert json.loads(req.content) == build_body("gpt-x", PROMPT)
 
 
 def test_stream_without_completed_is_an_error():
-    with pytest.raises(ActionError, match="interrompida"):
-        read_stream(iter(deltas("meio", completed=False).splitlines()))
+    with pytest.raises(ActionError, match="interrupted"):
+        read_stream(iter(deltas("middle", completed=False).splitlines()))
 
 
 def test_completed_without_text_is_empty():
-    with pytest.raises(ActionError, match="^A IA devolveu uma resposta vazia$"):
+    with pytest.raises(ActionError, match="^The AI returned an empty response$"):
         read_stream(iter(deltas("  ").splitlines()))
 
 
@@ -179,31 +179,31 @@ def test_incomplete_event():
             "response": {"incomplete_details": {"reason": "max_output_tokens"}},
         }
     )
-    with pytest.raises(ActionError, match=r"incompleta \(max_output_tokens\)"):
+    with pytest.raises(ActionError, match=r"incomplete \(max_output_tokens\)"):
         read_stream(iter(text.splitlines()))
 
 
 def test_incomplete_event_without_details():
-    with pytest.raises(ActionError, match=r"incompleta \(sem motivo\)"):
+    with pytest.raises(ActionError, match=r"incomplete \(no reason given\)"):
         read_stream(iter(sse({"type": "response.incomplete"}).splitlines()))
 
 
 def test_error_event():
-    text = sse({"type": "error", "code": "server_error", "message": "caiu"})
-    with pytest.raises(ActionError, match="^O ChatGPT não concluiu a resposta: caiu$"):
+    text = sse({"type": "error", "code": "server_error", "message": "down"})
+    with pytest.raises(ActionError, match="^ChatGPT did not finish the response: down$"):
         read_stream(iter(text.splitlines()))
 
 
 def test_failed_event_generic():
-    with pytest.raises(ActionError, match="não concluiu a resposta: quebrou"):
-        read_stream(iter(failed("server_error", "quebrou").splitlines()))
+    with pytest.raises(ActionError, match="did not finish the response: broke"):
+        read_stream(iter(failed("server_error", "broke").splitlines()))
 
 
 def test_iter_events_ignores_noise():
     lines = [
-        ": comentário",
+        ": comment",
         "event: x",
-        "data: não json",
+        "data: not json",
         "",
         "data: [DONE]",
         "",
@@ -219,7 +219,7 @@ def test_iter_events_multiline_data():
     assert list(iter_events(iter(lines))) == [{"type": "b"}]
 
 
-# --- erros do plano ---------------------------------------------------------------------
+# --- plan errors -----------------------------------------------------------------------
 
 
 def test_usage_limit_in_stream(store):
@@ -227,7 +227,7 @@ def test_usage_limit_in_stream(store):
     with pytest.raises(ActionError) as exc:
         provider.complete(PROMPT)
     assert exc.value.kind == "usage_limit"
-    assert str(exc.value) == "Limite de uso do seu plano do ChatGPT atingido"
+    assert str(exc.value) == "Your ChatGPT plan usage limit was reached"
 
 
 def test_usage_limit_http_429(store):
@@ -244,7 +244,7 @@ def test_usage_limit_http_429(store):
         (
             403,
             {"error": {"code": "subscription_sharing_user_not_eligible"}},
-            "Sua conta do ChatGPT não pode usar o plano no Grifo",
+            "Your ChatGPT account can't use its plan in Grifo",
         ),
         (
             400,
@@ -254,17 +254,17 @@ def test_usage_limit_http_429(store):
                     "param": "temperature",
                 }
             },
-            "Recurso não suportado pelo plano: temperature",
+            "Feature not supported by the plan: temperature",
         ),
         (
             400,
             {"error": {"code": "subscription_sharing_unsupported_capability"}},
-            "Recurso não suportado pelo plano: desconhecido",
+            "Feature not supported by the plan: unknown",
         ),
-        (403, {"detail": "região bloqueada"}, "O ChatGPT recusou o pedido: região bloqueada"),
-        (500, {"error": {"message": "falhou"}}, "O ChatGPT respondeu com erro 500: falhou"),
-        (502, "Bad Gateway", "O ChatGPT respondeu com erro 502: Bad Gateway"),
-        (500, "", "O ChatGPT respondeu com erro 500: sem detalhes"),
+        (403, {"detail": "region blocked"}, "ChatGPT refused the request: region blocked"),
+        (500, {"error": {"message": "failed"}}, "ChatGPT returned error 500: failed"),
+        (502, "Bad Gateway", "ChatGPT returned error 502: Bad Gateway"),
+        (500, "", "ChatGPT returned error 500: no details"),
     ],
 )
 def test_http_errors(store, status, body, message):
@@ -305,7 +305,7 @@ def test_unavailable_twice_gives_message(store):
         httpx.Response(503, json=unavailable), ok(failed("subscription_sharing_usage_unavailable"))
     )
     provider, sleeps = make(api, store)
-    with pytest.raises(ActionError, match="indisponível agora"):
+    with pytest.raises(ActionError, match="unavailable right now"):
         provider.complete(PROMPT)
     assert sleeps == [1.0]
 
@@ -343,7 +343,7 @@ def test_second_401_clears_tokens(store):
     with pytest.raises(ActionError) as exc:
         provider.complete(PROMPT)
     assert exc.value.kind == "sign_in"
-    assert "expirou" in str(exc.value)
+    assert "expired" in str(exc.value)
     assert store.get_chatgpt() is None
 
 
@@ -366,7 +366,7 @@ def test_temporary_refresh_failure(store):
     with pytest.raises(ActionError) as exc:
         provider.complete(PROMPT)
     assert exc.value.kind == "generic"
-    assert "renovar" in str(exc.value)
+    assert "renew" in str(exc.value)
     assert store.get_chatgpt() is not None
 
 
@@ -378,30 +378,30 @@ def test_tokens_disappear_between_check_and_call(store, monkeypatch):
     assert exc.value.kind == "sign_in"
 
 
-# --- rede -------------------------------------------------------------------------------
+# --- network ----------------------------------------------------------------------------
 
 
 def test_timeout(store):
-    provider, _ = make(FakeApi(httpx.ReadTimeout("lento")), store)
-    with pytest.raises(ActionError, match="^O ChatGPT não respondeu em 60 s$"):
+    provider, _ = make(FakeApi(httpx.ReadTimeout("slow")), store)
+    with pytest.raises(ActionError, match="^ChatGPT did not respond within 60 s$"):
         provider.complete(PROMPT)
 
 
 def test_connection_error(store):
-    provider, _ = make(FakeApi(httpx.ConnectError("recusada")), store)
-    with pytest.raises(ActionError, match="^Não foi possível conectar ao ChatGPT: recusada$"):
+    provider, _ = make(FakeApi(httpx.ConnectError("refused")), store)
+    with pytest.raises(ActionError, match="^Could not connect to ChatGPT: refused$"):
         provider.complete(PROMPT)
 
 
 def test_errors_never_contain_tokens(store):
-    store.set_chatgpt(tokens(access_token="acc-SEGREDO"))
-    provider, _ = make(FakeApi(httpx.ConnectError("recusada")), store)
+    store.set_chatgpt(tokens(access_token="acc-SECRET"))
+    provider, _ = make(FakeApi(httpx.ConnectError("refused")), store)
     with pytest.raises(ActionError) as exc:
         provider.complete(PROMPT)
-    assert "SEGREDO" not in str(exc.value)
+    assert "SECRET" not in str(exc.value)
 
 
-# --- modelos e teste de conexão ---------------------------------------------------------
+# --- models and connection test --------------------------------------------------------
 
 
 def test_list_models_filters_visibility(store):
@@ -411,11 +411,11 @@ def test_list_models_filters_visibility(store):
         json={
             "models": [
                 {"slug": "gpt-a", "display_name": "GPT A", "visibility": "list"},
-                {"slug": "gpt-hidden", "display_name": "Oculto", "visibility": "hide"},
+                {"slug": "gpt-hidden", "display_name": "Hidden", "visibility": "hide"},
                 {"slug": "gpt-b", "visibility": "list"},
                 {"slug": "", "visibility": "list"},
-                {"display_name": "sem slug", "visibility": "list"},
-                "lixo",
+                {"display_name": "no slug", "visibility": "list"},
+                "junk",
             ]
         },
     )
@@ -435,10 +435,10 @@ def test_list_models_without_login(tmp_path):
 @pytest.mark.parametrize(
     ("response", "message"),
     [
-        (httpx.Response(500, json={"error": {"message": "x"}}), "erro 500: x"),
-        (httpx.Response(401, json={}), "expirou"),
-        (httpx.Response(200, text="x"), "Resposta inválida do ChatGPT"),
-        (httpx.Response(200, json={"models": "x"}), "Resposta inválida do ChatGPT"),
+        (httpx.Response(500, json={"error": {"message": "x"}}), "error 500: x"),
+        (httpx.Response(401, json={}), "expired"),
+        (httpx.Response(200, text="x"), "Invalid response from ChatGPT"),
+        (httpx.Response(200, json={"models": "x"}), "Invalid response from ChatGPT"),
     ],
 )
 def test_list_models_errors(store, response, message):
@@ -451,20 +451,20 @@ def test_list_models_errors(store, response, message):
 
 def test_list_models_network_error(store):
     def boom(request):
-        raise httpx.ConnectError("sem rede")
+        raise httpx.ConnectError("no network")
 
     client = httpx.Client(transport=httpx.MockTransport(boom))
     provider = ChatGPTProvider("m", Session(store, client, now=lambda: NOW), client)
-    with pytest.raises(ActionError, match="Não foi possível conectar"):
+    with pytest.raises(ActionError, match="Could not connect"):
         provider.list_models()
 
 
 def test_test_connection(store):
     api = FakeApi(ok(deltas("OK")))
     provider, _ = make(api, store)
-    assert provider.test_connection() == "Conexão OK"
+    assert provider.test_connection() == "Connection OK"
     body = json.loads(api.calls(chatgpt.RESPONSES_URL)[0].content)
-    assert body["input"][0]["content"] == "Responda apenas: OK"
+    assert body["input"][0]["content"] == "Reply only: OK"
 
 
 # --- factory ----------------------------------------------------------------------------
@@ -488,4 +488,4 @@ def test_get_provider_chatgpt(store):
     provider = get_provider(Settings(ai_provider="chatgpt", chatgpt_model="gpt-x"), store)
     assert isinstance(provider, ChatGPTProvider)
     assert provider.model == "gpt-x"
-    provider.check_ready()  # há tokens no cofre e modelo escolhido
+    provider.check_ready()  # tokens are in the vault and a model is chosen

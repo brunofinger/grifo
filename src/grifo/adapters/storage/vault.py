@@ -1,10 +1,10 @@
-"""Cofre de segredos: tokens do ChatGPT e chave da API.
+"""Secrets vault: ChatGPT tokens and the API key.
 
-Um único arquivo (`vault.bin`, ao lado do `config.json`) com um JSON cifrado. No Windows a
-cifra é a DPAPI (só o mesmo usuário do Windows decifra). Fora do Windows, que é só para
-desenvolvimento, o arquivo não é cifrado, mas fica com permissão 0600.
+A single file (`vault.bin`, next to `config.json`) holding encrypted JSON. On Windows the
+cipher is DPAPI (only the same Windows user can decrypt it). Outside Windows, which is
+for development only, the file is not encrypted but has 0600 permissions.
 
-Nada daqui pode ir para logs, mensagens de erro ou URLs.
+Nothing from here may end up in logs, error messages or URLs.
 """
 
 from __future__ import annotations
@@ -28,39 +28,39 @@ API_KEY_ENV = "GRIFO_AI_API_KEY"
 
 
 class PlainCipher:
-    """Não cifra. Só para desenvolvimento fora do Windows."""
+    """Does not encrypt. Only for development outside Windows."""
 
     def protect(self, data: bytes) -> bytes:
-        """Devolve os bytes sem cifrar.
+        """Return the bytes unencrypted.
 
         Args:
-            data: Bytes em claro.
+            data: Plain bytes.
 
         Returns:
-            Os mesmos bytes.
+            The same bytes.
         """
         return data
 
     def unprotect(self, data: bytes) -> bytes:
-        """Devolve os bytes como estão.
+        """Return the bytes as they are.
 
         Args:
-            data: Bytes gravados por `protect`.
+            data: Bytes written by `protect`.
 
         Returns:
-            Os mesmos bytes.
+            The same bytes.
         """
         return data
 
 
 def default_cipher(platform: str = sys.platform) -> Cipher:
-    """Escolhe a cifra do cofre conforme o sistema.
+    """Choose the vault cipher for the current system.
 
     Args:
-        platform: Valor de `sys.platform` (injetável nos testes).
+        platform: Value of `sys.platform` (injectable in tests).
 
     Returns:
-        `DpapiCipher` no Windows; `PlainCipher` nos outros sistemas.
+        `DpapiCipher` on Windows; `PlainCipher` on other systems.
     """
     if platform == "win32":
         from grifo.adapters.windows.win32 import DpapiCipher
@@ -70,32 +70,32 @@ def default_cipher(platform: str = sys.platform) -> Cipher:
 
 
 def vault_path(environ: Mapping[str, str] = os.environ, platform: str = sys.platform) -> Path:
-    """Diz onde fica o cofre: `vault.bin` na mesma pasta do `config.json`.
+    """Tell where the vault lives: `vault.bin` in the same folder as `config.json`.
 
     Args:
-        environ: Variáveis de ambiente (injetável nos testes).
-        platform: Valor de `sys.platform` (injetável nos testes).
+        environ: Environment variables (injectable in tests).
+        platform: Value of `sys.platform` (injectable in tests).
 
     Returns:
-        O caminho do `vault.bin`.
+        The path of `vault.bin`.
     """
     return config_path(environ, platform).with_name("vault.bin")
 
 
 @dataclass
 class ChatGPTTokens:
-    """Tokens da sessão "Sign in with ChatGPT".
+    """Tokens of the "Sign in with ChatGPT" session.
 
-    Os campos com segredo ficam fora do `repr`, para nunca irem parar em logs.
+    Secret fields are left out of `repr`, so they never end up in logs.
 
     Attributes:
-        client_id: O ID emitido para esta instalação (`oaiapp_…`), nunca
+        client_id: The ID issued to this installation (`oaiapp_…`), never
             `dynamic_agent_client`.
-        access_token: Token de acesso (vale cerca de 1 hora).
-        refresh_token: Token de renovação (30 dias; muda a cada renovação).
-        id_token: Token OpenID com os dados da conta.
-        expires_at: Quando o `access_token` expira, em segundos desde a época Unix.
-        scope: Escopos concedidos, separados por espaço.
+        access_token: Access token (valid for about 1 hour).
+        refresh_token: Refresh token (30 days; changes on every refresh).
+        id_token: OpenID token with the account details.
+        expires_at: When `access_token` expires, in seconds since the Unix epoch.
+        scope: Granted scopes, separated by spaces.
     """
 
     client_id: str
@@ -107,13 +107,13 @@ class ChatGPTTokens:
 
     @classmethod
     def from_dict(cls, data: Any) -> ChatGPTTokens | None:
-        """Recria os tokens a partir do que foi gravado no cofre.
+        """Rebuild the tokens from what was stored in the vault.
 
         Args:
-            data: Valor lido do cofre.
+            data: Value read from the vault.
 
         Returns:
-            Os tokens, ou `None` se faltar algum campo ou algum tipo estiver errado.
+            The tokens, or `None` if a field is missing or has the wrong type.
         """
         if not isinstance(data, dict):
             return None
@@ -130,56 +130,56 @@ class ChatGPTTokens:
 
 
 class SecretStore:
-    """Lê e grava os segredos do Grifo num arquivo cifrado.
+    """Read and write Grifo's secrets in an encrypted file.
 
-    Cada operação lê o arquivo de novo, então dois objetos no mesmo caminho veem os mesmos
-    dados. Arquivo ausente, corrompido ou de outro usuário é tratado como cofre vazio.
+    Every operation reads the file again, so two objects on the same path see the same
+    data. A missing, corrupted or other-user file is treated as an empty vault.
     """
 
     def __init__(self, path: Path | None = None, cipher: Cipher | None = None):
-        """Cria o cofre.
+        """Create the vault.
 
         Args:
-            path: Caminho do arquivo; padrão `vault_path()`.
-            cipher: Cifra usada; padrão `default_cipher()`.
+            path: File path; defaults to `vault_path()`.
+            cipher: Cipher to use; defaults to `default_cipher()`.
         """
         self.path = path or vault_path()
         self.cipher = cipher or default_cipher()
 
-    # --- leitura e escrita do arquivo -------------------------------------------------
+    # --- reading and writing the file -------------------------------------------------
 
     def _read(self) -> dict[str, Any]:
-        """Lê e decifra o arquivo sem nunca lançar exceção.
+        """Read and decrypt the file without ever raising.
 
         Returns:
-            O conteúdo do cofre, ou `{}` se ele não existir ou não puder ser lido.
+            The vault content, or `{}` if it does not exist or cannot be read.
         """
         try:
             raw = self.path.read_bytes()
         except FileNotFoundError:
             return {}
         except OSError as exc:
-            log.warning("Não foi possível ler o cofre: %s", type(exc).__name__)
+            log.warning("Could not read the vault: %s", type(exc).__name__)
             return {}
         try:
             data = json.loads(self.cipher.unprotect(raw).decode("utf-8"))
-        except Exception:  # cifra errada, arquivo corrompido, JSON inválido
-            log.warning("Cofre ilegível em %s; tratando como vazio", self.path)
+        except Exception:  # wrong cipher, corrupted file, invalid JSON
+            log.warning("Unreadable vault at %s; treating it as empty", self.path)
             return {}
         return data if isinstance(data, dict) else {}
 
     def _write(self, data: dict[str, Any]) -> None:
-        """Cifra e grava o cofre de forma atômica (temporário + `os.replace`).
+        """Encrypt and write the vault atomically (temporary file + `os.replace`).
 
         Args:
-            data: Conteúdo completo do cofre.
+            data: Full vault content.
 
         Raises:
-            OSError: Se não for possível gravar. O arquivo anterior fica intacto.
+            OSError: If the file cannot be written. The previous file stays intact.
         """
         self.path.parent.mkdir(parents=True, exist_ok=True)
         blob = self.cipher.protect(json.dumps(data, ensure_ascii=False).encode("utf-8"))
-        # mkstemp cria o arquivo com permissão 0600
+        # mkstemp creates the file with 0600 permissions
         fd, tmp = tempfile.mkstemp(prefix=".vault-", suffix=".tmp", dir=self.path.parent)
         try:
             with os.fdopen(fd, "wb") as fh:
@@ -190,11 +190,11 @@ class SecretStore:
             raise
 
     def _update(self, key: str, value: Any) -> None:
-        """Troca um item do cofre e grava, sem mexer nos outros.
+        """Replace one vault item and write, leaving the others untouched.
 
         Args:
-            key: Nome do item (`api_key` ou `chatgpt`).
-            value: Novo valor; `None` apaga o item.
+            key: Item name (`api_key` or `chatgpt`).
+            value: New value; `None` deletes the item.
         """
         data = self._read()
         if value is None:
@@ -203,30 +203,30 @@ class SecretStore:
             data[key] = value
         self._write(data)
 
-    # --- chave da API -----------------------------------------------------------------
+    # --- API key ----------------------------------------------------------------------
 
     def api_key_from_env(self, environ: Mapping[str, str] = os.environ) -> str | None:
-        """Lê a chave da variável `GRIFO_AI_API_KEY`.
+        """Read the key from the `GRIFO_AI_API_KEY` variable.
 
         Args:
-            environ: Variáveis de ambiente (injetável nos testes).
+            environ: Environment variables (injectable in tests).
 
         Returns:
-            A chave sem espaços nas pontas, ou `None` se a variável faltar ou estiver vazia.
+            The trimmed key, or `None` if the variable is missing or empty.
         """
         value = environ.get(API_KEY_ENV, "").strip()
         return value or None
 
     def get_api_key(self, environ: Mapping[str, str] = os.environ) -> str:
-        """Devolve a chave da API compatível com OpenAI.
+        """Return the key of the OpenAI-compatible API.
 
-        A variável `GRIFO_AI_API_KEY` tem prioridade; `OPENAI_API_KEY` é ignorada.
+        The `GRIFO_AI_API_KEY` variable takes priority; `OPENAI_API_KEY` is ignored.
 
         Args:
-            environ: Variáveis de ambiente (injetável nos testes).
+            environ: Environment variables (injectable in tests).
 
         Returns:
-            A chave da variável, senão a salva no cofre, senão `""`.
+            The key from the variable, else the one saved in the vault, else `""`.
         """
         env = self.api_key_from_env(environ)
         if env:
@@ -235,28 +235,28 @@ class SecretStore:
         return saved if isinstance(saved, str) else ""
 
     def set_api_key(self, key: str) -> None:
-        """Salva a chave da API no cofre.
+        """Save the API key in the vault.
 
         Args:
-            key: A chave; vazia (ou só espaços) apaga a chave salva.
+            key: The key; empty (or only spaces) deletes the saved key.
         """
         key = key.strip()
         self._update("api_key", key or None)
 
-    # --- tokens do ChatGPT ------------------------------------------------------------
+    # --- ChatGPT tokens ---------------------------------------------------------------
 
     def get_chatgpt(self) -> ChatGPTTokens | None:
-        """Devolve os tokens do ChatGPT salvos.
+        """Return the saved ChatGPT tokens.
 
         Returns:
-            Os tokens, ou `None` se não houver login ou o registro estiver inválido.
+            The tokens, or `None` if there is no sign-in or the record is invalid.
         """
         return ChatGPTTokens.from_dict(self._read().get("chatgpt"))
 
     def set_chatgpt(self, tokens: ChatGPTTokens | None) -> None:
-        """Salva ou apaga os tokens do ChatGPT, sem mexer na chave da API.
+        """Save or delete the ChatGPT tokens, leaving the API key untouched.
 
         Args:
-            tokens: Os tokens novos, ou `None` para sair da conta.
+            tokens: The new tokens, or `None` to sign out.
         """
         self._update("chatgpt", asdict(tokens) if tokens else None)

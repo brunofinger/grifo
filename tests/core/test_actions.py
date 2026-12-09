@@ -14,7 +14,7 @@ from grifo.core.actions import (
     search_url,
 )
 
-LANGS = ["Inglês", "Espanhol"]
+LANGS = ["English", "Spanish"]
 
 
 def keys(actions: list[Action]) -> list[str]:
@@ -24,8 +24,8 @@ def keys(actions: list[Action]) -> list[str]:
 def test_default_actions_order():
     assert keys(default_actions(LANGS)) == [
         "ai_fix",
-        "ai_translate:Inglês",
-        "ai_translate:Espanhol",
+        "ai_translate:English",
+        "ai_translate:Spanish",
         "ai_translate_all",
         "ai_improve",
         "ai_formal",
@@ -40,19 +40,19 @@ def test_default_actions_order():
 
 
 def test_translate_all_needs_two_languages():
-    assert "ai_translate_all" not in keys(default_actions(["Inglês"]))
+    assert "ai_translate_all" not in keys(default_actions(["English"]))
     assert "ai_translate_all" not in keys(default_actions([]))
-    assert "ai_translate:Inglês" in keys(default_actions(["Inglês"]))
+    assert "ai_translate:English" in keys(default_actions(["English"]))
 
 
 def test_names_and_kinds():
     by_key = {a.key: a for a in default_actions(LANGS)}
-    assert by_key["ai_fix"].name == "Corrigir texto"
-    assert by_key["ai_translate:Espanhol"].name == "Traduzir para Espanhol"
-    assert by_key["ai_translate_all"].name == "Traduzir para todos os idiomas"
-    assert by_key["uppercase"].name == "Maiúsculas"
-    assert by_key["web_search"].name == "Pesquisar no Google"
-    assert by_key["web_search"].description == "Abre a busca no navegador"
+    assert by_key["ai_fix"].name == "Fix text"
+    assert by_key["ai_translate:Spanish"].name == "Translate to Spanish"
+    assert by_key["ai_translate_all"].name == "Translate to all languages"
+    assert by_key["uppercase"].name == "Uppercase"
+    assert by_key["web_search"].name == "Search Google"
+    assert by_key["web_search"].description == "Opens the search in the browser"
     for a in by_key.values():
         expected = (
             Kind.AI
@@ -74,8 +74,8 @@ def test_lowercase_unicode():
 
 
 def test_remove_line_breaks():
-    assert run_local("remove_line_breaks", "linha um\r\nlinha  dois\nfim ") == TextResult(
-        "linha um linha dois fim"
+    assert run_local("remove_line_breaks", "line one\r\nline  two\nend ") == TextResult(
+        "line one line two end"
     )
     assert remove_line_breaks("a\rb\t\tc") == "a b c"
 
@@ -91,23 +91,23 @@ def test_web_search_encodes_text():
 
 
 def test_web_search_strips_text():
-    assert run_local("web_search", "  oi \n").url.endswith("q=oi")
+    assert run_local("web_search", "  hi \n").url.endswith("q=hi")
 
 
 def test_run_local_rejects_ai_and_unknown_keys():
-    with pytest.raises(ActionError, match="Ação desconhecida: ai_fix"):
-        run_local("ai_fix", "oi")
-    with pytest.raises(ActionError, match="Ação desconhecida: xyz"):
-        run_local("xyz", "oi")
+    with pytest.raises(ActionError, match="Unknown action: ai_fix"):
+        run_local("ai_fix", "hi")
+    with pytest.raises(ActionError, match="Unknown action: xyz"):
+        run_local("xyz", "hi")
 
 
 def test_action_error_kind():
     assert ActionError("x").kind == "generic"
-    err = ActionError("Limite", kind="usage_limit")
+    err = ActionError("Limit", kind="usage_limit")
     assert err.kind == "usage_limit"
-    assert str(err) == "Limite"
+    assert str(err) == "Limit"
 
 
 def test_action_error_rejects_unknown_kind():
     with pytest.raises(ValueError):
-        ActionError("x", kind="outro")
+        ActionError("x", kind="other")

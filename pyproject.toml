@@ -1,7 +1,7 @@
 [project]
 name = "grifo"
 version = "0.1.0"
-description = "Ações rápidas sobre o texto selecionado: corrigir, traduzir, reescrever e mais."
+description = "Quick actions on the selected text: fix, translate, rewrite and more."
 readme = "README.md"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.12,<3.13"
@@ -36,25 +36,25 @@ line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
-# D = docstrings no estilo Google; DOC = Args/Returns/Raises batem com o código.
+# D = Google-style docstrings; DOC = Args/Returns/Raises match the code.
 select = ["E", "F", "I", "UP", "B", "SIM", "D", "DOC"]
-preview = true  # as regras DOC ainda são preview no ruff
+preview = true  # the DOC rules are still preview in ruff
 explicit-preview-rules = true
-# DOC502 fica de fora: documentamos exceções que só propagam (ex.: OSError ao gravar).
+# DOC502 is left out: we document exceptions that only propagate (e.g. OSError on write).
 extend-select = ["DOC201", "DOC202", "DOC402", "DOC403", "DOC501"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
-# Testes se explicam pelo nome; docstring é opcional neles.
+# Tests explain themselves by name; docstrings are optional there.
 "tests/**" = ["D", "DOC"]
 
 [tool.coverage.run]
 branch = true
 source = ["grifo"]
 omit = [
-    # Só roda no Windows; coberto pelos testes manuais/Windows (ver tasks.md).
+    # Runs only on Windows; covered by the manual/Windows tests (see tasks.md).
     "*/grifo/adapters/windows/win32.py",
     "*/grifo/__main__.py",
 ]

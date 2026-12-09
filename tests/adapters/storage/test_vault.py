@@ -11,23 +11,23 @@ from grifo.adapters.storage.vault import ChatGPTTokens, PlainCipher, SecretStore
 
 
 class FakeCipher:
-    """Cifra reversível de mentira: base64 invertido com prefixo."""
+    """Fake reversible cipher: reversed base64 with a prefix."""
 
     def protect(self, data: bytes) -> bytes:
         return b"FAKE" + base64.b64encode(data)[::-1]
 
     def unprotect(self, data: bytes) -> bytes:
         if not data.startswith(b"FAKE"):
-            raise ValueError("não é um cofre falso")
+            raise ValueError("not a fake vault")
         return base64.b64decode(data[4:][::-1])
 
 
 def make_tokens(**overrides) -> ChatGPTTokens:
     values = {
         "client_id": "oaiapp_123",
-        "access_token": "access-SEGREDO",
-        "refresh_token": "refresh-SEGREDO",
-        "id_token": "id-SEGREDO",
+        "access_token": "access-SECRET",
+        "refresh_token": "refresh-SECRET",
+        "id_token": "id-SECRET",
         "expires_at": 1_700_000_000.5,
         "scope": "openid chatgpt.tokens.use.direct",
     }
@@ -54,12 +54,12 @@ def test_empty_store(store):
 
 
 def test_api_key_roundtrip_and_encrypted_on_disk(store, path):
-    store.set_api_key("sk-SEGREDO")
-    assert store.get_api_key(NO_ENV) == "sk-SEGREDO"
+    store.set_api_key("sk-SECRET")
+    assert store.get_api_key(NO_ENV) == "sk-SECRET"
     raw = path.read_bytes()
-    assert b"sk-SEGREDO" not in raw
-    # um novo objeto lendo o mesmo arquivo vê a mesma chave
-    assert SecretStore(path, FakeCipher()).get_api_key(NO_ENV) == "sk-SEGREDO"
+    assert b"sk-SECRET" not in raw
+    # a new object reading the same file sees the same key
+    assert SecretStore(path, FakeCipher()).get_api_key(NO_ENV) == "sk-SECRET"
 
 
 def test_set_empty_api_key_deletes_it(store):
@@ -74,14 +74,14 @@ def test_api_key_is_stripped(store):
 
 
 def test_env_var_wins_over_saved_key(store):
-    store.set_api_key("salva")
+    store.set_api_key("saved")
     assert store.get_api_key({"GRIFO_AI_API_KEY": " env-k "}) == "env-k"
     assert store.api_key_from_env({"GRIFO_AI_API_KEY": " env-k "}) == "env-k"
 
 
 def test_empty_env_var_uses_saved_key(store):
-    store.set_api_key("salva")
-    assert store.get_api_key({"GRIFO_AI_API_KEY": "   "}) == "salva"
+    store.set_api_key("saved")
+    assert store.get_api_key({"GRIFO_AI_API_KEY": "   "}) == "saved"
     assert store.api_key_from_env({"GRIFO_AI_API_KEY": "   "}) is None
     assert store.api_key_from_env({}) is None
 
@@ -96,7 +96,7 @@ def test_chatgpt_tokens_roundtrip(store, path):
     assert store.get_chatgpt() == tokens
     assert SecretStore(path, FakeCipher()).get_chatgpt() == tokens
     raw = path.read_bytes()
-    for secret in (b"access-SEGREDO", b"refresh-SEGREDO", b"id-SEGREDO"):
+    for secret in (b"access-SECRET", b"refresh-SECRET", b"id-SECRET"):
         assert secret not in raw
 
 
@@ -116,20 +116,20 @@ def test_setting_api_key_keeps_chatgpt(store):
 
 def test_tokens_repr_hides_secrets():
     text = repr(make_tokens())
-    assert "SEGREDO" not in text
+    assert "SECRET" not in text
     assert "oaiapp_123" in text
 
 
 def test_corrupted_file_is_treated_as_empty(store, path):
     path.parent.mkdir(parents=True)
-    path.write_bytes(b"lixo que nao decifra")
+    path.write_bytes(b"garbage that does not decrypt")
     assert store.get_chatgpt() is None
     assert store.get_api_key(NO_ENV) == ""
 
 
 def test_valid_cipher_but_bad_json_is_empty(store, path):
     path.parent.mkdir(parents=True)
-    path.write_bytes(FakeCipher().protect(b"{nao json"))
+    path.write_bytes(FakeCipher().protect(b"{not json"))
     assert store.get_api_key(NO_ENV) == ""
 
 
@@ -143,23 +143,23 @@ def test_malformed_chatgpt_entry_is_ignored(store, path):
 
 def test_corrupted_file_can_be_overwritten(store, path):
     path.parent.mkdir(parents=True)
-    path.write_bytes(b"lixo")
-    store.set_api_key("sk-novo")
-    assert store.get_api_key(NO_ENV) == "sk-novo"
+    path.write_bytes(b"garbage")
+    store.set_api_key("sk-new")
+    assert store.get_api_key(NO_ENV) == "sk-new"
 
 
 def test_write_is_atomic(store, path, monkeypatch):
-    store.set_api_key("antiga")
+    store.set_api_key("old")
 
     def boom(*args, **kwargs):
-        raise OSError("disco cheio")
+        raise OSError("disk full")
 
     monkeypatch.setattr(vault.os, "replace", boom)
     with pytest.raises(OSError):
-        store.set_api_key("nova")
+        store.set_api_key("new")
     monkeypatch.undo()
 
-    assert store.get_api_key(NO_ENV) == "antiga"
+    assert store.get_api_key(NO_ENV) == "old"
     assert list(path.parent.iterdir()) == [path]
 
 
@@ -167,7 +167,7 @@ def test_plain_cipher_is_identity():
     assert PlainCipher().unprotect(PlainCipher().protect(b"abc")) == b"abc"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="permissões POSIX")
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
 def test_file_is_private(store, path):
     store.set_api_key("sk-1")
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
@@ -199,8 +199,8 @@ def test_default_cipher_on_windows_uses_dpapi(monkeypatch):
     "entry",
     [
         {**vars(make_tokens()), "access_token": 123},
-        {**vars(make_tokens()), "expires_at": "amanhã"},
-        "não é dict",
+        {**vars(make_tokens()), "expires_at": "tomorrow"},
+        "not a dict",
     ],
 )
 def test_chatgpt_entry_with_wrong_types_is_ignored(store, path, entry):
@@ -210,5 +210,5 @@ def test_chatgpt_entry_with_wrong_types_is_ignored(store, path, entry):
 
 
 def test_unreadable_file_is_treated_as_empty(store, path):
-    path.mkdir(parents=True)  # um diretório no lugar do arquivo: read_bytes dá OSError
+    path.mkdir(parents=True)  # a directory in place of the file: read_bytes raises OSError
     assert store.get_api_key(NO_ENV) == ""

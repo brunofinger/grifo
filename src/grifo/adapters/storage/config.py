@@ -1,6 +1,6 @@
-"""Configurações do Grifo, guardadas em JSON.
+"""Grifo settings, stored as JSON.
 
-Nenhum segredo (token, chave de API) passa por aqui: eles ficam no `vault`.
+No secret (token, API key) goes through here: secrets live in the `vault`.
 """
 
 from __future__ import annotations
@@ -19,28 +19,29 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 PROVIDERS = ("chatgpt", "compatible")
-DEFAULT_LANGUAGES = ("Inglês", "Espanhol", "Português (Brasil)")
+DEFAULT_LANGUAGES = ("English", "Spanish", "Portuguese (Brazil)")
 
 
 @dataclass
 class Settings:
-    """Todas as configurações do usuário.
+    """All user settings.
 
     Attributes:
-        ai_provider: `chatgpt` (plano do ChatGPT) ou `compatible` (API compatível com OpenAI).
-        chatgpt_model: Slug do modelo escolhido na lista do ChatGPT.
-        chatgpt_email: E-mail da conta conectada, só para exibir e como `login_hint`.
-        chatgpt_client_id: ID emitido para esta instalação no primeiro login (`oaiapp_…`).
-            Não é segredo e fica aqui (não no cofre) para sobreviver a um logout ou a uma
-            sessão expirada: o próximo login reaproveita o mesmo registro.
-        chatgpt_welcome_shown: Se o aviso "Você está usando seu plano do ChatGPT" já apareceu.
-        ext_agent_host_id: Identificador desta instalação, exigido pelo login do ChatGPT.
-            É gerado uma vez e nunca muda.
-        ai_base_url: Endereço da API compatível com OpenAI.
-        ai_model: Modelo da API compatível com OpenAI.
-        languages: Idiomas das ações "Traduzir para…".
-        hotkey: Atalho global que abre a paleta (ex.: `ctrl+alt+space`).
-        start_with_windows: Se o Grifo inicia junto com o Windows.
+        ai_provider: `chatgpt` (ChatGPT plan) or `compatible` (OpenAI-compatible API).
+        chatgpt_model: Slug of the model chosen from the ChatGPT list.
+        chatgpt_email: Email of the signed-in account, for display and as `login_hint`.
+        chatgpt_client_id: ID issued to this installation on the first sign-in
+            (`oaiapp_…`). It is not a secret and lives here (not in the vault) so it
+            survives a sign-out or an expired session: the next sign-in reuses the same
+            registration.
+        chatgpt_welcome_shown: Whether the "You're using your ChatGPT plan" notice was shown.
+        ext_agent_host_id: Identifier of this installation, required by the ChatGPT
+            sign-in. Generated once and never changed.
+        ai_base_url: Address of the OpenAI-compatible API.
+        ai_model: Model of the OpenAI-compatible API.
+        languages: Languages of the "Translate to…" actions.
+        hotkey: Global shortcut that opens the palette (e.g. `ctrl+alt+space`).
+        start_with_windows: Whether Grifo starts with Windows.
     """
 
     ai_provider: str = "chatgpt"
@@ -57,15 +58,15 @@ class Settings:
 
 
 def config_path(environ: Mapping[str, str] = os.environ, platform: str = sys.platform) -> Path:
-    r"""Diz onde fica o arquivo de configurações.
+    r"""Tell where the settings file lives.
 
     Args:
-        environ: Variáveis de ambiente (injetável nos testes).
-        platform: Valor de `sys.platform` (injetável nos testes).
+        environ: Environment variables (injectable in tests).
+        platform: Value of `sys.platform` (injectable in tests).
 
     Returns:
-        `%APPDATA%\Grifo\config.json` no Windows; `$XDG_CONFIG_HOME/grifo/config.json`
-        (ou `~/.config/grifo/config.json`) fora dele.
+        `%APPDATA%\Grifo\config.json` on Windows; `$XDG_CONFIG_HOME/grifo/config.json`
+        (or `~/.config/grifo/config.json`) elsewhere.
     """
     if platform == "win32" and environ.get("APPDATA"):
         return Path(environ["APPDATA"]) / "Grifo" / "config.json"
@@ -75,14 +76,14 @@ def config_path(environ: Mapping[str, str] = os.environ, platform: str = sys.pla
 
 
 def _clean_languages(value: Any) -> list[str] | None:
-    """Limpa a lista de idiomas lida do arquivo.
+    """Clean the language list read from the file.
 
     Args:
-        value: Valor lido do JSON.
+        value: Value read from the JSON.
 
     Returns:
-        Os idiomas que são textos não vazios, sem espaços nas pontas, ou `None` se o
-        valor não for uma lista.
+        The languages that are non-empty strings, trimmed, or `None` if the value is not
+        a list.
     """
     if not isinstance(value, list):
         return None
@@ -90,14 +91,14 @@ def _clean_languages(value: Any) -> list[str] | None:
 
 
 def _from_dict(data: Mapping[str, Any]) -> Settings:
-    """Converte o JSON lido em `Settings`, ignorando o que não serve.
+    """Turn the JSON read from disk into `Settings`, ignoring anything unusable.
 
     Args:
-        data: Objeto lido do arquivo.
+        data: Object read from the file.
 
     Returns:
-        As configurações. Chaves desconhecidas e valores do tipo errado ficam com o padrão;
-        um `ai_provider` desconhecido vira `chatgpt`.
+        The settings. Unknown keys and values of the wrong type keep the default; an
+        unknown `ai_provider` becomes `chatgpt`.
     """
     s = Settings()
     for f in fields(Settings):
@@ -120,38 +121,38 @@ def _from_dict(data: Mapping[str, Any]) -> Settings:
 
 
 def _read(path: Path) -> dict[str, Any]:
-    """Lê o arquivo JSON sem nunca lançar exceção.
+    """Read the JSON file without ever raising.
 
     Args:
-        path: Caminho do `config.json`.
+        path: Path of `config.json`.
 
     Returns:
-        O objeto lido, ou `{}` se o arquivo não existir, não puder ser lido ou não for um
-        objeto JSON.
+        The object read, or `{}` if the file is missing, unreadable or not a JSON object.
     """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as exc:
-        log.warning("Configuração ilegível em %s, usando padrões: %s", path, exc)
+        log.warning("Unreadable settings at %s, using defaults: %s", path, exc)
         return {}
     if not isinstance(data, dict):
-        log.warning("Configuração em %s não é um objeto JSON, usando padrões", path)
+        log.warning("Settings at %s are not a JSON object, using defaults", path)
         return {}
     return data
 
 
 def load(path: Path | None = None) -> Settings:
-    """Lê as configurações; arquivo ausente ou inválido vira os padrões.
+    """Read the settings; a missing or invalid file gives the defaults.
 
-    Na primeira execução gera o `ext_agent_host_id` e já salva, para ele nunca mudar.
+    On the first run, generates `ext_agent_host_id` and saves right away so it never
+    changes.
 
     Args:
-        path: Caminho do arquivo; padrão `config_path()`.
+        path: File path; defaults to `config_path()`.
 
     Returns:
-        As configurações lidas.
+        The settings read.
     """
     path = path or config_path()
     s = _from_dict(_read(path))
@@ -160,22 +161,22 @@ def load(path: Path | None = None) -> Settings:
         try:
             save(s, path)
         except OSError as exc:
-            log.warning("Não foi possível salvar a configuração em %s: %s", path, exc)
+            log.warning("Could not save the settings to %s: %s", path, exc)
     return s
 
 
 def save(s: Settings, path: Path | None = None) -> None:
-    """Grava as configurações em JSON UTF-8 de forma atômica.
+    """Write the settings as UTF-8 JSON, atomically.
 
-    Escreve num arquivo temporário na mesma pasta e troca com `os.replace`, para nunca
-    deixar um arquivo pela metade.
+    Writes to a temporary file in the same folder and swaps it in with `os.replace`, so a
+    half-written file is never left behind.
 
     Args:
-        s: Configurações a gravar.
-        path: Caminho do arquivo; padrão `config_path()`. A pasta é criada se faltar.
+        s: Settings to write.
+        path: File path; defaults to `config_path()`. The folder is created if missing.
 
     Raises:
-        OSError: Se não for possível gravar. O arquivo anterior fica intacto.
+        OSError: If the file cannot be written. The previous file stays intact.
     """
     path = path or config_path()
     path.parent.mkdir(parents=True, exist_ok=True)

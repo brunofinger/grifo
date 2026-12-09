@@ -1,3 +1,3 @@
-"""Grifo: ações rápidas sobre o texto selecionado."""
+"""Grifo: quick actions on the selected text."""
 
 __version__ = "0.1.0"

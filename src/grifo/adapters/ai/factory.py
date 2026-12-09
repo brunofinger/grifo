@@ -1,4 +1,4 @@
-"""Escolhe o provedor de IA conforme as configurações."""
+"""Picks the AI provider according to the settings."""
 
 from __future__ import annotations
 
@@ -15,16 +15,16 @@ from grifo.core.ports import Provider
 def get_provider(
     settings: Settings, store: SecretStore, client: httpx.Client | None = None
 ) -> Provider:
-    """Monta o provedor configurado.
+    """Build the configured provider.
 
     Args:
-        settings: Configurações atuais.
-        store: Cofre com os tokens e a chave.
-        client: Cliente HTTP compartilhado; sem ele, o ChatGPT cria um próprio e o
-            provedor compatível cria um por chamada.
+        settings: Current settings.
+        store: Vault with the tokens and the key.
+        client: Shared HTTP client; without it, ChatGPT creates its own and the
+            compatible provider creates one per call.
 
     Returns:
-        `ChatGPTProvider` para `ai_provider == "chatgpt"`; `CompatibleProvider` para
+        `ChatGPTProvider` for `ai_provider == "chatgpt"`; `CompatibleProvider` for
         `"compatible"`.
     """
     if settings.ai_provider == "compatible":

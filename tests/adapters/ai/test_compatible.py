@@ -13,7 +13,7 @@ from grifo.core.actions import ActionError
 from grifo.core.ports import Provider
 from grifo.core.prompts import Prompt
 
-PROMPT = Prompt(instructions="sistema", user="usuário")
+PROMPT = Prompt(instructions="system", user="user")
 
 
 def ok_body(content: str) -> dict:
@@ -21,7 +21,7 @@ def ok_body(content: str) -> dict:
 
 
 class Recorder:
-    """Transporte falso que guarda as requisições e responde o que o teste mandar."""
+    """Fake transport that records requests and replies with whatever the test says."""
 
     def __init__(self, response=None, exc: Exception | None = None):
         self.requests: list[httpx.Request] = []
@@ -42,7 +42,7 @@ def make(recorder: Recorder, *, base_url="https://api.openai.com/v1", model="m",
 
 def test_is_a_provider():
     assert isinstance(make(Recorder()), Provider)
-    assert make(Recorder()).name == "API compatível"
+    assert make(Recorder()).name == "Compatible API"
 
 
 @pytest.mark.parametrize(("base_url", "model"), [("https://x/v1", "  "), ("  ", "m"), ("", "")])
@@ -50,7 +50,7 @@ def test_check_ready_requires_base_url_and_model(base_url, model):
     with pytest.raises(ActionError) as exc:
         make(Recorder(), base_url=base_url, model=model).check_ready()
     assert exc.value.kind == "not_configured"
-    assert str(exc.value) == "Configure a IA em Configurações"
+    assert str(exc.value) == "Set up the AI in Settings"
 
 
 def test_check_ready_accepts_empty_key():
@@ -81,8 +81,8 @@ def test_build_body():
     assert build_body("m", PROMPT) == {
         "model": "m",
         "messages": [
-            {"role": "system", "content": "sistema"},
-            {"role": "user", "content": "usuário"},
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "user"},
         ],
         "temperature": 0.2,
         "stream": False,
@@ -90,8 +90,8 @@ def test_build_body():
 
 
 def test_complete_sends_request_and_strips_answer():
-    rec = Recorder(httpx.Response(200, json=ok_body("  Olá \n")))
-    assert make(rec, base_url="https://x/v1/", model=" m ").complete(PROMPT) == "Olá"
+    rec = Recorder(httpx.Response(200, json=ok_body("  Hello \n")))
+    assert make(rec, base_url="https://x/v1/", model=" m ").complete(PROMPT) == "Hello"
     (req,) = rec.requests
     assert req.method == "POST"
     assert str(req.url) == "https://x/v1/chat/completions"
@@ -119,31 +119,31 @@ def test_key_is_read_on_each_call():
 @pytest.mark.parametrize(
     ("status", "body", "message"),
     [
-        (200, "{}", "A IA devolveu uma resposta vazia"),
-        (200, json.dumps(ok_body("   ")), "A IA devolveu uma resposta vazia"),
-        (200, json.dumps({"choices": []}), "A IA devolveu uma resposta vazia"),
+        (200, "{}", "The AI returned an empty response"),
+        (200, json.dumps(ok_body("   ")), "The AI returned an empty response"),
+        (200, json.dumps({"choices": []}), "The AI returned an empty response"),
         (
             200,
             json.dumps({"choices": [{"message": {"content": None}}]}),
-            "A IA devolveu uma resposta vazia",
+            "The AI returned an empty response",
         ),
-        (200, "x", "Resposta inválida da IA"),
-        (200, "[1]", "A IA devolveu uma resposta vazia"),
+        (200, "x", "Invalid response from the AI"),
+        (200, "[1]", "The AI returned an empty response"),
         (
             401,
             json.dumps({"error": {"message": "bad key"}}),
-            "A IA respondeu com erro 401: bad key",
+            "The AI returned error 401: bad key",
         ),
-        (500, json.dumps({"error": "caiu"}), "A IA respondeu com erro 500: caiu"),
-        (502, "Bad Gateway", "A IA respondeu com erro 502: Bad Gateway"),
-        (503, "a" * 300, "A IA respondeu com erro 503: " + "a" * 200),
-        (404, "", "A IA respondeu com erro 404: sem detalhes"),
+        (500, json.dumps({"error": "down"}), "The AI returned error 500: down"),
+        (502, "Bad Gateway", "The AI returned error 502: Bad Gateway"),
+        (503, "a" * 300, "The AI returned error 503: " + "a" * 200),
+        (404, "", "The AI returned error 404: no details"),
         (
             400,
             json.dumps({"error": {"message": 7}}),
-            'A IA respondeu com erro 400: {"error": {"message": 7}}',
+            'The AI returned error 400: {"error": {"message": 7}}',
         ),
-        (200, json.dumps({"choices": [{"message": "texto"}]}), "A IA devolveu uma resposta vazia"),
+        (200, json.dumps({"choices": [{"message": "text"}]}), "The AI returned an empty response"),
     ],
 )
 def test_parse_response(status, body, message):
@@ -159,34 +159,34 @@ def test_parse_response_ok():
 
 def test_http_error_from_server_is_reported():
     rec = Recorder(httpx.Response(401, json={"error": {"message": "bad key"}}))
-    with pytest.raises(ActionError, match="A IA respondeu com erro 401: bad key"):
+    with pytest.raises(ActionError, match="The AI returned error 401: bad key"):
         make(rec).complete(PROMPT)
 
 
 def test_timeout():
-    rec = Recorder(exc=httpx.ReadTimeout("lento"))
-    with pytest.raises(ActionError, match="^A IA não respondeu em 30 s$"):
+    rec = Recorder(exc=httpx.ReadTimeout("slow"))
+    with pytest.raises(ActionError, match="^The AI did not respond within 30 s$"):
         make(rec).complete(PROMPT)
 
 
 def test_connection_error():
-    rec = Recorder(exc=httpx.ConnectError("recusada"))
-    with pytest.raises(ActionError, match="^Não foi possível conectar à IA: recusada$"):
+    rec = Recorder(exc=httpx.ConnectError("refused"))
+    with pytest.raises(ActionError, match="^Could not connect to the AI: refused$"):
         make(rec).complete(PROMPT)
 
 
 def test_error_messages_never_contain_the_key():
-    rec = Recorder(exc=httpx.ConnectError("recusada"))
+    rec = Recorder(exc=httpx.ConnectError("refused"))
     with pytest.raises(ActionError) as exc:
-        make(rec, key="sk-SEGREDO").complete(PROMPT)
-    assert "SEGREDO" not in str(exc.value)
+        make(rec, key="sk-SECRET").complete(PROMPT)
+    assert "SECRET" not in str(exc.value)
 
 
 def test_test_connection():
     rec = Recorder(httpx.Response(200, json=ok_body("OK")))
-    assert make(rec).test_connection() == "Conexão OK"
+    assert make(rec).test_connection() == "Connection OK"
     sent = json.loads(rec.requests[0].content)
-    assert sent["messages"][-1]["content"] == "Responda apenas: OK"
+    assert sent["messages"][-1]["content"] == "Reply only: OK"
 
 
 def test_without_client_creates_and_closes_one(monkeypatch):

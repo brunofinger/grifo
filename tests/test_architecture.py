@@ -1,4 +1,4 @@
-"""Regras de arquitetura e documentação que valem para todo o código em `src/grifo`."""
+"""Architecture and documentation rules that apply to all the code in `src/grifo`."""
 
 import ast
 from pathlib import Path
@@ -8,7 +8,7 @@ import pytest
 SRC = Path(__file__).resolve().parents[1] / "src" / "grifo"
 FILES = sorted(SRC.rglob("*.py"))
 
-# camada → pacotes de terceiros e camadas do Grifo que ela NÃO pode importar
+# layer → third-party packages and Grifo layers it must NOT import
 FORBIDDEN = {
     "core": {
         "PySide6",
@@ -57,13 +57,13 @@ def test_layer_dependencies(path):
     if layer not in FORBIDDEN:
         return
     banned = FORBIDDEN[layer]
-    # só os adaptadores do Windows podem usar ctypes/winreg
+    # only the Windows adapters may use ctypes/winreg
     if rel(path).startswith("adapters/windows/"):
         banned = banned - WINDOWS_ONLY
     elif layer == "adapters":
         banned = banned | WINDOWS_ONLY
     bad = sorted(n for n in imports_of(path) for b in banned if matches(n, b))
-    assert not bad, f"{rel(path)} (camada {layer}) não pode importar: {bad}"
+    assert not bad, f"{rel(path)} (layer {layer}) must not import: {bad}"
 
 
 @pytest.mark.parametrize("path", FILES, ids=rel)
@@ -71,12 +71,12 @@ def test_every_module_class_and_function_has_a_docstring(path):
     tree = ast.parse(path.read_text(encoding="utf-8"))
     missing = []
     if not ast.get_docstring(tree):
-        missing.append("<módulo>")
+        missing.append("<module>")
     for node in ast.walk(tree):
         is_def = isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
         if is_def and not ast.get_docstring(node):
-            missing.append(f"{node.name} (linha {node.lineno})")
-    assert not missing, f"{rel(path)} sem docstring: {missing}"
+            missing.append(f"{node.name} (line {node.lineno})")
+    assert not missing, f"{rel(path)} missing docstring: {missing}"
 
 
 def test_layers_exist():

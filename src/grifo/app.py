@@ -1,4 +1,4 @@
-"""Ponto de entrada do Grifo."""
+"""Grifo entry point."""
 
 import argparse
 
@@ -6,26 +6,26 @@ from grifo import __version__
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Monta o parser da linha de comando.
+    """Build the command-line parser.
 
     Returns:
-        O parser com a opção `--version`.
+        The parser with the `--version` option.
     """
     parser = argparse.ArgumentParser(
-        prog="grifo", description="Ações rápidas sobre o texto selecionado."
+        prog="grifo", description="Quick actions on the selected text."
     )
     parser.add_argument("--version", action="version", version=f"grifo {__version__}")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Ponto de entrada do comando `grifo`.
+    """Entry point of the `grifo` command.
 
     Args:
-        argv: Argumentos da linha de comando; padrão `sys.argv[1:]`.
+        argv: Command-line arguments; defaults to `sys.argv[1:]`.
 
     Returns:
-        O código de saída do processo.
+        The process exit code.
     """
     build_parser().parse_args(argv)
     return 0

@@ -1,1 +1,1 @@
-"""Núcleo do Grifo: regras puras, sem Qt, rede, Windows ou disco."""
+"""Grifo core: pure rules, with no Qt, network, Windows or disk access."""

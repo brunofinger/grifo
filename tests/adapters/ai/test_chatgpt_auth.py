@@ -69,7 +69,7 @@ def tokens(**overrides) -> ChatGPTTokens:
 
 
 class FakeOpenAI:
-    """Servidor OAuth falso (via httpx.MockTransport)."""
+    """Fake OAuth server (via httpx.MockTransport)."""
 
     def __init__(self):
         self.requests: list[httpx.Request] = []
@@ -146,7 +146,7 @@ def first_request(**kw) -> AuthRequest:
     )
 
 
-# --- PKCE e URL ------------------------------------------------------------------------
+# --- PKCE and URL ----------------------------------------------------------------------
 
 
 def test_pkce_challenge_is_s256_of_verifier():
@@ -165,7 +165,7 @@ def test_pkce_and_request_values_are_random():
 
 def test_authorize_url_first_time():
     req = first_request()
-    url = authorize_url(req, HOST, login_hint="ignorado@x")
+    url = authorize_url(req, HOST, login_hint="ignored@x")
     parts = urlsplit(url)
     assert f"{parts.scheme}://{parts.netloc}{parts.path}" == auth.AUTHORIZE_URL
     q = {k: v[0] for k, v in parse_qs(parts.query).items()}
@@ -219,12 +219,12 @@ def test_parse_callback_first_time():
 def test_parse_callback_state_mismatch():
     req = first_request()
     with pytest.raises(AuthError, match="state"):
-        parse_callback(qs(code="c1", state="outro", client_id=ISSUED), req)
+        parse_callback(qs(code="c1", state="other", client_id=ISSUED), req)
 
 
 def test_parse_callback_access_denied():
     req = first_request()
-    with pytest.raises(AuthError, match="Login cancelado"):
+    with pytest.raises(AuthError, match="Sign-in was cancelled in the browser"):
         parse_callback(qs(error="access_denied", state=req.state), req)
 
 
@@ -236,7 +236,7 @@ def test_parse_callback_other_error():
 
 def test_parse_callback_without_code():
     req = first_request()
-    with pytest.raises(AuthError, match="sem código"):
+    with pytest.raises(AuthError, match="has no code"):
         parse_callback(qs(state=req.state, client_id=ISSUED), req)
 
 
@@ -246,7 +246,7 @@ def test_parse_callback_first_time_needs_issued_id(returned):
     params = {"code": "c", "state": req.state}
     if returned:
         params["client_id"] = returned
-    with pytest.raises(AuthError, match="incompleto"):
+    with pytest.raises(AuthError, match="registration with ChatGPT is incomplete"):
         parse_callback(qs(**params), req)
 
 
@@ -257,8 +257,8 @@ def test_parse_callback_reauth_may_omit_client_id():
 
 def test_parse_callback_reauth_rejects_other_client_id():
     req = AuthRequest(client_id=ISSUED, redirect_uri="http://127.0.0.1:1/auth/callback")
-    with pytest.raises(AuthError, match="outro registro"):
-        parse_callback(qs(code="c", state=req.state, client_id="oaiapp_outro"), req)
+    with pytest.raises(AuthError, match="another registration"):
+        parse_callback(qs(code="c", state=req.state, client_id="oaiapp_other"), req)
 
 
 # --- id_token ------------------------------------------------------------------------
@@ -277,30 +277,30 @@ def test_verify_id_token_ok():
 @pytest.mark.parametrize(
     "token_kwargs",
     [
-        {"nonce": "outro"},
-        {"nonce": "n1", "aud": "oaiapp_outro"},
-        {"nonce": "n1", "iss": "https://malicioso"},
+        {"nonce": "other"},
+        {"nonce": "n1", "aud": "oaiapp_other"},
+        {"nonce": "n1", "iss": "https://malicious"},
         {"nonce": "n1", "key": OTHER_KEY},
         {"nonce": "n1", "exp_in": -3600},
     ],
-    ids=["nonce", "audience", "issuer", "assinatura", "expirado"],
+    ids=["nonce", "audience", "issuer", "signature", "expired"],
 )
 def test_verify_id_token_rejects(token_kwargs):
-    with pytest.raises(AuthError, match="inválida"):
+    with pytest.raises(AuthError, match="Invalid sign-in response"):
         verify(make_id_token(**token_kwargs))
 
 
 def test_verify_id_token_unknown_kid():
-    with pytest.raises(AuthError, match="Chave de assinatura"):
-        verify(make_id_token(nonce="n1", kid="desconhecida"))
+    with pytest.raises(AuthError, match="Unknown sign-in signing key"):
+        verify(make_id_token(nonce="n1", kid="unknown"))
 
 
 def test_verify_id_token_garbage():
-    with pytest.raises(AuthError, match="inválida"):
-        verify("isso.nao.e-jwt")
+    with pytest.raises(AuthError, match="Invalid sign-in response"):
+        verify("this.is.not-jwt")
 
 
-# --- troca do código -----------------------------------------------------------------
+# --- code exchange -------------------------------------------------------------------
 
 
 def exchange(client, fake, req=None):
@@ -343,7 +343,7 @@ def test_exchange_code_without_plan_scope(client, fake):
             "scope": "openid",
         },
     )
-    with pytest.raises(AuthError, match="^Você não autorizou o uso do plano do ChatGPT no Grifo.$"):
+    with pytest.raises(AuthError, match=r"^You did not allow Grifo to use your ChatGPT plan\.$"):
         exchange(client, fake)
 
 
@@ -351,7 +351,7 @@ def test_exchange_code_without_refresh_token(client, fake):
     fake.token_response = httpx.Response(
         200, json={"access_token": "a", "id_token": "i", "expires_in": 1, "scope": auth.SCOPE}
     )
-    with pytest.raises(AuthError, match="Resposta inválida"):
+    with pytest.raises(AuthError, match="Invalid response from ChatGPT sign-in"):
         exchange(client, fake)
 
 
@@ -361,7 +361,7 @@ def test_exchange_code_with_bad_id_token(client, fake):
         json={
             "access_token": "a",
             "refresh_token": "r",
-            "id_token": make_id_token(nonce="outro"),
+            "id_token": make_id_token(nonce="other"),
             "expires_in": 1,
             "scope": auth.SCOPE,
         },
@@ -390,19 +390,19 @@ def test_exchange_code_without_email(client, fake):
     "response",
     [
         httpx.Response(400, json={"error": "invalid_grant"}),
-        httpx.Response(500, text="erro"),
+        httpx.Response(500, text="error"),
     ],
 )
 def test_exchange_code_error(client, fake, response):
     fake.token_response = response
-    with pytest.raises(AuthError, match="O login do ChatGPT falhou"):
+    with pytest.raises(AuthError, match="ChatGPT sign-in failed"):
         exchange(client, fake)
 
 
-@pytest.mark.parametrize("body", ["não json", json.dumps([1]), json.dumps({"access_token": "a"})])
+@pytest.mark.parametrize("body", ["not json", json.dumps([1]), json.dumps({"access_token": "a"})])
 def test_exchange_code_invalid_body(client, fake, body):
     fake.token_response = httpx.Response(200, text=body)
-    with pytest.raises(AuthError, match="Resposta inválida"):
+    with pytest.raises(AuthError, match="Invalid response from ChatGPT sign-in"):
         exchange(client, fake)
 
 
@@ -422,7 +422,7 @@ def test_refresh_sends_issued_client_id_and_returns_new_refresh_token(client, fa
     assert new.access_token == "acc-2"
     assert new.refresh_token == "ref-2"
     assert new.expires_at == NOW + 3600
-    assert new.id_token == "id-1" and new.scope == auth.SCOPE  # mantidos
+    assert new.id_token == "id-1" and new.scope == auth.SCOPE  # kept
 
 
 def test_refresh_keeps_old_refresh_token_when_absent(client, fake):
@@ -467,7 +467,7 @@ def test_refresh_invalid_client_resets_registration(client, fake):
 @pytest.mark.parametrize(
     "response",
     [
-        httpx.Response(503, text="fora"),
+        httpx.Response(503, text="down"),
         httpx.Response(500, json=[1]),
         httpx.Response(400, json={"error": 3}),
     ],
@@ -481,7 +481,7 @@ def test_refresh_temporary_errors_are_not_session_expired(client, fake, response
 
 def test_refresh_network_error_is_not_session_expired():
     def boom(request):
-        raise httpx.ConnectError("sem rede")
+        raise httpx.ConnectError("no network")
 
     client = httpx.Client(transport=httpx.MockTransport(boom))
     with pytest.raises(AuthError) as exc:
@@ -492,8 +492,8 @@ def test_refresh_network_error_is_not_session_expired():
 def test_errors_never_contain_tokens(client, fake):
     fake.refresh_response = httpx.Response(400, json={"error": "invalid_grant", "ref-1": "acc-1"})
     with pytest.raises(AuthError) as exc:
-        refresh(client, tokens(refresh_token="ref-SEGREDO", access_token="acc-SEGREDO"))
-    assert "SEGREDO" not in str(exc.value)
+        refresh(client, tokens(refresh_token="ref-SECRET", access_token="acc-SECRET"))
+    assert "SECRET" not in str(exc.value)
 
 
 # --- Session -------------------------------------------------------------------------
@@ -548,8 +548,8 @@ def test_concurrent_refresh_makes_one_request(client, fake, store):
 
 
 def test_force_refresh_skips_when_already_renewed(client, fake, store):
-    store.set_chatgpt(tokens(access_token="acc-ja-novo"))
-    assert Session(store, client).force_refresh("acc-velho").access_token == "acc-ja-novo"
+    store.set_chatgpt(tokens(access_token="acc-already-new"))
+    assert Session(store, client).force_refresh("acc-old").access_token == "acc-already-new"
     assert fake.forms(auth.TOKEN_URL) == []
 
 
@@ -574,7 +574,7 @@ def test_revoke_posts_refresh_token_and_clears(client, fake, store):
 
 def test_revoke_network_error_still_clears(client, fake, store):
     store.set_chatgpt(tokens())
-    fake.revoke_exc = httpx.ConnectError("sem rede")
+    fake.revoke_exc = httpx.ConnectError("no network")
     revoke(client, store)
     assert store.get_chatgpt() is None
 
@@ -631,7 +631,7 @@ def test_discover_network_error():
         auth.discover(httpx.Client(transport=httpx.MockTransport(boom)))
 
 
-# --- servidor local e sign_in ----------------------------------------------------------
+# --- local server and sign_in ---------------------------------------------------------
 
 
 def http_get(url: str) -> tuple[int, str]:
@@ -655,8 +655,8 @@ def test_loopback_server_receives_callback():
         assert server.redirect_uri.endswith("/auth/callback")
         assert http_get(server.redirect_uri.replace("/auth/callback", "/favicon.ico"))[0] == 404
         status, page = http_get(server.redirect_uri + "?code=c&state=s")
-        assert status == 200 and "Pronto!" in page
-        http_get(server.redirect_uri + "?code=outro&state=x")  # só a primeira conta
+        assert status == 200 and "Done!" in page
+        http_get(server.redirect_uri + "?code=other&state=x")  # only the first one counts
         assert server.wait(1) == "code=c&state=s"
     finally:
         server.close()
@@ -666,7 +666,7 @@ def test_loopback_server_error_page():
     server = LoopbackServer(preferred_port=free_port())
     try:
         _, page = http_get(server.redirect_uri + "?error=access_denied&state=s")
-        assert "Login não concluído" in page
+        assert "Sign-in not completed" in page
     finally:
         server.close()
 
@@ -686,18 +686,18 @@ def test_loopback_server_uses_other_port_when_busy():
 def test_loopback_server_timeout_and_cancel():
     server = LoopbackServer(preferred_port=free_port())
     try:
-        with pytest.raises(AuthError, match="Tempo de login esgotado"):
+        with pytest.raises(AuthError, match="Sign-in timed out"):
             server.wait(0.2)
         cancel = threading.Event()
         cancel.set()
-        with pytest.raises(AuthError, match="Login cancelado"):
+        with pytest.raises(AuthError, match=r"^Sign-in cancelled\.$"):
             server.wait(5, cancel)
     finally:
         server.close()
 
 
 class FakeBrowser:
-    """Simula o usuário: lê a URL de autorização e chama o callback local."""
+    """Simulates the user: reads the authorization URL and calls the local callback."""
 
     def __init__(self, fake: FakeOpenAI, server_ready_check: bool = True, **extra):
         self.fake = fake
@@ -727,7 +727,7 @@ def test_sign_in_first_time_end_to_end(client, fake, store):
         now=lambda: NOW,
         preferred_port=free_port(),
     )
-    assert browser.listening_when_opened is True  # servidor subiu antes do navegador
+    assert browser.listening_when_opened is True  # server was up before the browser
     q = parse_qs(urlsplit(browser.urls[0]).query)
     assert q["client_id"] == ["dynamic_agent_client"]
     assert q["agent_name_hint"] == ["Grifo"]
@@ -758,7 +758,7 @@ def test_sign_in_reauthorization_uses_issued_id(client, fake, store):
 
 def test_sign_in_denied_saves_nothing(client, fake, store):
     browser = FakeBrowser(fake, error="access_denied")
-    with pytest.raises(AuthError, match="cancelado"):
+    with pytest.raises(AuthError, match="cancelled"):
         sign_in(client, store, host_id=HOST, open_browser=browser, preferred_port=free_port())
     assert store.get_chatgpt() is None
     assert fake.forms(auth.TOKEN_URL) == []
@@ -767,7 +767,7 @@ def test_sign_in_denied_saves_nothing(client, fake, store):
 def test_sign_in_frees_the_port(client, fake, store):
     port = free_port()
     sign_in(client, store, host_id=HOST, open_browser=FakeBrowser(fake), preferred_port=port)
-    again = LoopbackServer(preferred_port=port)  # o próximo login consegue a mesma porta
+    again = LoopbackServer(preferred_port=port)  # the next sign-in gets the same port
     try:
         assert f":{port}/" in again.redirect_uri
     finally:
@@ -775,7 +775,7 @@ def test_sign_in_frees_the_port(client, fake, store):
 
 
 def test_sign_in_timeout(client, fake, store):
-    with pytest.raises(AuthError, match="Tempo de login esgotado"):
+    with pytest.raises(AuthError, match="Sign-in timed out"):
         sign_in(
             client,
             store,

@@ -1,1 +1,1 @@
-"""Armazenamento local: configurações em JSON e cofre de segredos."""
+"""Local storage: JSON settings and the secrets vault."""

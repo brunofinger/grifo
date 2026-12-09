@@ -23,7 +23,7 @@ def test_load_missing_file_returns_defaults(path):
     assert s.chatgpt_welcome_shown is False
     assert s.ai_base_url == "https://api.openai.com/v1"
     assert s.ai_model == ""
-    assert s.languages == ["Inglês", "Espanhol", "Português (Brasil)"]
+    assert s.languages == ["English", "Spanish", "Portuguese (Brazil)"]
     assert s.hotkey == "ctrl+alt+space"
     assert s.start_with_windows is False
     assert uuid.UUID(s.ext_agent_host_id).version == 4
@@ -40,14 +40,14 @@ def test_save_and_load_roundtrip(path):
     s.ai_provider = "compatible"
     s.ai_model = "llama3"
     s.ai_base_url = "http://localhost:11434/v1"
-    s.languages = ["Francês", "Alemão", "Português (Brasil)"]
-    s.chatgpt_email = "ação@exemplo.com"
+    s.languages = ["Français", "Deutsch", "Portuguese (Brazil)"]
+    s.chatgpt_email = "ação@example.com"
     s.start_with_windows = True
     config.save(s, path)
 
     loaded = config.load(path)
     assert loaded == s
-    assert "Francês" in path.read_text(encoding="utf-8")  # UTF-8 sem escapes
+    assert "Français" in path.read_text(encoding="utf-8")  # UTF-8 without escapes
 
 
 def test_save_creates_folder(path):
@@ -58,7 +58,7 @@ def test_save_creates_folder(path):
 
 def test_invalid_json_returns_defaults(path):
     path.parent.mkdir(parents=True)
-    path.write_text("{isso não é json", encoding="utf-8")
+    path.write_text("{this is not json", encoding="utf-8")
     s = config.load(path)
     assert s.ai_provider == "chatgpt"
     assert s.ext_agent_host_id
@@ -72,10 +72,10 @@ def test_json_that_is_not_an_object_returns_defaults(path):
 
 def test_unknown_keys_are_ignored(path):
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"hotkey": "ctrl+shift+g", "nada": 1}), encoding="utf-8")
+    path.write_text(json.dumps({"hotkey": "ctrl+shift+g", "nothing": 1}), encoding="utf-8")
     s = config.load(path)
     assert s.hotkey == "ctrl+shift+g"
-    assert not hasattr(s, "nada")
+    assert not hasattr(s, "nothing")
 
 
 def test_invalid_provider_falls_back_to_chatgpt(path):
@@ -89,8 +89,8 @@ def test_wrong_types_fall_back_to_defaults(path):
     path.write_text(
         json.dumps(
             {
-                "languages": "Inglês",
-                "start_with_windows": "sim",
+                "languages": "English",
+                "start_with_windows": "yes",
                 "hotkey": 5,
                 "ai_model": "gpt",
             }
@@ -98,7 +98,7 @@ def test_wrong_types_fall_back_to_defaults(path):
         encoding="utf-8",
     )
     s = config.load(path)
-    assert s.languages == ["Inglês", "Espanhol", "Português (Brasil)"]
+    assert s.languages == ["English", "Spanish", "Portuguese (Brazil)"]
     assert s.start_with_windows is False
     assert s.hotkey == "ctrl+alt+space"
     assert s.ai_model == "gpt"
@@ -106,8 +106,8 @@ def test_wrong_types_fall_back_to_defaults(path):
 
 def test_languages_with_non_strings_are_cleaned(path):
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"languages": ["Inglês", 3, "  ", "Espanhol"]}), encoding="utf-8")
-    assert config.load(path).languages == ["Inglês", "Espanhol"]
+    path.write_text(json.dumps({"languages": ["English", 3, "  ", "Spanish"]}), encoding="utf-8")
+    assert config.load(path).languages == ["English", "Spanish"]
 
 
 def test_saved_json_has_no_secrets(path):
@@ -124,14 +124,14 @@ def test_save_is_atomic(path, monkeypatch):
     config.save(Settings(hotkey="ctrl+alt+space", ext_agent_host_id="x"), path)
 
     def boom(*args, **kwargs):
-        raise OSError("disco cheio")
+        raise OSError("disk full")
 
     monkeypatch.setattr(config.os, "replace", boom)
     with pytest.raises(OSError):
         config.save(Settings(hotkey="ctrl+shift+x", ext_agent_host_id="x"), path)
 
     assert json.loads(path.read_text(encoding="utf-8"))["hotkey"] == "ctrl+alt+space"
-    assert list(path.parent.iterdir()) == [path]  # nenhum temporário sobrando
+    assert list(path.parent.iterdir()) == [path]  # no temporary file left behind
 
 
 def test_config_path_on_windows(tmp_path):
@@ -153,7 +153,7 @@ def test_config_path_without_xdg_uses_home(tmp_path, monkeypatch):
 
 def test_load_still_works_when_saving_the_host_id_fails(path, monkeypatch):
     def boom(*args, **kwargs):
-        raise OSError("somente leitura")
+        raise OSError("read-only")
 
     monkeypatch.setattr(config, "save", boom)
     s = config.load(path)

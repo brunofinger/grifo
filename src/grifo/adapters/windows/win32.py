@@ -1,6 +1,6 @@
-"""Implementações reais para o Windows (ctypes sobre a API Win32).
+"""Real Windows implementations (ctypes over the Win32 API).
 
-Importe este módulo só quando `sys.platform == "win32"`.
+Import this module only when `sys.platform == "win32"`.
 """
 
 from __future__ import annotations
@@ -12,12 +12,12 @@ _crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 _CRYPTPROTECT_UI_FORBIDDEN = 0x01
-# Entropia extra: outro programa do mesmo usuário precisa conhecê-la para decifrar.
+# Extra entropy: another program of the same user must know it to decrypt.
 _ENTROPY = b"Grifo vault v1"
 
 
 class _DataBlob(ctypes.Structure):
-    """Estrutura `DATA_BLOB` da Win32: tamanho e ponteiro para os bytes."""
+    """Win32 `DATA_BLOB` structure: size and pointer to the bytes."""
 
     _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
 
@@ -39,26 +39,26 @@ _kernel32.LocalFree.restype = ctypes.c_void_p
 
 
 def _blob(data: bytes) -> tuple[_DataBlob, ctypes.Array]:
-    """Embala bytes num `DATA_BLOB` da Win32.
+    """Wrap bytes in a Win32 `DATA_BLOB`.
 
     Args:
-        data: Bytes a embalar.
+        data: Bytes to wrap.
 
     Returns:
-        O blob e o buffer que o sustenta (guarde o buffer enquanto usar o blob).
+        The blob and the buffer backing it (keep the buffer alive while using the blob).
     """
     buffer = ctypes.create_string_buffer(data, len(data))
     return _DataBlob(len(data), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char))), buffer
 
 
 def _take(blob: _DataBlob) -> bytes:
-    """Copia os bytes de um blob alocado pelo Windows e libera a memória.
+    """Copy the bytes of a blob allocated by Windows and free the memory.
 
     Args:
-        blob: Blob devolvido pela DPAPI.
+        blob: Blob returned by DPAPI.
 
     Returns:
-        Os bytes copiados.
+        The copied bytes.
     """
     try:
         return ctypes.string_at(blob.pbData, blob.cbData)
@@ -67,19 +67,19 @@ def _take(blob: _DataBlob) -> bytes:
 
 
 class DpapiCipher:
-    """Cifra com a DPAPI do Windows, no escopo do usuário atual."""
+    """Encrypts with Windows DPAPI, scoped to the current user."""
 
     def protect(self, data: bytes) -> bytes:
-        """Cifra com `CryptProtectData`.
+        """Encrypt with `CryptProtectData`.
 
         Args:
-            data: Bytes em claro.
+            data: Plain bytes.
 
         Returns:
-            Os bytes cifrados.
+            The encrypted bytes.
 
         Raises:
-            OSError: Se a DPAPI recusar.
+            OSError: If DPAPI refuses.
         """
         data_in, _keep = _blob(data)
         entropy, _keep2 = _blob(_ENTROPY)
@@ -94,20 +94,20 @@ class DpapiCipher:
             ctypes.byref(out),
         )
         if not ok:
-            raise OSError(ctypes.get_last_error() or "CryptProtectData falhou")
+            raise OSError(ctypes.get_last_error() or "CryptProtectData failed")
         return _take(out)
 
     def unprotect(self, data: bytes) -> bytes:
-        """Decifra com `CryptUnprotectData`.
+        """Decrypt with `CryptUnprotectData`.
 
         Args:
-            data: Bytes cifrados por `protect`.
+            data: Bytes encrypted by `protect`.
 
         Returns:
-            Os bytes em claro.
+            The plain bytes.
 
         Raises:
-            ValueError: Se os bytes forem de outro usuário ou estiverem corrompidos.
+            ValueError: If the bytes belong to another user or are corrupted.
         """
         data_in, _keep = _blob(data)
         entropy, _keep2 = _blob(_ENTROPY)
@@ -122,7 +122,5 @@ class DpapiCipher:
             ctypes.byref(out),
         )
         if not ok:
-            raise ValueError(
-                "Não foi possível decifrar o cofre (outro usuário ou arquivo corrompido)"
-            )
+            raise ValueError("Could not decrypt the vault (another user or a corrupted file)")
         return _take(out)

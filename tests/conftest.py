@@ -1,4 +1,4 @@
 import os
 
-# Os testes de interface rodam sem tela (WSL/CI).
+# The interface tests run without a display (WSL/CI).
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
