@@ -16,6 +16,7 @@ grifo = "grifo.app:main"
 [dependency-groups]
 dev = [
     "pytest>=8",
+    "pytest-cov>=7.1.0",
     "pytest-qt>=4.4",
     "ruff>=0.8",
 ]
@@ -26,6 +27,7 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "--import-mode=importlib --cov=grifo --cov-report=term-missing:skip-covered"
 qt_api = "pyside6"
 
 [tool.ruff]
@@ -33,4 +35,30 @@ line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM"]
+# D = docstrings no estilo Google; DOC = Args/Returns/Raises batem com o código.
+select = ["E", "F", "I", "UP", "B", "SIM", "D", "DOC"]
+preview = true  # as regras DOC ainda são preview no ruff
+explicit-preview-rules = true
+# DOC502 fica de fora: documentamos exceções que só propagam (ex.: OSError ao gravar).
+extend-select = ["DOC201", "DOC202", "DOC402", "DOC403", "DOC501"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# Testes se explicam pelo nome; docstring é opcional neles.
+"tests/**" = ["D", "DOC"]
+
+[tool.coverage.run]
+branch = true
+source = ["grifo"]
+omit = [
+    # Só roda no Windows; coberto pelos testes manuais/Windows (ver tasks.md).
+    "*/grifo/adapters/windows/win32.py",
+    "*/grifo/__main__.py",
+]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "\\.\\.\\."]

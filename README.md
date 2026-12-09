@@ -35,12 +35,27 @@ consegue ler), nunca no `config.json`.
 ## Desenvolvimento
 ```bash
 uv sync
-uv run pytest
+uv run pytest          # testes, cobertura (mínimo 90%) e regras de arquitetura/docstrings
 uv run ruff check .
 uv run grifo --version
 ```
-Os testes rodam no Linux/WSL (Qt `offscreen`). Para usar de verdade (atalho global e
-captura de seleção), rode no Windows: `uv run grifo` num terminal do Windows.
+Os testes rodam no Linux/WSL (Qt `offscreen`). Os que dependem da API do Windows rodam no
+Windows com `scripts/test-windows.ps1`. Para usar de verdade (atalho global e captura de
+seleção), rode no Windows: `uv run grifo`. A versão final é um `Grifo.exe` gerado com
+PyInstaller.
+
+### Organização do código
+```
+src/grifo/
+  core/       regras puras (ações, prompts, busca, executor, interfaces)
+  adapters/   disco (config, cofre), IA (ChatGPT, compatível) e Windows
+  services/   o que a interface chama
+  ui/         paleta (pop-up), configurações (painel de controle) e bandeja
+  app.py      monta tudo
+```
+Regras: docstrings no estilo Google em todas as funções, testes unitários para todo código
+novo e um teste de regressão para todo bug corrigido. Detalhes em
+[`docs/epics/primeira-versao/plan.md`](docs/epics/primeira-versao/plan.md).
 
 ## Limitações conhecidas
 - Programas abertos como administrador não recebem o Ctrl+C/Ctrl+V simulado do Grifo

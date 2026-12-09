@@ -15,46 +15,81 @@
 | Lint/format | ruff |
 | Executável | PyInstaller (`--onedir`, `--windowed`) |
 
+## Arquitetura
+Um processo só (um `.exe`), em camadas. As dependências apontam para dentro:
+
+```
+ui  →  services  →  core  ←  adapters
+app.py (raiz de composição) liga os adaptadores reais aos serviços
+```
+
+| Camada | O que tem | Não pode importar |
+|---|---|---|
+| `core/` | regras puras: ações, prompts, busca, executor, interfaces (`ports.py`) | PySide6, httpx, ctypes/winreg, adapters, services, ui |
+| `adapters/` | disco (config, cofre), IA (ChatGPT, compatível), Windows | PySide6, services, ui; ctypes/winreg só em `adapters/windows/` |
+| `services/` | o que a interface chama: rodar ação, copiar, substituir, login, modelos, salvar | ui, ctypes/winreg |
+| `ui/` | janelas Qt: paleta (pop-up), configurações (painel de controle), bandeja | httpx, ctypes/winreg, adapters |
+| `app.py` | monta tudo: escolhe os adaptadores reais e entrega aos serviços e à UI | — |
+
+As regras são verificadas por `tests/test_architecture.py`, que também exige docstring em
+todo módulo, classe e função.
+
 ## Estrutura
 ```
 src/grifo/
-  __init__.py        # __version__
-  __main__.py        # python -m grifo → app.main()
-  app.py             # QApplication, bandeja, liga atalho → captura → paleta
-  config.py          # Settings (dataclass), load/save JSON
-  vault.py           # SecretStore: chave da API e tokens do ChatGPT (cifrados), env var
-  actions.py         # Action, resultados, default_actions(), run_local()
-  prompts.py         # prompt_for(key, text) → Prompt(instructions, user)
-  providers/
-    __init__.py      # Provider (Protocol), ProviderError, get_provider(settings, ...)
-    compatible.py    # CompatibleProvider — chat completions (chave/Ollama)
-    chatgpt_auth.py  # OAuth: PKCE, URL de autorização, callback local, troca, refresh, revogação
-    chatgpt.py       # ChatGPTProvider — Responses API com streaming, lista de modelos
-  executor.py        # execute(key, text, settings, provider) → Result
-  textfilter.py      # normalize(), filter_actions()
-  platform/
-    __init__.py      # get_desktop(): implementação real no Windows, erro claro fora dele
-    base.py          # Protocol Desktop (clipboard, teclado, DPAPI, registro)
-    windows.py       # implementação Win32 via ctypes (só importada no Windows)
-    hotkey.py        # parse_hotkey() puro + HotkeyListener (thread com RegisterHotKey)
-  selection.py       # capture_selection(desktop) — Ctrl+C e restaura a área de transferência
-  replace.py         # replace_with(desktop, text) — Ctrl+V e restaura a área de transferência
+  __init__.py, __main__.py
+  app.py                    # raiz de composição + linha de comando
+  core/
+    ports.py                # Protocols: Cipher, Provider, Desktop
+    actions.py              # Action, resultados, ActionError, default_actions, run_local
+    prompts.py              # prompt_for
+    textfilter.py           # normalize, filter_actions
+    executor.py             # execute(key, text, settings, provider)
+  adapters/
+    storage/
+      config.py             # Settings + JSON
+      vault.py              # SecretStore (cofre cifrado)
+    ai/
+      factory.py            # get_provider(settings, store, client)
+      compatible.py         # CompatibleProvider (chat completions)
+      chatgpt_auth.py       # Sign in with ChatGPT (OAuth + PKCE)
+      chatgpt.py            # ChatGPTProvider (Responses API)
+    windows/                # só importado no Windows
+      win32.py              # DPAPI, SendInput, clipboard, registro
+      hotkey.py             # parse_hotkey + HotkeyListener
+    selection.py            # capture_selection(desktop)
+    replace.py              # replace_with(desktop, text, hide)
+  services/
+    palette_service.py      # ações, executar, copiar, substituir, abrir URL
+    settings_service.py     # carregar/salvar, login/logout, modelos, testar conexão
+    worker.py               # roda serviços no QThreadPool e devolve por sinal
   ui/
-    palette.py       # PaletteWindow
-    result_view.py   # ResultView (texto único / múltiplo / erro)
-    settings_window.py
-    chatgpt_welcome.py  # aviso único "Você está usando seu plano do ChatGPT"
+    common/                 # tema e widgets compartilhados
+    palette/                # pop-up: window.py, action_list.py, result_view.py
+    settings/               # painel de controle: window.py, ai_section.py,
+                            #   general_section.py, chatgpt_welcome.py
     tray.py
-    worker.py        # Worker (QRunnable) para rodar ações e o login sem travar a UI
-tests/               # um arquivo de teste por módulo
-packaging/grifo.spec # PyInstaller
+tests/                      # espelha src/grifo: tests/core, tests/adapters, tests/services, tests/ui
+  test_architecture.py      # camadas + docstrings
+packaging/grifo.spec        # PyInstaller
+scripts/test-windows.ps1    # testes que só rodam no Windows
 ```
 
 Regras de ouro:
-- **Tudo que toca no Windows fica atrás do Protocol `Desktop`** (`platform/`). O resto
-  recebe um `Desktop` por parâmetro; os testes usam `FakeDesktop`. Assim tudo roda no WSL.
+- **Tudo que toca no Windows fica em `adapters/windows/`**, atrás do Protocol `Desktop`. O
+  resto recebe as implementações por parâmetro; os testes usam fakes. Assim tudo roda no WSL.
 - **Rede só por um `httpx.Client` injetado.** Testes usam `httpx.MockTransport`; nenhum teste
   acessa a internet, abre navegador ou usa conta/chave real.
+
+## Qualidade
+- **Docstrings no estilo Google** em todo módulo, classe e função (inclusive privadas), com
+  `Args`, `Returns`, `Raises` e `Attributes` quando couber. O ruff (`D` + `DOC`, convenção
+  google) e o `test_architecture.py` falham se faltar.
+- **Todo código novo vem com testes unitários.** Cobertura mínima de 90% (`pytest-cov`,
+  `fail_under = 90`, com branches); só `adapters/windows/win32.py` fica fora da medição, e
+  tem seus testes rodando no Windows (`scripts/test-windows.ps1`).
+- **Todo bug encontrado ganha um teste de regressão** que falha antes da correção e passa
+  depois, no mesmo commit da correção, com o nome `test_bug_<descrição>`.
 
 ## Fluxo principal
 1. `HotkeyListener` recebe `WM_HOTKEY` e emite o sinal Qt `triggered` (vai para a thread
@@ -68,7 +103,7 @@ Regras de ouro:
 
 ## Módulos
 
-### config.py
+### adapters/storage/config.py
 ```python
 @dataclass
 class Settings:
@@ -90,7 +125,7 @@ def save(s: Settings, path: Path | None = None) -> None   # cria a pasta; JSON U
 ```
 Nenhum segredo vai para o `config.json`.
 
-### vault.py
+### adapters/storage/vault.py
 Um único arquivo `%APPDATA%\Grifo\vault.bin` com um JSON cifrado pela DPAPI do Windows
 (só o mesmo usuário do Windows consegue decifrar). Motivo de não usar o Gerenciador de
 Credenciais: ele limita cada segredo a 2.560 bytes, e os tokens do ChatGPT (JWT) podem passar
@@ -120,12 +155,12 @@ class SecretStore:
 - Escrita atômica (arquivo temporário + `os.replace`). Arquivo corrompido ou que não decifra
   → trata como vazio e registra aviso, nunca exceção.
 - Só `GRIFO_AI_API_KEY` é lida do ambiente (não `OPENAI_API_KEY`).
-- `Cipher` real: `platform/windows.py` (DPAPI). Fora do Windows (só desenvolvimento):
+- `Cipher` real: `adapters/windows/win32.py` (DPAPI). Fora do Windows (só desenvolvimento):
   `PlainCipher` que não cifra e grava com permissão 0600. Testes usam um cipher falso
   reversível e conferem que o texto puro não aparece no arquivo.
 - Tokens nunca aparecem em logs, mensagens de erro ou URLs.
 
-### actions.py
+### core/actions.py
 ```python
 class Kind(StrEnum): LOCAL = "local"; AI = "ai"; OPEN_URL = "open_url"
 
@@ -169,7 +204,7 @@ Ordem de `default_actions` (chave · nome · descrição):
 Regras: `remove_line_breaks` troca qualquer sequência de espaços em branco (`\r\n`, `\n`, `\r`, tabs, espaços) por um espaço e
 faz `strip()`. `search_url` = `https://www.google.com/search?q=` + `urllib.parse.quote_plus`.
 
-### prompts.py
+### core/prompts.py
 ```python
 @dataclass(frozen=True)
 class Prompt: instructions: str; user: str
@@ -187,7 +222,7 @@ def prompt_for(key: str, text: str) -> Prompt | None
 - `ai_explain`: "Explique o texto abaixo em linguagem simples, em português do Brasil, em até 5 frases."
 - Outras chaves → `None`.
 
-### providers/__init__.py
+### core/ports.py (Provider) e adapters/ai/factory.py
 ```python
 class Provider(Protocol):
     name: str                                   # "ChatGPT" | "API compatível"
@@ -198,7 +233,7 @@ class Provider(Protocol):
 def get_provider(settings, store: SecretStore, client: httpx.Client | None = None) -> Provider
 ```
 
-### providers/compatible.py — API compatível com OpenAI (chat completions)
+### adapters/ai/compatible.py — API compatível com OpenAI (chat completions)
 - `check_ready`: `ai_base_url` ou `ai_model` vazios →
   `ActionError("Configure a IA em Configurações", kind="not_configured")`. Chave vazia é
   aceita (Ollama).
@@ -210,7 +245,7 @@ def get_provider(settings, store: SecretStore, client: httpx.Client | None = Non
   <status>: <error.message ou 200 primeiros caracteres>".
 - Timeout 30 s → "A IA não respondeu em 30 s"; conexão → "Não foi possível conectar à IA: <erro>".
 
-### providers/chatgpt_auth.py — Sign in with ChatGPT (app open-source)
+### adapters/ai/chatgpt_auth.py — Sign in with ChatGPT (app open-source)
 Baseado na documentação oficial (`developers.openai.com/siwc/token-sharing-open-source/…`):
 ```python
 AUTHORIZE_URL = "https://auth.openai.com/api/accounts/authorize"
@@ -263,7 +298,7 @@ Regras:
   `token=<refresh_token>`, `token_type_hint=refresh_token`, `client_id`. 200 vazio = ok. Depois
   apaga os tokens locais mesmo se a revogação falhar por rede (e registra aviso).
 
-### providers/chatgpt.py — Responses API com o plano do ChatGPT
+### adapters/ai/chatgpt.py — Responses API com o plano do ChatGPT
 ```python
 class ChatGPTProvider:
     def __init__(self, settings, store, client, now=time.time): ...
@@ -297,7 +332,7 @@ class ChatGPTProvider:
   nome de modelo no código.
 - `test_connection`: `complete(Prompt(instructions=..., user="Responda apenas: OK"))` → "Conexão OK".
 
-### executor.py
+### core/executor.py
 `execute(key, text, settings, provider) -> TextResult | MultiResult | OpenUrlResult`
 - Texto vazio/só espaços → `ActionError("Nenhum texto selecionado")`; chave desconhecida →
   `ActionError("Ação desconhecida: <chave>")`.
@@ -308,12 +343,12 @@ class ChatGPTProvider:
   propaga esse `ActionError` (para a UI mostrar o botão certo).
 - Demais → `run_local`.
 
-### textfilter.py
+### core/textfilter.py
 `normalize(s)`: minúsculas + remove acentos (`unicodedata` NFD, tira categoria `Mn`).
 `filter_actions(actions, query)`: query vazia → todas na ordem; senão as que têm
 `normalize(query.strip())` dentro de `normalize(name + " " + description)`.
 
-### platform/
+### adapters/windows/
 ```python
 class Desktop(Protocol):
     def get_clipboard(self) -> str | None: ...
@@ -325,14 +360,14 @@ class Desktop(Protocol):
     def send_paste(self) -> None: ...  # Ctrl+V via SendInput
     def sleep(self, ms: int) -> None: ...
 ```
-`windows.py` também implementa `DpapiCipher` (`CryptProtectData`/`CryptUnprotectData` via
+`win32.py` também implementa `DpapiCipher` (`CryptProtectData`/`CryptUnprotectData` via
 ctypes, escopo do usuário) e o registro `HKCU\...\Run` (via `winreg`).
 - `hotkey.parse_hotkey("ctrl+alt+space") -> (modifiers, vk)`: aceita ctrl, alt, shift, win,
   letras, dígitos, F1–F24, space, enter, tab; inválido → `ValueError`. `MOD_NOREPEAT` sempre.
 - `HotkeyListener(QObject)`: `start(hotkey)`, `stop()`, sinal `triggered`, sinal
   `failed(str)` quando `RegisterHotKey` falha (atalho ocupado → notificação na bandeja).
 
-### selection.py
+### adapters/selection.py
 `capture_selection(desktop, timeout_ms=400) -> str`:
 1. espera até 500 ms os modificadores serem soltos (senão o Ctrl+C vira Ctrl+Alt+C);
 2. `old = get_clipboard()`; `seq = clipboard_sequence()`;
@@ -341,12 +376,12 @@ ctypes, escopo do usuário) e o registro `HKCU\...\Run` (via `winreg`).
 5. restaura: `old` não-`None` → `set_clipboard(old)`, senão `clear_clipboard()`;
 6. devolve `text`.
 
-### replace.py
+### adapters/replace.py
 `replace_with(desktop, text, hide)`: `old = get_clipboard()`; `set_clipboard(text)`;
 `hide()` (fecha a paleta); `sleep(150)`; `send_paste()`; `sleep(400)`; restaura `old` como
 acima. Vazio → `ActionError("Nada para substituir")`.
 
-### ui/palette.py
+### ui/palette/ (pop-up)
 `PaletteWindow(QWidget)`: `Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint`,
 560×440, posicionada perto do cursor dentro da tela; fecha ao perder o foco ou com Esc.
 - Estado lista: `QLineEdit` (foco, placeholder "Buscar ação…"), faixa do texto (60 primeiros
@@ -361,7 +396,7 @@ acima. Vazio → `ActionError("Nada para substituir")`.
 - Recebe por injeção: `actions`, `run(key, text)`, `copy(text)`, `replace(text)`,
   `open_url(url)`, `open_settings()`, `footer_text` — para testar sem Windows nem rede.
 
-### ui/result_view.py
+### ui/palette/result_view.py
 - `TextResult`: título (nome da ação), texto em `QPlainTextEdit` somente leitura, botões
   **Copiar** (vira "Copiado" por 1,5 s), **Substituir**, **Voltar**; `Ctrl+Enter` substitui,
   `Backspace` volta.
@@ -372,7 +407,7 @@ acima. Vazio → `ActionError("Nada para substituir")`.
   configurações); `usage_limit` → **"Gerenciar uso"** como ação principal (abre
   `https://chatgpt.com/settings/usage`). A paleta continua aberta.
 
-### ui/settings_window.py
+### ui/settings/ (painel de controle)
 - **Provedor de IA**: opção "ChatGPT (usa o seu plano)" ou "API compatível com OpenAI".
 - Seção ChatGPT:
   - Desconectado: botão **"Continue with ChatGPT"** (texto do botão conforme as diretrizes
@@ -392,7 +427,7 @@ acima. Vazio → `ActionError("Nada para substituir")`.
   (do provedor selecionado), Salvar, Cancelar. Salvar grava o JSON, a chave no `SecretStore`
   e re-registra o atalho.
 
-### ui/tray.py e app.py
+### ui/tray.py, services/ e app.py
 Bandeja com ícone, tooltip "Grifo — Ctrl+Alt+Espaço", menu "Abrir paleta", "Configurações",
 "Sair". Instância única com `QLocalServer`/`QLocalSocket` (segunda execução só avisa e sai).
 `app.main()` monta tudo; fora do Windows, roda só com a paleta de demonstração
@@ -416,7 +451,7 @@ Bandeja com ícone, tooltip "Grifo — Ctrl+Alt+Espaço", menu "Abrir paleta", "
 
 ## Riscos
 - "Sign in with ChatGPT" ainda é **preview** → endpoints e regras podem mudar; tudo isolado em
-  `providers/chatgpt*.py`, com o provedor compatível como alternativa.
+  `adapters/ai/chatgpt*.py`, com o provedor compatível como alternativa.
 - Significado de `earliest_refresh_at` não está documentado → ignorado nesta versão; refresh
   2 min antes de expirar.
 - Limite semanal por app e janela de 5 h compartilhada (Plus) → erro `usage_limit` com

@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from grifo import vault
-from grifo.vault import ChatGPTTokens, PlainCipher, SecretStore
+from grifo.adapters.storage import vault
+from grifo.adapters.storage.vault import ChatGPTTokens, PlainCipher, SecretStore
 
 
 class FakeCipher:
@@ -180,3 +180,35 @@ def test_vault_path_next_to_config(tmp_path):
 
 def test_default_cipher_outside_windows_is_plain():
     assert isinstance(vault.default_cipher(platform="linux"), PlainCipher)
+
+
+def test_default_cipher_on_windows_uses_dpapi(monkeypatch):
+    import types
+
+    fake_module = types.ModuleType("grifo.adapters.windows.win32")
+
+    class DpapiCipher:
+        pass
+
+    fake_module.DpapiCipher = DpapiCipher
+    monkeypatch.setitem(sys.modules, "grifo.adapters.windows.win32", fake_module)
+    assert isinstance(vault.default_cipher(platform="win32"), DpapiCipher)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {**vars(make_tokens()), "access_token": 123},
+        {**vars(make_tokens()), "expires_at": "amanhã"},
+        "não é dict",
+    ],
+)
+def test_chatgpt_entry_with_wrong_types_is_ignored(store, path, entry):
+    path.parent.mkdir(parents=True)
+    path.write_bytes(FakeCipher().protect(json.dumps({"chatgpt": entry}).encode()))
+    assert store.get_chatgpt() is None
+
+
+def test_unreadable_file_is_treated_as_empty(store, path):
+    path.mkdir(parents=True)  # um diretório no lugar do arquivo: read_bytes dá OSError
+    assert store.get_api_key(NO_ENV) == ""

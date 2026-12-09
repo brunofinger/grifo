@@ -1,5 +1,5 @@
-from grifo.actions import default_actions
-from grifo.textfilter import filter_actions, normalize
+from grifo.core.actions import default_actions
+from grifo.core.textfilter import filter_actions, normalize
 
 ACTIONS = default_actions(["Inglês", "Espanhol", "Português (Brasil)"])
 

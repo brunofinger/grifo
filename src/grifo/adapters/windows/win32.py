@@ -17,6 +17,8 @@ _ENTROPY = b"Grifo vault v1"
 
 
 class _DataBlob(ctypes.Structure):
+    """Estrutura `DATA_BLOB` da Win32: tamanho e ponteiro para os bytes."""
+
     _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
 
 
@@ -37,11 +39,27 @@ _kernel32.LocalFree.restype = ctypes.c_void_p
 
 
 def _blob(data: bytes) -> tuple[_DataBlob, ctypes.Array]:
+    """Embala bytes num `DATA_BLOB` da Win32.
+
+    Args:
+        data: Bytes a embalar.
+
+    Returns:
+        O blob e o buffer que o sustenta (guarde o buffer enquanto usar o blob).
+    """
     buffer = ctypes.create_string_buffer(data, len(data))
     return _DataBlob(len(data), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char))), buffer
 
 
 def _take(blob: _DataBlob) -> bytes:
+    """Copia os bytes de um blob alocado pelo Windows e libera a memória.
+
+    Args:
+        blob: Blob devolvido pela DPAPI.
+
+    Returns:
+        Os bytes copiados.
+    """
     try:
         return ctypes.string_at(blob.pbData, blob.cbData)
     finally:
@@ -52,6 +70,17 @@ class DpapiCipher:
     """Cifra com a DPAPI do Windows, no escopo do usuário atual."""
 
     def protect(self, data: bytes) -> bytes:
+        """Cifra com `CryptProtectData`.
+
+        Args:
+            data: Bytes em claro.
+
+        Returns:
+            Os bytes cifrados.
+
+        Raises:
+            OSError: Se a DPAPI recusar.
+        """
         data_in, _keep = _blob(data)
         entropy, _keep2 = _blob(_ENTROPY)
         out = _DataBlob()
@@ -69,6 +98,17 @@ class DpapiCipher:
         return _take(out)
 
     def unprotect(self, data: bytes) -> bytes:
+        """Decifra com `CryptUnprotectData`.
+
+        Args:
+            data: Bytes cifrados por `protect`.
+
+        Returns:
+            Os bytes em claro.
+
+        Raises:
+            ValueError: Se os bytes forem de outro usuário ou estiverem corrompidos.
+        """
         data_in, _keep = _blob(data)
         entropy, _keep2 = _blob(_ENTROPY)
         out = _DataBlob()

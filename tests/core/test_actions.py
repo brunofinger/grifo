@@ -2,7 +2,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from grifo.actions import (
+from grifo.core.actions import (
     Action,
     ActionError,
     Kind,

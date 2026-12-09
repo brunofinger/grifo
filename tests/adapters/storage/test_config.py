@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from grifo import config
-from grifo.config import Settings
+from grifo.adapters.storage import config
+from grifo.adapters.storage.config import Settings
 
 
 @pytest.fixture
@@ -148,3 +148,13 @@ def test_config_path_without_xdg_uses_home(tmp_path, monkeypatch):
     assert (
         config.config_path({}, platform="linux") == tmp_path / ".config" / "grifo" / "config.json"
     )
+
+
+def test_load_still_works_when_saving_the_host_id_fails(path, monkeypatch):
+    def boom(*args, **kwargs):
+        raise OSError("somente leitura")
+
+    monkeypatch.setattr(config, "save", boom)
+    s = config.load(path)
+    assert s.ext_agent_host_id
+    assert not path.exists()

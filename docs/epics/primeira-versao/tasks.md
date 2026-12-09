@@ -1,7 +1,13 @@
 # Tarefas — Primeira versão do Grifo
 
 Cada tarefa tem critérios verificáveis por teste. Marque `[x]` ao concluir.
-Comandos de verificação (sempre): `uv run pytest` e `uv run ruff check .`.
+Comandos de verificação (sempre): `uv run pytest` (inclui cobertura ≥ 90% e as regras de
+arquitetura/docstrings) e `uv run ruff check .`. Tarefas que mexem em `adapters/windows/`
+também rodam `scripts/test-windows.ps1` no Windows.
+
+Regras para toda tarefa: docstrings Google em tudo, testes unitários para todo código novo
+e, para todo bug encontrado, um teste de regressão `test_bug_<descrição>` no mesmo commit da
+correção.
 Nenhum teste acessa rede, abre navegador, usa conta/chave real ou toca no teclado e na área
 de transferência reais.
 
@@ -12,7 +18,7 @@ de transferência reais.
   - `uv run grifo --version` imprime `grifo 0.1.0`.
   - `uv run pytest` e `uv run ruff check .` saem com código 0.
 
-## T2 — Configurações (`config.py`)  ·  [x]
+## T2 — Configurações (`adapters/storage/config.py`)  ·  [x]
 - Aceite:
   - `load()` com arquivo ausente devolve os padrões do plano, com `ai_provider == "chatgpt"`
     e um `ext_agent_host_id` UUID gerado.
@@ -22,7 +28,7 @@ de transferência reais.
     `ai_provider: "xyz"` vira `"chatgpt"`.
   - O JSON salvo não tem nenhum campo de chave ou token.
 
-## T3 — Cofre de segredos (`vault.py`)  ·  [x]
+## T3 — Cofre de segredos (`adapters/storage/vault.py`)  ·  [x]
 - Aceite (cipher falso reversível, pasta temporária):
   - `set_api_key("k")` → `get_api_key()` devolve `"k"`; o texto `k`/tokens não aparecem em
     claro no `vault.bin`; `set_api_key("")` apaga.
@@ -34,7 +40,7 @@ de transferência reais.
     sem exceção.
   - A escrita é atômica (nada de arquivo pela metade se `os.replace` não rodar).
 
-## T4 — Ações locais e filtro (`actions.py`, `textfilter.py`)  ·  [x]
+## T4 — Ações locais e filtro (`core/actions.py`, `core/textfilter.py`)  ·  [x]
 - Aceite:
   - `default_actions(["Inglês", "Espanhol"])` começa com `ai_fix`, `ai_translate:Inglês`,
     `ai_translate:Espanhol`, `ai_translate_all` e termina com `uppercase`, `lowercase`,
@@ -48,7 +54,16 @@ de transferência reais.
     "Pesquisar no Google"; `""` → todas na ordem.
   - `ActionError("x", kind="usage_limit").kind == "usage_limit"`; padrão `"generic"`.
 
-## T5 — Prompts e provedor compatível (`prompts.py`, `providers/__init__.py`, `providers/compatible.py`)  ·  [ ]
+## T4.1 — Arquitetura em camadas, docstrings e cobertura  ·  [x]
+- Mover os módulos para `core/` e `adapters/`, `tests/` espelhando `src/grifo`.
+- Aceite:
+  - `tests/test_architecture.py` falha se uma camada importar o que não pode ou se faltar
+    docstring em qualquer módulo, classe ou função.
+  - ruff com `D` + `DOC` (convenção google) sem erros.
+  - `uv run pytest` falha com cobertura abaixo de 90%.
+  - `scripts/test-windows.ps1` roda os testes da DPAPI no Windows.
+
+## T5 — Prompts e provedor compatível (`core/prompts.py`, `core/ports.py`, `adapters/ai/factory.py`, `adapters/ai/compatible.py`)  ·  [ ]
 - Aceite (`httpx.MockTransport`):
   - `prompt_for("ai_translate:Inglês", "oi")` → `Prompt` com as `instructions` do plano e
     `user` contendo "Traduza o texto abaixo para Inglês" e "oi"; `prompt_for("uppercase", "oi") is None`.
@@ -63,7 +78,7 @@ de transferência reais.
   - `get_provider` devolve `CompatibleProvider` com `ai_provider="compatible"` e
     `ChatGPTProvider` com `"chatgpt"`.
 
-## T6 — Login com o ChatGPT (`providers/chatgpt_auth.py`)  ·  [ ]
+## T6 — Login com o ChatGPT (`adapters/ai/chatgpt_auth.py`)  ·  [ ]
 - Aceite (`httpx.MockTransport`, navegador falso):
   - `make_pkce()`: `challenge == base64url(sha256(verifier))` sem `=`; dois PKCE diferentes.
   - `authorize_url(first_time=True)` tem `client_id=dynamic_agent_client`,
@@ -89,7 +104,7 @@ de transferência reais.
     o cofre; porta 1455 ocupada → usa outra porta.
   - Nenhum token aparece em mensagens de erro (verificar o texto das exceções).
 
-## T7 — Provedor ChatGPT na Responses API (`providers/chatgpt.py`)  ·  [ ]
+## T7 — Provedor ChatGPT na Responses API (`adapters/ai/chatgpt.py`)  ·  [ ]
 - Aceite (`httpx.MockTransport` devolvendo SSE):
   - Sem tokens → `ActionError(kind="sign_in")`; sem modelo → `ActionError(kind="not_configured")`.
   - O corpo enviado tem `model`, `instructions`, `input` com 1 mensagem user, `store` False e
@@ -107,7 +122,7 @@ de transferência reais.
     tokens apagados.
   - `list_models` devolve só os `visibility == "list"`, como `(slug, display_name)`.
 
-## T8 — Executor (`executor.py`)  ·  [ ]
+## T8 — Executor (`core/executor.py`)  ·  [ ]
 - Aceite (provedor falso):
   - Texto `"   "` → `ActionError("Nenhum texto selecionado")`; chave `"xyz"` →
     `ActionError("Ação desconhecida: xyz")`.
@@ -119,7 +134,7 @@ de transferência reais.
   - `check_ready` falhando → erro antes de qualquer `complete`.
   - `uppercase` vai para `run_local` sem chamar o provedor.
 
-## T9 — Camada do Windows e captura da seleção (`platform/`, `selection.py`, `replace.py`)  ·  [ ]
+## T9 — Camada do Windows e captura da seleção (`adapters/windows/`, `adapters/selection.py`, `adapters/replace.py`)  ·  [ ]
 - Aceite (com `FakeDesktop`):
   - `parse_hotkey("ctrl+alt+space")` → `(MOD_CONTROL|MOD_ALT|MOD_NOREPEAT, VK_SPACE)`;
     `"ctrl+shift+F12"` e `"win+g"` válidos; `"ctrl+"`, `"foo+a"` → `ValueError`.
@@ -129,10 +144,10 @@ de transferência reais.
   - Clipboard original `None` → termina com `clear_clipboard()`.
   - `replace_with` grava exatamente: get_clipboard, set_clipboard(texto), hide, sleep(150),
     send_paste, sleep(400), set_clipboard(antigo); vazio → `ActionError("Nada para substituir")`.
-  - `platform/windows.py` só é importado no Windows (os testes no Linux não quebram).
+  - `adapters/windows/win32.py` só é importado no Windows (os testes no Linux não quebram).
   - Manual no Windows: `DpapiCipher().unprotect(DpapiCipher().protect(b"x")) == b"x"`.
 
-## T10 — Paleta: lista, busca e navegação (`ui/palette.py`)  ·  [ ]
+## T10 — Paleta: lista, busca e navegação (`ui/palette/`, `services/palette_service.py`)  ·  [ ]
 - Aceite (pytest-qt, offscreen):
   - Campo com placeholder "Buscar ação…" e todas as ações; primeiro item selecionado.
   - Texto de 80 caracteres → faixa com os 60 primeiros + "…" e "· 80 caracteres".
@@ -144,7 +159,7 @@ de transferência reais.
     é do ChatGPT; clicar no link chama `open_url("https://chatgpt.com/settings/usage")`.
   - Esc fecha a janela.
 
-## T11 — Resultados na paleta (`ui/result_view.py`, `ui/worker.py`)  ·  [ ]
+## T11 — Resultados na paleta (`ui/palette/result_view.py`, `services/worker.py`)  ·  [ ]
 - Aceite (pytest-qt):
   - Enquanto o worker não termina, o item mostra "Pensando…" (IA) / "Executando…" (local) e
     um segundo Enter não chama `run` de novo.
@@ -158,7 +173,7 @@ de transferência reais.
     com o ChatGPT"; `kind="usage_limit"` → "Gerenciar uso" (abre a página de uso); outro erro
     → só a mensagem. Em todos, a paleta continua aberta.
 
-## T12 — Janela de configurações (`ui/settings_window.py`, `ui/chatgpt_welcome.py`)  ·  [ ]
+## T12 — Janela de configurações (`ui/settings/`, `services/settings_service.py`)  ·  [ ]
 - Aceite (pytest-qt, provedores e login falsos):
   - Escolher "API compatível com OpenAI" mostra Endereço/Modelo/Chave e esconde a seção
     ChatGPT; e vice-versa.
@@ -177,7 +192,7 @@ de transferência reais.
   - Testar conexão mostra "Testando…" e depois "Conexão OK" (ou o erro) do provedor escolhido.
   - Salvar chama `save()` com os novos valores.
 
-## T13 — Bandeja, atalho global e app (`ui/tray.py`, `platform/hotkey.py`, `app.py`)  ·  [ ]
+## T13 — Bandeja, atalho global e app (`ui/tray.py`, `adapters/windows/hotkey.py`, `app.py`)  ·  [ ]
 - Aceite:
   - Menu da bandeja tem "Abrir paleta", "Configurações", "Sair" (pytest-qt).
   - O sinal `triggered` do listener chama `capture_selection` e abre a paleta com o texto
