@@ -12,7 +12,7 @@ de transferência reais.
   - `uv run grifo --version` imprime `grifo 0.1.0`.
   - `uv run pytest` e `uv run ruff check .` saem com código 0.
 
-## T2 — Configurações (`config.py`)  ·  [ ]
+## T2 — Configurações (`config.py`)  ·  [x]
 - Aceite:
   - `load()` com arquivo ausente devolve os padrões do plano, com `ai_provider == "chatgpt"`
     e um `ext_agent_host_id` UUID gerado.

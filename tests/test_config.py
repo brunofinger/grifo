@@ -1,0 +1,150 @@
+import json
+import uuid
+from dataclasses import asdict
+from pathlib import Path
+
+import pytest
+
+from grifo import config
+from grifo.config import Settings
+
+
+@pytest.fixture
+def path(tmp_path: Path) -> Path:
+    return tmp_path / "Grifo" / "config.json"
+
+
+def test_load_missing_file_returns_defaults(path):
+    s = config.load(path)
+    assert s.ai_provider == "chatgpt"
+    assert s.chatgpt_model == ""
+    assert s.chatgpt_email == ""
+    assert s.chatgpt_welcome_shown is False
+    assert s.ai_base_url == "https://api.openai.com/v1"
+    assert s.ai_model == ""
+    assert s.languages == ["Inglês", "Espanhol", "Português (Brasil)"]
+    assert s.hotkey == "ctrl+alt+space"
+    assert s.start_with_windows is False
+    assert uuid.UUID(s.ext_agent_host_id).version == 4
+
+
+def test_host_id_is_stable_across_loads(path):
+    first = config.load(path)
+    second = config.load(path)
+    assert first.ext_agent_host_id == second.ext_agent_host_id
+
+
+def test_save_and_load_roundtrip(path):
+    s = config.load(path)
+    s.ai_provider = "compatible"
+    s.ai_model = "llama3"
+    s.ai_base_url = "http://localhost:11434/v1"
+    s.languages = ["Francês", "Alemão", "Português (Brasil)"]
+    s.chatgpt_email = "ação@exemplo.com"
+    s.start_with_windows = True
+    config.save(s, path)
+
+    loaded = config.load(path)
+    assert loaded == s
+    assert "Francês" in path.read_text(encoding="utf-8")  # UTF-8 sem escapes
+
+
+def test_save_creates_folder(path):
+    assert not path.parent.exists()
+    config.save(Settings(ext_agent_host_id="x"), path)
+    assert path.exists()
+
+
+def test_invalid_json_returns_defaults(path):
+    path.parent.mkdir(parents=True)
+    path.write_text("{isso não é json", encoding="utf-8")
+    s = config.load(path)
+    assert s.ai_provider == "chatgpt"
+    assert s.ext_agent_host_id
+
+
+def test_json_that_is_not_an_object_returns_defaults(path):
+    path.parent.mkdir(parents=True)
+    path.write_text("[1, 2]", encoding="utf-8")
+    assert config.load(path).hotkey == "ctrl+alt+space"
+
+
+def test_unknown_keys_are_ignored(path):
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"hotkey": "ctrl+shift+g", "nada": 1}), encoding="utf-8")
+    s = config.load(path)
+    assert s.hotkey == "ctrl+shift+g"
+    assert not hasattr(s, "nada")
+
+
+def test_invalid_provider_falls_back_to_chatgpt(path):
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"ai_provider": "xyz"}), encoding="utf-8")
+    assert config.load(path).ai_provider == "chatgpt"
+
+
+def test_wrong_types_fall_back_to_defaults(path):
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps(
+            {
+                "languages": "Inglês",
+                "start_with_windows": "sim",
+                "hotkey": 5,
+                "ai_model": "gpt",
+            }
+        ),
+        encoding="utf-8",
+    )
+    s = config.load(path)
+    assert s.languages == ["Inglês", "Espanhol", "Português (Brasil)"]
+    assert s.start_with_windows is False
+    assert s.hotkey == "ctrl+alt+space"
+    assert s.ai_model == "gpt"
+
+
+def test_languages_with_non_strings_are_cleaned(path):
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"languages": ["Inglês", 3, "  ", "Espanhol"]}), encoding="utf-8")
+    assert config.load(path).languages == ["Inglês", "Espanhol"]
+
+
+def test_saved_json_has_no_secrets(path):
+    config.save(config.load(path), path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert set(data) == set(asdict(Settings()))
+    for key in data:
+        assert "token" not in key
+        assert "api_key" not in key
+        assert "secret" not in key
+
+
+def test_save_is_atomic(path, monkeypatch):
+    config.save(Settings(hotkey="ctrl+alt+space", ext_agent_host_id="x"), path)
+
+    def boom(*args, **kwargs):
+        raise OSError("disco cheio")
+
+    monkeypatch.setattr(config.os, "replace", boom)
+    with pytest.raises(OSError):
+        config.save(Settings(hotkey="ctrl+shift+x", ext_agent_host_id="x"), path)
+
+    assert json.loads(path.read_text(encoding="utf-8"))["hotkey"] == "ctrl+alt+space"
+    assert list(path.parent.iterdir()) == [path]  # nenhum temporário sobrando
+
+
+def test_config_path_on_windows(tmp_path):
+    env = {"APPDATA": str(tmp_path)}
+    assert config.config_path(env, platform="win32") == tmp_path / "Grifo" / "config.json"
+
+
+def test_config_path_elsewhere(tmp_path):
+    env = {"XDG_CONFIG_HOME": str(tmp_path)}
+    assert config.config_path(env, platform="linux") == tmp_path / "grifo" / "config.json"
+
+
+def test_config_path_without_xdg_uses_home(tmp_path, monkeypatch):
+    monkeypatch.setattr(config.Path, "home", lambda: tmp_path)
+    assert (
+        config.config_path({}, platform="linux") == tmp_path / ".config" / "grifo" / "config.json"
+    )
