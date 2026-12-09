@@ -188,7 +188,7 @@ keyboard and clipboard.
     ChatGPT"; `kind="usage_limit"` → "Manage usage" (opens the usage page); any other error
     → just the message. In all cases the palette stays open.
 
-## T12 — Settings window (`ui/settings/`, `services/settings_service.py`)  ·  [ ]
+## T12 — Settings window (`ui/settings/`, `services/settings_service.py`)  ·  [x]
 - Acceptance (pytest-qt, fake providers and sign-in):
   - Choosing "OpenAI-compatible API" shows API address/Model/API key and hides the ChatGPT
     section; and vice versa.

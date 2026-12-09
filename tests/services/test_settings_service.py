@@ -1,0 +1,236 @@
+import json
+import threading
+
+import httpx
+import pytest
+
+from grifo.adapters.ai.chatgpt_auth import AuthError, SignInResult
+from grifo.adapters.storage import config
+from grifo.adapters.storage.config import Settings
+from grifo.adapters.storage.vault import ChatGPTTokens, PlainCipher, SecretStore
+from grifo.core.actions import ActionError
+from grifo.services.settings_service import SettingsService, SignInOutcome, add_language
+
+
+def tokens(client_id="oaiapp_1"):
+    return ChatGPTTokens(client_id, "acc-SECRET", "ref-SECRET", "id", 9e12, "s")
+
+
+class FakeAuth:
+    def __init__(self, store, email="a@b.c", issued="oaiapp_1", error=None):
+        self.store, self.email, self.issued, self.error = store, email, issued, error
+        self.sign_in_calls, self.revoked = [], 0
+
+    def sign_in(self, client, store, **kwargs):
+        self.sign_in_calls.append(kwargs)
+        if self.error:
+            raise self.error
+        store.set_chatgpt(tokens(self.issued))
+        return SignInResult(tokens(self.issued), self.email, self.issued)
+
+    def revoke(self, client, store):
+        self.revoked += 1
+        store.set_chatgpt(None)
+
+
+def api(request):
+    if request.url.path == "/v1/models":
+        return httpx.Response(
+            200,
+            json={"models": [{"slug": "gpt-5", "display_name": "GPT-5", "visibility": "list"}]},
+        )
+    if request.url.path.endswith("/chat/completions"):
+        body = json.loads(request.content)
+        assert request.headers.get("authorization") == "Bearer typed-key"
+        assert body["model"] == "llama3"
+        return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+    return httpx.Response(404)
+
+
+@pytest.fixture
+def store(tmp_path):
+    return SecretStore(tmp_path / "vault.bin", PlainCipher())
+
+
+@pytest.fixture
+def path(tmp_path):
+    return tmp_path / "settings.json"
+
+
+@pytest.fixture
+def auth(store):
+    return FakeAuth(store)
+
+
+@pytest.fixture
+def make(store, path, auth):
+    def _make(environ=None, on_saved=None):
+        return SettingsService(
+            store,
+            httpx.Client(transport=httpx.MockTransport(api)),
+            path,
+            environ=environ or {},
+            sign_in_fn=auth.sign_in,
+            revoke_fn=auth.revoke,
+            on_saved=on_saved,
+        )
+
+    return _make
+
+
+def test_loads_settings_and_returns_copies(make):
+    svc = make()
+    copy = svc.settings
+    copy.languages.append("Klingon")
+    assert "Klingon" not in svc.settings.languages
+    assert svc.settings.ext_agent_host_id
+
+
+def test_save_writes_file_key_and_calls_on_saved(make, path, store):
+    saved = []
+    svc = make(on_saved=saved.append)
+    new = Settings(
+        ai_provider="compatible",
+        ai_base_url=" http://localhost:11434/v1 ",
+        ai_model=" llama3 ",
+        languages=["French"],
+        hotkey=" ctrl+shift+g ",
+        start_with_windows=True,
+        chatgpt_email="hacker@x",  # account fields are ignored
+    )
+    svc.save(new, "typed-key")
+    on_disk = config.load(path)
+    assert on_disk.ai_provider == "compatible"
+    assert on_disk.ai_base_url == "http://localhost:11434/v1" and on_disk.ai_model == "llama3"
+    assert on_disk.languages == ["French"] and on_disk.hotkey == "ctrl+shift+g"
+    assert on_disk.start_with_windows is True
+    assert on_disk.chatgpt_email == ""
+    assert store.get_api_key({}) == "typed-key"
+    assert saved == [svc.settings]
+
+
+def test_save_with_none_key_keeps_saved_key(make, store):
+    store.set_api_key("old")
+    make().save(Settings(), None)
+    assert store.get_api_key({}) == "old"
+
+
+def test_save_rejects_invalid_hotkey(make, path):
+    with pytest.raises(ValueError):
+        make().save(Settings(hotkey="ctrl+"), None)
+
+
+def test_env_key_wins_and_is_not_stored(make, store):
+    svc = make(environ={"GRIFO_AI_API_KEY": "env-key"})
+    store.set_api_key("old")
+    assert svc.env_api_key() is True
+    assert svc.saved_api_key() == ""
+    svc.save(Settings(), "typed")
+    assert store.get_api_key({}) == "old"
+
+
+def test_saved_api_key(make, store):
+    store.set_api_key("saved")
+    svc = make()
+    assert svc.env_api_key() is False and svc.saved_api_key() == "saved"
+
+
+@pytest.mark.parametrize(("text", "ok"), [("ctrl+alt+space", True), ("ctrl+", False)])
+def test_valid_hotkey(text, ok):
+    assert SettingsService.valid_hotkey(text) is ok
+
+
+def test_first_sign_in_shows_welcome_then_not_again(make, auth, path):
+    svc = make()
+    host = svc.settings.ext_agent_host_id
+    first = svc.sign_in(threading.Event())
+    assert first == SignInOutcome("a@b.c", show_welcome=True)
+    call = auth.sign_in_calls[0]
+    assert call["host_id"] == host and call["client_id"] == "" and call["login_hint"] == ""
+    on_disk = config.load(path)
+    assert on_disk.chatgpt_email == "a@b.c"
+    assert on_disk.chatgpt_client_id == "oaiapp_1"
+    assert on_disk.chatgpt_welcome_shown is True
+    assert svc.signed_in()
+    second = svc.sign_in(threading.Event())
+    assert second.show_welcome is False
+    assert auth.sign_in_calls[1]["client_id"] == "oaiapp_1"
+    assert auth.sign_in_calls[1]["login_hint"] == "a@b.c"
+
+
+def test_sign_in_failure_changes_nothing(make, auth, path):
+    auth.error = AuthError("Sign-in cancelled.")
+    svc = make()
+    with pytest.raises(ActionError, match="cancelled"):
+        svc.sign_in(threading.Event())
+    assert config.load(path).chatgpt_welcome_shown is False
+    assert not svc.signed_in()
+
+
+def test_sign_in_passes_the_cancel_event(make, auth):
+    cancel = threading.Event()
+    make().sign_in(cancel)
+    assert auth.sign_in_calls[0]["cancel"] is cancel
+
+
+def test_bug_rejected_registration_signs_in_with_a_new_registration(make, auth, store, path):
+    # After ChatGPT rejects the issued client ID (invalid_client), the next sign-in must
+    # not reuse it: it registers again and stores the new ID.
+    svc = make()
+    svc.sign_in(threading.Event())
+    store.set_chatgpt(None)
+    store.set_registration_reset(True)
+    auth.issued = "oaiapp_2"
+    svc.sign_in(threading.Event())
+    assert auth.sign_in_calls[1]["client_id"] == ""
+    assert store.registration_reset() is False
+    assert config.load(path).chatgpt_client_id == "oaiapp_2"
+
+
+def test_sign_out_revokes_and_clears_email(make, auth, path):
+    svc = make()
+    svc.sign_in(threading.Event())
+    svc.sign_out()
+    assert auth.revoked == 1
+    assert not svc.signed_in()
+    on_disk = config.load(path)
+    assert on_disk.chatgpt_email == "" and on_disk.chatgpt_client_id == "oaiapp_1"
+
+
+def test_list_models(make, store):
+    store.set_chatgpt(tokens())
+    assert make().list_models() == [("gpt-5", "GPT-5")]
+
+
+def test_list_models_signed_out(make):
+    with pytest.raises(ActionError, match="Sign in"):
+        make().list_models()
+
+
+def test_test_connection_compatible_uses_typed_values(make):
+    draft = Settings(ai_provider="compatible", ai_base_url="http://x/v1", ai_model="llama3")
+    assert make().test_connection(draft, " typed-key ") == "Connection OK"
+
+
+def test_test_connection_compatible_prefers_env_key(make):
+    svc = make(environ={"GRIFO_AI_API_KEY": "typed-key"})
+    draft = Settings(ai_provider="compatible", ai_base_url="http://x/v1", ai_model="llama3")
+    assert svc.test_connection(draft, "ignored") == "Connection OK"
+
+
+def test_test_connection_chatgpt_signed_out(make):
+    with pytest.raises(ActionError, match="Sign in"):
+        make().test_connection(Settings(ai_provider="chatgpt", chatgpt_model="gpt-5"), "")
+
+
+@pytest.mark.parametrize(
+    ("languages", "text", "expected"),
+    [
+        (["English"], " French ", ["English", "French"]),
+        (["English"], "english", ["English"]),
+        (["English"], "   ", ["English"]),
+        (["English"], "Portuguese   (Brazil)", ["English", "Portuguese (Brazil)"]),
+    ],
+)
+def test_add_language(languages, text, expected):
+    assert add_language(languages, text) == expected

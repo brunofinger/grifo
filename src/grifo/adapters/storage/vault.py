@@ -193,7 +193,7 @@ class SecretStore:
         """Replace one vault item and write, leaving the others untouched.
 
         Args:
-            key: Item name (`api_key` or `chatgpt`).
+            key: Item name (`api_key`, `chatgpt` or `chatgpt_registration_reset`).
             value: New value; `None` deletes the item.
         """
         data = self._read()
@@ -260,3 +260,23 @@ class SecretStore:
             tokens: The new tokens, or `None` to sign out.
         """
         self._update("chatgpt", asdict(tokens) if tokens else None)
+
+    def registration_reset(self) -> bool:
+        """Tell whether ChatGPT rejected Grifo's registration (`invalid_client`).
+
+        When `True`, the next sign-in must start over with `dynamic_agent_client` instead of
+        reusing the issued client ID.
+
+        Returns:
+            Whether the registration must be redone.
+        """
+        return self._read().get("chatgpt_registration_reset") is True
+
+    def set_registration_reset(self, value: bool) -> None:
+        """Remember (or forget, after a new registration) that the registration is invalid.
+
+        Args:
+            value: `True` when ChatGPT rejected the registration; `False` once a new sign-in
+                registered again.
+        """
+        self._update("chatgpt_registration_reset", True if value else None)

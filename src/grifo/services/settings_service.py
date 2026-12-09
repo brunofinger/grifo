@@ -1,0 +1,282 @@
+"""What the settings window needs: load/save, ChatGPT sign-in, models and test connection."""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+import threading
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from grifo.adapters.ai import chatgpt_auth
+from grifo.adapters.ai.chatgpt import ChatGPTProvider
+from grifo.adapters.ai.compatible import CompatibleProvider
+from grifo.adapters.ai.factory import get_provider
+from grifo.adapters.storage import config
+from grifo.adapters.storage.config import Settings
+from grifo.adapters.storage.vault import API_KEY_ENV, SecretStore
+from grifo.adapters.windows.hotkey import parse_hotkey
+from grifo.core.actions import ActionError
+
+__all__ = ["API_KEY_ENV", "Settings", "SettingsService", "SignInOutcome", "add_language"]
+
+
+@dataclasses.dataclass(frozen=True)
+class SignInOutcome:
+    """What the window needs after a successful sign-in.
+
+    Attributes:
+        email: Account email (may be empty).
+        show_welcome: Whether to show the "You're using your ChatGPT plan" notice now
+            (only on the first sign-in ever).
+    """
+
+    email: str
+    show_welcome: bool
+
+
+class SettingsService:
+    """Reads and writes the settings and runs the ChatGPT account operations.
+
+    The blocking methods (`sign_in`, `sign_out`, `list_models`, `test_connection`) are meant
+    to run on the worker, off the UI thread.
+    """
+
+    def __init__(
+        self,
+        store: SecretStore,
+        client: httpx.Client,
+        path: Path | None = None,
+        *,
+        environ: Mapping[str, str] = os.environ,
+        sign_in_fn: Callable[..., chatgpt_auth.SignInResult] = chatgpt_auth.sign_in,
+        revoke_fn: Callable[[httpx.Client, SecretStore], None] = chatgpt_auth.revoke,
+        on_saved: Callable[[Settings], None] | None = None,
+    ):
+        """Create the service and load the settings.
+
+        Args:
+            store: Vault with the tokens and the key.
+            client: Shared HTTP client.
+            path: Settings file; defaults to `config.config_path()`.
+            environ: Environment variables (for `GRIFO_AI_API_KEY`).
+            sign_in_fn: The sign-in flow (tests inject a fake).
+            revoke_fn: The sign-out flow (tests inject a fake).
+            on_saved: Called with the saved settings (re-registers the shortcut and
+                applies "Start with Windows").
+        """
+        self._store = store
+        self._client = client
+        self._path = path
+        self._environ = environ
+        self._sign_in = sign_in_fn
+        self._revoke = revoke_fn
+        self._on_saved = on_saved
+        self._settings = config.load(path)
+        self._lock = threading.Lock()
+
+    @property
+    def settings(self) -> Settings:
+        """The current settings (a copy; change it and pass it to `save`).
+
+        Returns:
+            A copy of the settings.
+        """
+        with self._lock:
+            return dataclasses.replace(self._settings, languages=list(self._settings.languages))
+
+    def _commit(self, **changes: Any) -> Settings:
+        """Change some fields and write the file.
+
+        Args:
+            **changes: Field values.
+
+        Returns:
+            The new settings.
+        """
+        with self._lock:
+            self._settings = dataclasses.replace(self._settings, **changes)
+            config.save(self._settings, self._path)
+            return self._settings
+
+    # --- API key -------------------------------------------------------------------------
+
+    def env_api_key(self) -> bool:
+        """Tell whether the key comes from the `GRIFO_AI_API_KEY` variable.
+
+        Returns:
+            `True` if the variable is set (the key field is then disabled).
+        """
+        return self._store.api_key_from_env(self._environ) is not None
+
+    def saved_api_key(self) -> str:
+        """Return the key saved in the vault (not the one from the variable).
+
+        Returns:
+            The saved key, or `""`.
+        """
+        if self.env_api_key():
+            return ""
+        return self._store.get_api_key(self._environ)
+
+    def _key_for(self, typed: str) -> str:
+        """Choose the key to use: the variable wins over what was typed.
+
+        Args:
+            typed: The key in the field.
+
+        Returns:
+            The key.
+        """
+        return self._store.api_key_from_env(self._environ) or typed.strip()
+
+    # --- saving --------------------------------------------------------------------------
+
+    @staticmethod
+    def valid_hotkey(text: str) -> bool:
+        """Tell whether a shortcut text is valid.
+
+        Args:
+            text: The shortcut, e.g. `ctrl+alt+space`.
+
+        Returns:
+            `True` if `parse_hotkey` accepts it.
+        """
+        try:
+            parse_hotkey(text)
+        except ValueError:
+            return False
+        return True
+
+    def save(self, new: Settings, api_key: str | None) -> None:
+        """Save the settings and, unless it comes from the variable, the API key.
+
+        The account fields (email, client ID, welcome, host ID) are not taken from `new`:
+        only sign-in and sign-out change them.
+
+        Args:
+            new: The settings from the window.
+            api_key: The typed key; `None` leaves the saved key untouched.
+
+        Raises:
+            ValueError: If the shortcut is invalid.
+            OSError: If the file cannot be written.
+        """
+        parse_hotkey(new.hotkey)
+        saved = self._commit(
+            ai_provider=new.ai_provider,
+            chatgpt_model=new.chatgpt_model,
+            ai_base_url=new.ai_base_url.strip(),
+            ai_model=new.ai_model.strip(),
+            languages=list(new.languages),
+            hotkey=new.hotkey.strip(),
+            start_with_windows=new.start_with_windows,
+        )
+        if api_key is not None and not self.env_api_key():
+            self._store.set_api_key(api_key)
+        if self._on_saved is not None:
+            self._on_saved(saved)
+
+    # --- ChatGPT account -----------------------------------------------------------------
+
+    def signed_in(self) -> bool:
+        """Tell whether there is a ChatGPT sign-in.
+
+        Returns:
+            `True` if the vault has tokens.
+        """
+        return self._store.get_chatgpt() is not None
+
+    def sign_in(self, cancel: threading.Event) -> SignInOutcome:
+        """Run the ChatGPT sign-in in the browser (blocking).
+
+        Reuses the issued client ID, unless ChatGPT rejected it; then it registers again.
+
+        Args:
+            cancel: Set it to stop waiting for the browser.
+
+        Returns:
+            The email and whether to show the welcome notice.
+
+        Raises:
+            ActionError: If the sign-in fails or is cancelled (with the reason).
+        """
+        current = self.settings
+        reset = self._store.registration_reset()
+        try:
+            result = self._sign_in(
+                self._client,
+                self._store,
+                host_id=current.ext_agent_host_id,
+                client_id="" if reset else current.chatgpt_client_id,
+                login_hint=current.chatgpt_email,
+                cancel=cancel,
+            )
+        except chatgpt_auth.AuthError as exc:
+            raise ActionError(str(exc)) from None
+        if reset:
+            self._store.set_registration_reset(False)
+        show_welcome = not current.chatgpt_welcome_shown
+        self._commit(
+            chatgpt_email=result.email,
+            chatgpt_client_id=result.client_id,
+            chatgpt_welcome_shown=True,
+        )
+        return SignInOutcome(email=result.email, show_welcome=show_welcome)
+
+    def sign_out(self) -> None:
+        """Revoke the session and delete the local tokens (blocking)."""
+        self._revoke(self._client, self._store)
+        self._commit(chatgpt_email="")
+
+    def list_models(self) -> list[tuple[str, str]]:
+        """List the ChatGPT models the plan allows (blocking).
+
+        Returns:
+            `(slug, display name)` pairs.
+
+        Raises:
+            ActionError: When signed out or the API fails.
+        """
+        session = chatgpt_auth.Session(self._store, self._client)
+        return ChatGPTProvider("", session, self._client).list_models()
+
+    def test_connection(self, draft: Settings, api_key: str) -> str:
+        """Check the provider chosen in the window, with its unsaved values (blocking).
+
+        Args:
+            draft: The settings as they are in the window.
+            api_key: The typed key.
+
+        Returns:
+            "Connection OK".
+
+        Raises:
+            ActionError: With the reason on any failure.
+        """
+        if draft.ai_provider == "compatible":
+            key = self._key_for(api_key)
+            provider = CompatibleProvider(
+                draft.ai_base_url, draft.ai_model, lambda: key, self._client
+            )
+            return provider.test_connection()
+        return get_provider(draft, self._store, self._client).test_connection()
+
+
+def add_language(languages: list[str], text: str) -> list[str]:
+    """Add a translation language, ignoring blanks and case-insensitive repeats.
+
+    Args:
+        languages: Current languages.
+        text: The typed language.
+
+    Returns:
+        A new list; the same items if `text` is blank or already there.
+    """
+    name = " ".join(text.split())
+    if not name or name.casefold() in {lang.casefold() for lang in languages}:
+        return list(languages)
+    return [*languages, name]

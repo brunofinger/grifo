@@ -475,6 +475,15 @@ above. Empty → `ActionError("Nothing to replace")`.
   Shortcut (validated with `parse_hotkey`), Start with Windows, Test connection (for the
   selected provider), Save, Cancel. Save writes the JSON, the key in the `SecretStore` and
   re-registers the shortcut.
+- `services/settings_service.SettingsService(store, client, path, environ, sign_in_fn,
+  revoke_fn, on_saved)`: `settings`, `save(new, api_key)` (account fields are never taken
+  from the window), `env_api_key()`, `saved_api_key()`, `valid_hotkey()`, and the blocking
+  `sign_in(cancel)`, `sign_out()`, `list_models()`, `test_connection(draft, key)` that the
+  window runs on the worker. `sign_in` turns `AuthError` into `ActionError`, so the UI only
+  knows core types. `on_saved` lets `app.py` re-register the shortcut and apply autostart.
+- When a refresh gets `invalid_client`, the vault remembers `chatgpt_registration_reset`;
+  the next sign-in then registers again with `dynamic_agent_client` instead of reusing the
+  dead client ID, and clears the flag.
 
 ### ui/tray.py, services/ and app.py
 Tray with an icon, tooltip "Grifo — Ctrl+Alt+Space", menu "Open palette", "Settings",

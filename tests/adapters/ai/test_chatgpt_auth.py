@@ -525,6 +525,28 @@ def test_session_expired_clears_tokens(client, fake, store):
     assert store.get_chatgpt() is None
 
 
+def test_bug_invalid_client_is_remembered_for_the_next_sign_in(client, fake, store):
+    # The registration (issued client ID) was revoked: the session ends AND the next
+    # sign-in must start over with dynamic_agent_client. Before the fix, the
+    # `reset_registration` flag was raised but nobody kept it, so the next sign-in
+    # reused the dead client ID and failed forever.
+    store.set_chatgpt(tokens(expires_at=NOW))
+    fake.refresh_response = httpx.Response(401, json={"error": "invalid_client"})
+    with pytest.raises(SessionExpired) as info:
+        Session(store, client, now=lambda: NOW).tokens()
+    assert info.value.reset_registration is True
+    assert store.get_chatgpt() is None
+    assert store.registration_reset() is True
+
+
+def test_session_expired_does_not_reset_the_registration(client, fake, store):
+    store.set_chatgpt(tokens(expires_at=NOW))
+    fake.refresh_response = httpx.Response(400, json={"error": "invalid_grant"})
+    with pytest.raises(SessionExpired):
+        Session(store, client, now=lambda: NOW).tokens()
+    assert store.registration_reset() is False
+
+
 def test_temporary_refresh_error_keeps_tokens(client, fake, store):
     store.set_chatgpt(tokens(expires_at=NOW))
     fake.refresh_response = httpx.Response(503)

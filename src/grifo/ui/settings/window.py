@@ -1,0 +1,470 @@
+"""Settings window: AI provider, ChatGPT account, compatible API, languages and shortcut."""
+
+from __future__ import annotations
+
+import dataclasses
+import logging
+import threading
+from collections.abc import Callable
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from grifo.core.actions import ActionError
+from grifo.services.palette_service import USAGE_URL
+from grifo.services.settings_service import (
+    API_KEY_ENV,
+    Settings,
+    SettingsService,
+    SignInOutcome,
+    add_language,
+)
+from grifo.services.worker import run_in_background
+from grifo.ui.settings.welcome import ChatGPTWelcome
+
+log = logging.getLogger(__name__)
+
+PROVIDERS = (("chatgpt", "ChatGPT (uses your plan)"), ("compatible", "OpenAI-compatible API"))
+WAITING = "Waiting for sign-in in the browser…"
+ENV_KEY_TEXT = f"Using the {API_KEY_ENV} environment variable"
+API_HELP = "Any OpenAI-compatible API, e.g. https://api.openai.com/v1 or http://localhost:11434/v1"
+
+
+def _message(exc: Exception) -> str:
+    """Turn a failure into the text shown to the user.
+
+    Args:
+        exc: The exception.
+
+    Returns:
+        Its message, or a generic text for unexpected errors (logged by type only).
+    """
+    if isinstance(exc, ActionError):
+        return str(exc)
+    log.error("Settings operation failed: %s", type(exc).__name__)
+    return "Something went wrong. Try again."
+
+
+class SettingsWindow(QWidget):
+    """The control panel. Every account and network operation runs on the worker.
+
+    Attributes:
+        welcome: The welcome notice, while it is open (for tests).
+    """
+
+    def __init__(self, service: SettingsService, open_url: Callable[[str], None]):
+        """Build the window from the current settings.
+
+        Args:
+            service: Settings service.
+            open_url: Opens an address in the browser.
+        """
+        super().__init__()
+        self.setWindowTitle("Grifo — Settings")
+        self._service = service
+        self._open_url = open_url
+        self._cancel: threading.Event | None = None
+        self.welcome: ChatGPTWelcome | None = None
+        current = service.settings
+        self._languages = list(current.languages)
+        self._saved_model = current.chatgpt_model
+
+        self.provider = QComboBox()
+        for key, label in PROVIDERS:
+            self.provider.addItem(label, key)
+        self.provider.setCurrentIndex(0 if current.ai_provider == "chatgpt" else 1)
+        self.provider.currentIndexChanged.connect(self._show_provider)
+
+        self.chatgpt_box = self._build_chatgpt()
+        self.compatible_box = self._build_compatible(current)
+        common = self._build_common(current)
+
+        self.test_button = QPushButton("Test connection")
+        self.test_button.clicked.connect(self._test)
+        self.test_status = QLabel(objectName="testStatus")
+        self.test_status.setWordWrap(True)
+        self.save_button = QPushButton("Save")
+        self.save_button.setDefault(True)
+        self.save_button.clicked.connect(self._save)
+        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button.clicked.connect(self.close)
+        self.save_error = QLabel(objectName="saveError")
+        self.save_error.hide()
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.test_button)
+        bottom.addWidget(self.test_status, 1)
+        bottom.addWidget(self.save_button)
+        bottom.addWidget(self.cancel_button)
+
+        provider_row = QFormLayout()
+        provider_row.addRow("AI provider", self.provider)
+        layout = QVBoxLayout(self)
+        layout.addLayout(provider_row)
+        layout.addWidget(self.chatgpt_box)
+        layout.addWidget(self.compatible_box)
+        layout.addWidget(common)
+        layout.addWidget(self.save_error)
+        layout.addLayout(bottom)
+        self.setMinimumWidth(520)
+
+        self._show_provider()
+        self._show_account(service.signed_in(), current.chatgpt_email)
+        if service.signed_in():
+            self._load_models()
+
+    # --- building --------------------------------------------------------------------------
+
+    def _build_chatgpt(self) -> QGroupBox:
+        """Build the ChatGPT account section (signed-out and signed-in pages).
+
+        Returns:
+            The section.
+        """
+        box = QGroupBox("ChatGPT")
+        self.continue_button = QPushButton("Continue with ChatGPT")
+        self.continue_button.clicked.connect(self._start_sign_in)
+        self.waiting = QLabel(WAITING)
+        self.cancel_sign_in = QPushButton("Cancel")
+        self.cancel_sign_in.clicked.connect(self._cancel_sign_in)
+        self.sign_in_error = QLabel(objectName="signInError")
+        self.sign_in_error.setWordWrap(True)
+        signed_out = QWidget()
+        out_layout = QVBoxLayout(signed_out)
+        out_layout.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        row.addWidget(self.continue_button)
+        row.addWidget(self.waiting)
+        row.addWidget(self.cancel_sign_in)
+        row.addStretch(1)
+        out_layout.addLayout(row)
+        out_layout.addWidget(self.sign_in_error)
+
+        self.signed_in_label = QLabel()
+        self.model = QComboBox()
+        self.model.setMinimumWidth(200)
+        self.refresh_button = QPushButton("Refresh")
+        self.refresh_button.clicked.connect(self._load_models)
+        self.models_error = QLabel(objectName="modelsError")
+        self.models_error.setWordWrap(True)
+        self.usage_button = QPushButton("Manage usage", objectName="usageLink")
+        self.usage_button.setFlat(True)
+        self.usage_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.usage_button.setStyleSheet(
+            "border: none; color: palette(link); text-decoration: underline; padding: 0 6px;"
+        )
+        self.usage_button.clicked.connect(lambda: self._open_url(USAGE_URL))
+        self.sign_out_button = QPushButton("Sign out")
+        self.sign_out_button.clicked.connect(self._sign_out)
+        signed_in = QWidget()
+        in_layout = QFormLayout(signed_in)
+        in_layout.setContentsMargins(0, 0, 0, 0)
+        account = QHBoxLayout()
+        account.addWidget(self.signed_in_label, 1)
+        account.addWidget(self.usage_button)
+        account.addWidget(self.sign_out_button)
+        models = QHBoxLayout()
+        models.addWidget(self.model, 1)
+        models.addWidget(self.refresh_button)
+        in_layout.addRow(account)
+        in_layout.addRow("Model", models)
+        in_layout.addRow(self.models_error)
+
+        self.account_pages = QStackedWidget()
+        self.account_pages.addWidget(signed_out)
+        self.account_pages.addWidget(signed_in)
+        QVBoxLayout(box).addWidget(self.account_pages)
+        return box
+
+    def _build_compatible(self, current: Settings) -> QGroupBox:
+        """Build the OpenAI-compatible API section.
+
+        Args:
+            current: Current settings.
+
+        Returns:
+            The section.
+        """
+        box = QGroupBox("OpenAI-compatible API")
+        self.base_url = QLineEdit(current.ai_base_url)
+        self.base_url.setToolTip(API_HELP)
+        self.base_url.setPlaceholderText("https://api.openai.com/v1")
+        self.ai_model = QLineEdit(current.ai_model)
+        self.api_key = QLineEdit()
+        self.api_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.show_key = QPushButton("Show")
+        self.show_key.setCheckable(True)
+        self.show_key.toggled.connect(self._toggle_key)
+        if self._service.env_api_key():
+            self.api_key.setEnabled(False)
+            self.api_key.setPlaceholderText(ENV_KEY_TEXT)
+            self.show_key.setEnabled(False)
+        else:
+            self.api_key.setText(self._service.saved_api_key())
+        key_row = QHBoxLayout()
+        key_row.addWidget(self.api_key, 1)
+        key_row.addWidget(self.show_key)
+        help_text = QLabel(API_HELP, objectName="apiHelp")
+        help_text.setWordWrap(True)
+        form = QFormLayout(box)
+        form.addRow("API address", self.base_url)
+        form.addRow("", help_text)
+        form.addRow("Model", self.ai_model)
+        form.addRow("API key", key_row)
+        return box
+
+    def _build_common(self, current: Settings) -> QGroupBox:
+        """Build the languages, shortcut and start-up section.
+
+        Args:
+            current: Current settings.
+
+        Returns:
+            The section.
+        """
+        box = QGroupBox("General")
+        self.languages = QListWidget()
+        self.languages.setMaximumHeight(110)
+        self.languages.addItems(self._languages)
+        self.new_language = QLineEdit(placeholderText="Add a language, e.g. French")
+        self.new_language.returnPressed.connect(self._add_language)
+        self.add_language_button = QPushButton("Add")
+        self.add_language_button.clicked.connect(self._add_language)
+        self.remove_language_button = QPushButton("Remove")
+        self.remove_language_button.clicked.connect(self._remove_language)
+        add_row = QHBoxLayout()
+        add_row.addWidget(self.new_language, 1)
+        add_row.addWidget(self.add_language_button)
+        add_row.addWidget(self.remove_language_button)
+        self.hotkey = QLineEdit(current.hotkey)
+        self.hotkey.textChanged.connect(self._check_hotkey)
+        self.hotkey_error = QLabel("Invalid shortcut", objectName="hotkeyError")
+        self.hotkey_error.setStyleSheet("color: #c62828;")
+        self.hotkey_error.hide()
+        hotkey_row = QHBoxLayout()
+        hotkey_row.addWidget(self.hotkey, 1)
+        hotkey_row.addWidget(self.hotkey_error)
+        self.start_with_windows = QCheckBox("Start with Windows")
+        self.start_with_windows.setChecked(current.start_with_windows)
+        form = QFormLayout(box)
+        form.addRow("Translation languages", self.languages)
+        form.addRow("", add_row)
+        form.addRow("Shortcut", hotkey_row)
+        form.addRow("", self.start_with_windows)
+        return box
+
+    # --- state -----------------------------------------------------------------------------
+
+    def provider_key(self) -> str:
+        """Return the provider chosen in the combo box.
+
+        Returns:
+            `chatgpt` or `compatible`.
+        """
+        return self.provider.currentData()
+
+    def _show_provider(self) -> None:
+        """Show only the section of the chosen provider."""
+        chatgpt = self.provider_key() == "chatgpt"
+        self.chatgpt_box.setVisible(chatgpt)
+        self.compatible_box.setVisible(not chatgpt)
+        self.test_status.clear()
+
+    def _show_account(self, signed_in: bool, email: str = "") -> None:
+        """Switch the ChatGPT section between signed in and signed out.
+
+        Args:
+            signed_in: Whether there is a sign-in.
+            email: The account email.
+        """
+        self.account_pages.setCurrentIndex(1 if signed_in else 0)
+        self.signed_in_label.setText(f"Signed in as {email}" if email else "Signed in")
+        self._set_waiting(False)
+
+    def _set_waiting(self, waiting: bool) -> None:
+        """Show or hide the "waiting for the browser" state.
+
+        Args:
+            waiting: Whether a sign-in is in progress.
+        """
+        self.continue_button.setVisible(not waiting)
+        self.waiting.setVisible(waiting)
+        self.cancel_sign_in.setVisible(waiting)
+
+    def _toggle_key(self, shown: bool) -> None:
+        """Show or hide the API key.
+
+        Args:
+            shown: Whether to show it as plain text.
+        """
+        mode = QLineEdit.EchoMode.Normal if shown else QLineEdit.EchoMode.Password
+        self.api_key.setEchoMode(mode)
+        self.show_key.setText("Hide" if shown else "Show")
+
+    def _check_hotkey(self) -> None:
+        """Disable Save and show "Invalid shortcut" while the shortcut is invalid."""
+        valid = self._service.valid_hotkey(self.hotkey.text())
+        self.hotkey_error.setVisible(not valid)
+        self.save_button.setEnabled(valid)
+
+    def _add_language(self) -> None:
+        """Add the typed language (blanks and repeats are ignored)."""
+        self._languages = add_language(self._languages, self.new_language.text())
+        self.languages.clear()
+        self.languages.addItems(self._languages)
+        self.new_language.clear()
+
+    def _remove_language(self) -> None:
+        """Remove the selected language."""
+        row = self.languages.currentRow()
+        if row >= 0:
+            del self._languages[row]
+            self.languages.takeItem(row)
+
+    def draft(self) -> Settings:
+        """Build the settings as they are in the window (not saved).
+
+        Returns:
+            The settings.
+        """
+        return dataclasses.replace(
+            self._service.settings,
+            ai_provider=self.provider_key(),
+            chatgpt_model=self.model.currentData() or self._saved_model,
+            ai_base_url=self.base_url.text(),
+            ai_model=self.ai_model.text(),
+            languages=list(self._languages),
+            hotkey=self.hotkey.text(),
+            start_with_windows=self.start_with_windows.isChecked(),
+        )
+
+    # --- actions -------------------------------------------------------------------------
+
+    def _start_sign_in(self) -> None:
+        """Start the ChatGPT sign-in on the worker."""
+        self._cancel = threading.Event()
+        self.sign_in_error.clear()
+        self._set_waiting(True)
+        run_in_background(
+            self._service.sign_in,
+            self._cancel,
+            on_done=self._signed_in,
+            on_error=self._sign_in_failed,
+        )
+
+    def _cancel_sign_in(self) -> None:
+        """Stop waiting for the browser."""
+        if self._cancel is not None:
+            self._cancel.set()
+
+    def _signed_in(self, outcome: SignInOutcome) -> None:
+        """Show the account, load the models and, the first time, the welcome notice.
+
+        Args:
+            outcome: The sign-in outcome.
+        """
+        self._show_account(True, outcome.email)
+        self._load_models()
+        if outcome.show_welcome:
+            self.welcome = ChatGPTWelcome(self._open_url, self)
+            self.welcome.finished.connect(lambda _: setattr(self, "welcome", None))
+            self.welcome.open()
+
+    def _sign_in_failed(self, exc: Exception) -> None:
+        """Go back to signed out and say why.
+
+        Args:
+            exc: The failure.
+        """
+        self._set_waiting(False)
+        self.sign_in_error.setText(_message(exc))
+
+    def _sign_out(self) -> None:
+        """Sign out on the worker."""
+        self.sign_out_button.setEnabled(False)
+        run_in_background(
+            self._service.sign_out,
+            on_done=lambda _: self._signed_out(),
+            on_error=lambda exc: self._signed_out(),
+        )
+
+    def _signed_out(self) -> None:
+        """Show the signed-out state."""
+        self.sign_out_button.setEnabled(True)
+        self.model.clear()
+        self._show_account(False)
+
+    def _load_models(self) -> None:
+        """Fetch the model list on the worker."""
+        self.refresh_button.setEnabled(False)
+        self.models_error.clear()
+        run_in_background(
+            self._service.list_models, on_done=self._fill_models, on_error=self._models_failed
+        )
+
+    def _fill_models(self, models: list[tuple[str, str]]) -> None:
+        """Fill the model list, keeping the saved model selected when it is still there.
+
+        Args:
+            models: `(slug, display name)` pairs.
+        """
+        self.refresh_button.setEnabled(True)
+        wanted = self.model.currentData() or self._saved_model
+        self.model.clear()
+        for slug, name in models:
+            self.model.addItem(name, slug)
+        index = self.model.findData(wanted)
+        self.model.setCurrentIndex(index if index >= 0 else 0)
+
+    def _models_failed(self, exc: Exception) -> None:
+        """Say why the model list could not be loaded.
+
+        Args:
+            exc: The failure.
+        """
+        self.refresh_button.setEnabled(True)
+        self.models_error.setText(_message(exc))
+
+    def _test(self) -> None:
+        """Test the chosen provider with the values in the window, on the worker."""
+        self.test_button.setEnabled(False)
+        self.test_status.setText("Testing…")
+        run_in_background(
+            self._service.test_connection,
+            self.draft(),
+            self.api_key.text(),
+            on_done=self._tested,
+            on_error=lambda exc: self._tested(_message(exc)),
+        )
+
+    def _tested(self, message: str) -> None:
+        """Show the test result.
+
+        Args:
+            message: "Connection OK" or the reason it failed.
+        """
+        self.test_button.setEnabled(True)
+        self.test_status.setText(message)
+
+    def _save(self) -> None:
+        """Save and close; on failure, say why and stay open."""
+        key = None if self._service.env_api_key() else self.api_key.text()
+        try:
+            self._service.save(self.draft(), key)
+        except (OSError, ValueError) as exc:
+            self.save_error.setText(f"Could not save: {exc}")
+            self.save_error.show()
+            return
+        self.close()

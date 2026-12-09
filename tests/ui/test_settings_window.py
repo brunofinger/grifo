@@ -1,0 +1,406 @@
+import threading
+
+import httpx
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QLabel, QLineEdit
+
+from grifo.adapters.ai.chatgpt_auth import AuthError, SignInResult
+from grifo.adapters.storage import config
+from grifo.adapters.storage.config import Settings
+from grifo.adapters.storage.vault import ChatGPTTokens, PlainCipher, SecretStore
+from grifo.services.settings_service import SettingsService
+from grifo.ui.settings.welcome import BODY, TITLE, ChatGPTWelcome
+from grifo.ui.settings.window import ENV_KEY_TEXT, WAITING, SettingsWindow
+
+MODELS = [
+    {"slug": "gpt-5", "display_name": "GPT-5", "visibility": "list"},
+    {"slug": "gpt-5-mini", "display_name": "GPT-5 mini", "visibility": "list"},
+]
+
+
+def tokens(client_id="oaiapp_1"):
+    return ChatGPTTokens(client_id, "acc", "ref", "id", 9e12, "s")
+
+
+class FakeAuth:
+    def __init__(self):
+        self.email = "a@b.c"
+        self.wait_for_cancel = False
+        self.calls, self.revoked = [], 0
+
+    def sign_in(self, client, store, *, cancel, **kwargs):
+        self.calls.append(kwargs)
+        if self.wait_for_cancel:
+            assert cancel.wait(5)
+            raise AuthError("Sign-in cancelled.")
+        store.set_chatgpt(tokens())
+        return SignInResult(tokens(), self.email, "oaiapp_1")
+
+    def revoke(self, client, store):
+        self.revoked += 1
+        store.set_chatgpt(None)
+
+
+class FakeApi:
+    def __init__(self):
+        self.models_status = 200
+        self.chat_answer = "OK"
+        self.gate = None
+
+    def __call__(self, request):
+        if self.gate is not None:
+            self.gate.wait(5)
+        if request.url.path == "/v1/models":
+            return httpx.Response(self.models_status, json={"models": MODELS})
+        if request.url.path.endswith("/chat/completions"):
+            if self.chat_answer is None:
+                return httpx.Response(401, json={"error": {"message": "bad key"}})
+            return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+        return httpx.Response(404)
+
+
+@pytest.fixture
+def store(tmp_path):
+    return SecretStore(tmp_path / "vault.bin", PlainCipher())
+
+
+@pytest.fixture
+def path(tmp_path):
+    return tmp_path / "settings.json"
+
+
+@pytest.fixture
+def auth():
+    return FakeAuth()
+
+
+@pytest.fixture
+def fake_api():
+    return FakeApi()
+
+
+@pytest.fixture
+def urls():
+    return []
+
+
+@pytest.fixture
+def make(qtbot, store, path, auth, fake_api, urls):
+    def _make(environ=None, settings=None):
+        if settings is not None:
+            config.save(settings, path)
+        service = SettingsService(
+            store,
+            httpx.Client(transport=httpx.MockTransport(fake_api)),
+            path,
+            environ=environ or {},
+            sign_in_fn=auth.sign_in,
+            revoke_fn=auth.revoke,
+        )
+        w = SettingsWindow(service, urls.append)
+        qtbot.addWidget(w)
+        w.show()
+        return w
+
+    return _make
+
+
+def sign_in(w, qtbot):
+    qtbot.mouseClick(w.continue_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: w.account_pages.currentIndex() == 1)
+    qtbot.waitUntil(lambda: w.model.count() > 0)
+
+
+def test_provider_switch_shows_one_section(make):
+    w = make()
+    assert w.provider.currentText() == "ChatGPT (uses your plan)"
+    assert w.chatgpt_box.isVisible() and not w.compatible_box.isVisible()
+    w.provider.setCurrentIndex(1)
+    assert w.provider.currentText() == "OpenAI-compatible API"
+    assert w.compatible_box.isVisible() and not w.chatgpt_box.isVisible()
+    for widget in (w.base_url, w.ai_model, w.api_key):
+        assert widget.isVisible()
+    w.provider.setCurrentIndex(0)
+    assert w.chatgpt_box.isVisible() and not w.compatible_box.isVisible()
+
+
+def test_opens_on_the_saved_provider(make):
+    w = make(settings=Settings(ai_provider="compatible", ai_model="llama3"))
+    assert w.provider_key() == "compatible" and w.ai_model.text() == "llama3"
+
+
+def test_signed_out_shows_continue_with_chatgpt(make):
+    w = make()
+    assert w.account_pages.currentIndex() == 0
+    assert w.continue_button.isVisible()
+    assert w.continue_button.text() == "Continue with ChatGPT"
+    assert not w.waiting.isVisible() and not w.cancel_sign_in.isVisible()
+
+
+def test_sign_in_waits_and_cancel_interrupts(make, qtbot, auth):
+    auth.wait_for_cancel = True
+    w = make()
+    qtbot.mouseClick(w.continue_button, Qt.MouseButton.LeftButton)
+    assert w.waiting.isVisible() and w.waiting.text() == WAITING
+    assert w.cancel_sign_in.isVisible() and not w.continue_button.isVisible()
+    qtbot.mouseClick(w.cancel_sign_in, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: w.continue_button.isVisible())
+    assert w.sign_in_error.text() == "Sign-in cancelled."
+    assert w.account_pages.currentIndex() == 0
+
+
+def test_cancel_without_sign_in_is_harmless(make):
+    w = make()
+    w._cancel_sign_in()
+    assert w.account_pages.currentIndex() == 0
+
+
+def test_sign_in_ok_shows_account_and_models(make, qtbot):
+    w = make()
+    sign_in(w, qtbot)
+    assert w.signed_in_label.text() == "Signed in as a@b.c"
+    assert [w.model.itemText(i) for i in range(w.model.count())] == ["GPT-5", "GPT-5 mini"]
+    assert w.usage_button.isVisible() and w.sign_out_button.isVisible()
+
+
+def test_usage_link_opens_usage_page(make, qtbot, urls):
+    w = make()
+    sign_in(w, qtbot)
+    w.welcome.accept()
+    qtbot.mouseClick(w.usage_button, Qt.MouseButton.LeftButton)
+    assert urls == ["https://chatgpt.com/settings/usage"]
+
+
+def test_signed_in_without_email(make, qtbot, auth):
+    auth.email = ""
+    w = make()
+    sign_in(w, qtbot)
+    assert w.signed_in_label.text() == "Signed in"
+
+
+def test_welcome_once_only(make, qtbot, path):
+    w = make()
+    sign_in(w, qtbot)
+    assert isinstance(w.welcome, ChatGPTWelcome)
+    assert w.welcome.windowTitle() == TITLE
+    qtbot.mouseClick(w.welcome.got_it, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: w.welcome is None)
+    assert config.load(path).chatgpt_welcome_shown is True
+    qtbot.mouseClick(w.sign_out_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: w.account_pages.currentIndex() == 0)
+    sign_in(w, qtbot)
+    assert w.welcome is None
+
+
+def test_welcome_text_and_manage_usage(qtbot, urls):
+    dialog = ChatGPTWelcome(urls.append)
+    qtbot.addWidget(dialog)
+    assert dialog.got_it.text() == "Got it" and dialog.manage_usage.text() == "Manage usage"
+    labels = [label.text() for label in dialog.findChildren(QLabel)]
+    assert TITLE in labels and BODY in labels
+    dialog.open()
+    qtbot.mouseClick(dialog.manage_usage, Qt.MouseButton.LeftButton)
+    assert urls == ["https://chatgpt.com/settings/usage"]
+    assert not dialog.isVisible()
+
+
+def test_sign_out_revokes_and_returns_to_signed_out(make, qtbot, auth):
+    w = make()
+    sign_in(w, qtbot)
+    qtbot.mouseClick(w.sign_out_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: w.account_pages.currentIndex() == 0)
+    assert auth.revoked == 1
+    assert w.model.count() == 0 and w.sign_out_button.isEnabled()
+
+
+def test_sign_out_failure_still_shows_signed_out(make, qtbot, auth):
+    w = make()
+    sign_in(w, qtbot)
+
+    def boom(client, store):
+        raise OSError("disk")
+
+    w._service._revoke = boom
+    qtbot.mouseClick(w.sign_out_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: w.account_pages.currentIndex() == 0)
+
+
+def test_opens_signed_in_and_keeps_saved_model(make, qtbot, store):
+    store.set_chatgpt(tokens())
+    w = make(settings=Settings(chatgpt_email="a@b.c", chatgpt_model="gpt-5-mini"))
+    assert w.account_pages.currentIndex() == 1
+    qtbot.waitUntil(lambda: w.model.count() == 2)
+    assert w.model.currentData() == "gpt-5-mini"
+    assert w.draft().chatgpt_model == "gpt-5-mini"
+
+
+def test_refresh_keeps_current_choice(make, qtbot, store):
+    store.set_chatgpt(tokens())
+    w = make()
+    qtbot.waitUntil(lambda: w.model.count() == 2)
+    w.model.setCurrentIndex(1)
+    qtbot.mouseClick(w.refresh_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: w.refresh_button.isEnabled())
+    assert w.model.currentData() == "gpt-5-mini"
+
+
+def test_saved_model_missing_selects_first(make, qtbot, store):
+    store.set_chatgpt(tokens())
+    w = make(settings=Settings(chatgpt_model="gone"))
+    qtbot.waitUntil(lambda: w.model.count() == 2)
+    assert w.model.currentData() == "gpt-5"
+
+
+def test_model_list_error_is_shown(make, qtbot, store, fake_api):
+    store.set_chatgpt(tokens())
+    fake_api.models_status = 500
+    w = make()
+    qtbot.waitUntil(lambda: w.models_error.text() != "")
+    assert "500" in w.models_error.text()
+    assert w.refresh_button.isEnabled()
+
+
+def test_unexpected_error_is_generic(make, qtbot, store, caplog):
+    store.set_chatgpt(tokens())
+    w = make()
+    qtbot.waitUntil(lambda: w.model.count() == 2)
+
+    def boom():
+        raise RuntimeError("token=SECRET")
+
+    w._service.list_models = boom
+    qtbot.mouseClick(w.refresh_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: w.models_error.text() != "")
+    assert w.models_error.text() == "Something went wrong. Try again."
+    assert "SECRET" not in caplog.text and "RuntimeError" in caplog.text
+
+
+def test_api_key_is_a_password_with_show(make, qtbot, store):
+    store.set_api_key("saved-key")
+    w = make(settings=Settings(ai_provider="compatible"))
+    assert w.api_key.echoMode() == QLineEdit.EchoMode.Password
+    assert w.api_key.text() == "saved-key"
+    qtbot.mouseClick(w.show_key, Qt.MouseButton.LeftButton)
+    assert w.api_key.echoMode() == QLineEdit.EchoMode.Normal and w.show_key.text() == "Hide"
+    qtbot.mouseClick(w.show_key, Qt.MouseButton.LeftButton)
+    assert w.api_key.echoMode() == QLineEdit.EchoMode.Password and w.show_key.text() == "Show"
+
+
+def test_env_key_disables_field_and_save_does_not_store(make, qtbot, store):
+    store.set_api_key("old")
+    w = make(environ={"GRIFO_AI_API_KEY": "env-key"}, settings=Settings(ai_provider="compatible"))
+    assert not w.api_key.isEnabled() and not w.show_key.isEnabled()
+    assert w.api_key.placeholderText() == ENV_KEY_TEXT
+    assert w.api_key.text() == ""
+    qtbot.mouseClick(w.save_button, Qt.MouseButton.LeftButton)
+    assert store.get_api_key({}) == "old"
+
+
+def test_languages_add_and_remove(make, qtbot):
+    w = make(settings=Settings(languages=["English"]))
+
+    def items():
+        return [w.languages.item(i).text() for i in range(w.languages.count())]
+
+    qtbot.keyClicks(w.new_language, " French ")
+    qtbot.mouseClick(w.add_language_button, Qt.MouseButton.LeftButton)
+    assert items() == ["English", "French"] and w.new_language.text() == ""
+    qtbot.keyClicks(w.new_language, "english")
+    qtbot.keyClick(w.new_language, Qt.Key.Key_Return)
+    assert items() == ["English", "French"]
+    qtbot.mouseClick(w.add_language_button, Qt.MouseButton.LeftButton)  # empty
+    assert items() == ["English", "French"]
+    w.languages.setCurrentRow(0)
+    qtbot.mouseClick(w.remove_language_button, Qt.MouseButton.LeftButton)
+    assert items() == ["French"] and w.draft().languages == ["French"]
+
+
+def test_remove_without_selection_does_nothing(make, qtbot):
+    w = make(settings=Settings(languages=["English"]))
+    w.languages.setCurrentRow(-1)
+    qtbot.mouseClick(w.remove_language_button, Qt.MouseButton.LeftButton)
+    assert w.languages.count() == 1
+
+
+def test_invalid_shortcut_disables_save(make, qtbot):
+    w = make()
+    w.hotkey.setText("ctrl+")
+    assert not w.save_button.isEnabled()
+    assert w.hotkey_error.isVisible() and w.hotkey_error.text() == "Invalid shortcut"
+    w.hotkey.setText("ctrl+shift+g")
+    assert w.save_button.isEnabled() and not w.hotkey_error.isVisible()
+
+
+def test_test_connection_compatible(make, qtbot, fake_api):
+    fake_api.gate = threading.Event()
+    w = make(settings=Settings(ai_provider="compatible"))
+    w.base_url.setText("http://localhost:11434/v1")
+    w.ai_model.setText("llama3")
+    qtbot.mouseClick(w.test_button, Qt.MouseButton.LeftButton)
+    assert w.test_status.text() == "Testing…" and not w.test_button.isEnabled()
+    fake_api.gate.set()
+    qtbot.waitUntil(lambda: w.test_status.text() == "Connection OK")
+    assert w.test_button.isEnabled()
+
+
+def test_test_connection_error(make, qtbot, fake_api):
+    fake_api.chat_answer = None
+    w = make(settings=Settings(ai_provider="compatible"))
+    w.base_url.setText("http://x/v1")
+    w.ai_model.setText("m")
+    qtbot.mouseClick(w.test_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: w.test_status.text() not in ("", "Testing…"))
+    assert w.test_status.text() == "The AI returned error 401: bad key"
+
+
+def test_test_connection_chatgpt_signed_out(make, qtbot):
+    w = make()
+    qtbot.mouseClick(w.test_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: w.test_status.text() not in ("", "Testing…"))
+    assert w.test_status.text() == "Sign in with ChatGPT in Settings"
+
+
+def test_save_calls_save_with_new_values(make, qtbot, path, store):
+    w = make()
+    calls = []
+    original = w._service.save
+    w._service.save = lambda new, key: (calls.append((new, key)), original(new, key))
+    w.provider.setCurrentIndex(1)
+    w.base_url.setText("http://localhost:11434/v1")
+    w.ai_model.setText("llama3")
+    w.api_key.setText("typed")
+    w.hotkey.setText("ctrl+shift+g")
+    w.start_with_windows.setChecked(True)
+    qtbot.mouseClick(w.save_button, Qt.MouseButton.LeftButton)
+    new, key = calls[0]
+    assert key == "typed"
+    assert (new.ai_provider, new.ai_base_url, new.ai_model) == (
+        "compatible",
+        "http://localhost:11434/v1",
+        "llama3",
+    )
+    assert new.hotkey == "ctrl+shift+g" and new.start_with_windows is True
+    assert config.load(path).ai_model == "llama3"
+    assert store.get_api_key({}) == "typed"
+    assert not w.isVisible()
+
+
+def test_save_failure_stays_open(make, qtbot):
+    w = make()
+
+    def fail(new, key):
+        raise OSError("read-only disk")
+
+    w._service.save = fail
+    qtbot.mouseClick(w.save_button, Qt.MouseButton.LeftButton)
+    assert w.isVisible() and w.save_error.isVisible()
+    assert w.save_error.text() == "Could not save: read-only disk"
+
+
+def test_cancel_closes_without_saving(make, qtbot, path):
+    w = make()
+    w.ai_model.setText("changed")
+    qtbot.mouseClick(w.cancel_button, Qt.MouseButton.LeftButton)
+    assert not w.isVisible()
+    assert config.load(path).ai_model == ""

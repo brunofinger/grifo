@@ -700,12 +700,16 @@ class Session:
             The renewed tokens.
 
         Raises:
-            SessionExpired: If the session is over (the tokens are deleted from the vault).
+            SessionExpired: If the session is over (the tokens are deleted from the vault;
+                if the registration was rejected too, the vault remembers it so the next
+                sign-in registers again).
         """
         try:
             fresh = refresh(self._client, tokens, self._now)
-        except SessionExpired:
+        except SessionExpired as exc:
             self._store.set_chatgpt(None)
+            if exc.reset_registration:
+                self._store.set_registration_reset(True)
             raise
         self._store.set_chatgpt(fresh)
         return fresh
