@@ -10,6 +10,39 @@ in tests. Always run `uv run pytest`, `uv run ruff check .` and
 Delivery (see `plan.md`): **PR 1 Speed and models** T1–T4, T10 (T9 dropped) · **PR 2 Ask AI and placeholders**
 T5–T8 · **PR 3 Ask box and docs** T11–T12.
 
+## Status (handoff, 2026-12-10)
+
+- **PR 1** (T1–T4, T10) is merged into `master`:
+  [brunofinger/grifo#1](https://github.com/brunofinger/grifo/pull/1).
+- **PR 2** is in progress on the local branch `ask-faster-ask`, which has not been pushed
+  yet. T5 (`ada6ff3`), T6 (`1d9cad1`) and T7 (`df26758`) are committed.
+- **Next: T8**, the in-memory last result. Then push `ask-faster-ask` and open PR 2
+  (T5–T8). After that, PR 3: T11 (the {ask} box for shortcut runs), then T12.
+
+Workflow the user wants:
+- One task at a time: implement it, stage it, and let the user review before
+  committing.
+- Commit, push, open a PR or merge only when the user asks.
+- Install every testable version on Windows; see "Delivering a testable version" in
+  `CLAUDE.md`.
+- Start the Claude session in the repo folder (`~/projects/grifo`), so the app can track
+  the PR. There is no CI, so the local checks are the only checks.
+
+Things learned along the way:
+- An action's own shortcut still runs `{ask}` actions with an empty answer until T11.
+- Testing end to end in `tests/test_app.py`:
+  - set `grifo.palette_service._factory` to return a fake provider (see
+    `RecordingProvider`); the fake needs `check_ready()`.
+  - pick a row by key (`palette.visible_keys().index(key)`): built-in actions also match
+    words like "rewrite". `QTest.keyClicks(None, …)` aborts Qt and crashes the whole run.
+- Under offscreen Qt, `hasFocus()` is unreliable in the full run; use
+  `window.focusWidget() is field`.
+- `busy_bar.py` lines 161–164 randomly miss coverage in about 1 run in 4. This is known
+  and does not fail the build.
+- The Plane project GRF from the abandoned autodev setup still exists. Delete it only if
+  the user asks.
+- Leave the untracked `bruno-finger-infos.json` alone.
+
 ## T1 — Request, CallOptions and placeholders in the core (`core/request.py, core/actions.py, core/prompts.py, core/executor.py, core/ports.py`)  ·  [x]
 Depends on: —
 
