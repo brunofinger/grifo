@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Protocol
 
 import httpx
-from PySide6.QtCore import QObject, QUrl, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QApplication
 
@@ -209,6 +209,7 @@ class GrifoApp(QObject):
         )
         self.palette: PaletteWindow | None = None
         self.settings_window: SettingsWindow | None = None
+        self._closed = False
         self.tray = Tray(
             self.settings.settings.hotkey,
             on_open=self.open_palette_from_tray,
@@ -293,6 +294,7 @@ class GrifoApp(QObject):
         """
         if self.palette is not None:
             self.palette.close()
+            self.palette.deleteLater()
         service = self.palette_service
         self.palette = PaletteWindow(
             actions=service.actions(),
@@ -315,6 +317,8 @@ class GrifoApp(QObject):
             The settings window.
         """
         if self.settings_window is None or not self.settings_window.isVisible():
+            if self.settings_window is not None:
+                self.settings_window.deleteLater()
             self.settings_window = SettingsWindow(
                 self.settings,
                 self._open_url,
@@ -325,11 +329,30 @@ class GrifoApp(QObject):
         self.settings_window.activateWindow()
         return self.settings_window
 
+    def close_windows(self) -> None:
+        """Close and delete the palette, the settings window and the tray icon.
+
+        Qt widgets must be destroyed while the `QApplication` still exists: left to the
+        interpreter's exit, they are destroyed after it and Grifo crashes on the way out.
+        Safe to call more than once. Deletion happens at once when called outside the
+        event loop, otherwise as soon as control returns to it.
+        """
+        for window in (self.palette, self.settings_window):
+            if window is not None:
+                window.close()
+                window.deleteLater()
+        self.palette = None
+        self.settings_window = None
+        if not self._closed:
+            self._closed = True
+            self.tray.dispose()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
     def quit(self) -> None:
-        """Unregister the shortcut, hide the tray and leave the event loop."""
+        """Unregister the shortcut, delete the windows and tray, and leave the event loop."""
         if self._listener is not None:
             self._listener.stop()
-        self.tray.hide()
+        self.close_windows()
         self._quit_app()
 
 
@@ -401,7 +424,10 @@ def run_demo(text: str) -> int:
     with httpx.Client() as client:
         grifo = GrifoApp(SecretStore(), client)
         grifo.open_palette(text)
-        return _exec(app)
+        try:
+            return _exec(app)
+        finally:
+            grifo.close_windows()
 
 
 def run_windows(parts: WindowsParts | None = None) -> int:
@@ -437,6 +463,7 @@ def run_windows(parts: WindowsParts | None = None) -> int:
         try:
             return _exec(app)
         finally:
+            grifo.close_windows()
             guard.release()
 
 

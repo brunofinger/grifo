@@ -258,6 +258,8 @@ class PaletteWindow(QWidget):
         self._open_settings = open_settings
         self._busy = False
         self.result_view: ResultView | None = None
+        self._dropped_view: ResultView | None = None
+        self._result_title = ""
 
         self.search = QLineEdit(placeholderText="Search actions…")
         self.search.installEventFilter(self)
@@ -265,8 +267,8 @@ class PaletteWindow(QWidget):
         self.strip = QLabel(strip_text(text), objectName="strip")
         self.list = QListWidget(objectName="actions")
         self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.list.itemActivated.connect(lambda item: self._activate(item))
-        self.list.itemDoubleClicked.connect(lambda item: self._activate(item))
+        self.list.itemActivated.connect(self._activate)
+        self.list.itemDoubleClicked.connect(self._activate)
         self.list.currentItemChanged.connect(self._mark_selected)
         self.empty = QLabel(objectName="empty", alignment=Qt.AlignmentFlag.AlignCenter)
         self.empty.hide()
@@ -276,7 +278,7 @@ class PaletteWindow(QWidget):
         self.usage_button.setFlat(True)
         self.usage_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.usage_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.usage_button.clicked.connect(lambda: self._open_url(USAGE_URL))
+        self.usage_button.clicked.connect(self._open_usage)
         footer = QHBoxLayout()
         footer.setContentsMargins(4, 0, 4, 0)
         footer.addWidget(self.footer)
@@ -469,24 +471,34 @@ class PaletteWindow(QWidget):
             outcome: The text result(s) or the error.
         """
         self._drop_result_view()
+        self._result_title = title
         self.result_view = ResultView(
             title,
             outcome,
             copy=self._copy,
-            replace=lambda text: self._do_replace(title, text),
+            replace=self._replace_result,
             back=self.back,
             open_url=self._open_url,
             open_settings=self._go_to_settings,
+            parent=self.stack,
         )
         self.stack.addWidget(self.result_view)
         self.stack.setCurrentWidget(self.result_view)
         self.result_view.buttons[0].setFocus()  # every result screen has at least Back
 
     def _drop_result_view(self) -> None:
-        """Remove the current result screen, if any."""
+        """Remove the current result screen, if any.
+
+        The view is unparented and kept until the next drop (or until the palette goes),
+        when Python frees it. Not `deleteLater`: Back often runs from the view's own
+        Backspace shortcut, and a deletion still pending when the palette is destroyed
+        crashed Qt on the next event.
+        """
         if self.result_view is not None:
             self.stack.removeWidget(self.result_view)
-            self.result_view.deleteLater()
+            self.result_view.hide()
+            self.result_view.setParent(None)
+            self._dropped_view = self.result_view
             self.result_view = None
 
     def back(self) -> None:
@@ -496,6 +508,14 @@ class PaletteWindow(QWidget):
         self.search.clear()
         self._refresh()
         self.search.setFocus()
+
+    def _replace_result(self, text: str) -> None:
+        """Replace the selection with a text from the result on screen.
+
+        Args:
+            text: The text to paste.
+        """
+        self._do_replace(self._result_title, text)
 
     def _do_replace(self, title: str, text: str) -> None:
         """Replace the selection and close, or show why it could not.
@@ -511,6 +531,14 @@ class PaletteWindow(QWidget):
             self.show_result(title, exc)
             return
         self.close()
+
+    def _open_usage(self) -> None:
+        """Open the ChatGPT usage page.
+
+        A bound method, not a lambda: PySide holds a connected lambda strongly, so one that
+        captures `self` would keep a closed window alive forever.
+        """
+        self._open_url(USAGE_URL)
 
     def _go_to_settings(self) -> None:
         """Open the settings window and close the palette."""

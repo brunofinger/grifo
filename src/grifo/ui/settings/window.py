@@ -174,7 +174,7 @@ class SettingsWindow(QWidget):
         self.usage_button = QPushButton("Manage usage", objectName="usageLink")
         self.usage_button.setFlat(True)
         self.usage_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.usage_button.clicked.connect(lambda: self._open_url(USAGE_URL))
+        self.usage_button.clicked.connect(self._open_usage)
         self.sign_out_button = QPushButton("Sign out")
         self.sign_out_button.clicked.connect(self._sign_out)
         signed_in = QWidget()
@@ -400,8 +400,24 @@ class SettingsWindow(QWidget):
         self._load_models()
         if outcome.show_welcome:
             self.welcome = ChatGPTWelcome(self._open_url, self)
-            self.welcome.finished.connect(lambda _: setattr(self, "welcome", None))
+            self.welcome.finished.connect(self._welcome_closed)
             self.welcome.open()
+
+    def _open_usage(self) -> None:
+        """Open the ChatGPT usage page.
+
+        A bound method, not a lambda: PySide holds a connected lambda strongly, so one that
+        captures `self` would keep a closed window alive forever.
+        """
+        self._open_url(USAGE_URL)
+
+    def _welcome_closed(self, _result: int) -> None:
+        """Forget the welcome notice once it closes.
+
+        Args:
+            _result: The dialog result (unused).
+        """
+        self.welcome = None
 
     def _sign_in_failed(self, exc: Exception) -> None:
         """Go back to signed out and say why.

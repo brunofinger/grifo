@@ -415,3 +415,27 @@ def test_title_bar_follows_the_theme(qtbot, store, path, fake_api):
     qtbot.addWidget(w)
     assert len(seen) == 1 and isinstance(seen[0][0], int) and seen[0][1] is False
     assert w.objectName() == "settings"
+
+
+def test_bug_closed_settings_window_is_not_kept_alive_by_its_own_signals(
+    qapp, store, path, auth, fake_api, urls
+):
+    # See the palette test of the same name: a self-capturing lambda leaked every window.
+    import gc
+    import weakref
+
+    service = SettingsService(
+        store,
+        httpx.Client(transport=httpx.MockTransport(fake_api)),
+        path,
+        environ={},
+        sign_in_fn=auth.sign_in,
+        revoke_fn=auth.revoke,
+    )
+    w = SettingsWindow(service, urls.append)
+    w.show()
+    w.close()
+    ref = weakref.ref(w)
+    del w
+    gc.collect()
+    assert ref() is None

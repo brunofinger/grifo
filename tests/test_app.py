@@ -1,5 +1,6 @@
 import functools
 import logging
+import subprocess
 import sys
 import threading
 import types
@@ -7,6 +8,8 @@ import uuid
 
 import httpx
 import pytest
+import shiboken6
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -77,11 +80,7 @@ def make(qtbot, store, client, tmp_path):
 
     yield _make
     for grifo in made:
-        if grifo.palette is not None:
-            grifo.palette.close()
-        if grifo.settings_window is not None:
-            grifo.settings_window.close()
-        grifo.tray.hide()
+        grifo.close_windows()
 
 
 # --- command line ------------------------------------------------------------------
@@ -199,6 +198,77 @@ def test_new_palette_replaces_the_open_one(make):
     assert not first.isVisible() and second.isVisible()
 
 
+def _run_deferred_deletes():
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_bug_replaced_windows_are_deleted(make):
+    # Closed windows used to stay alive until exit, where they were destroyed after
+    # QApplication and crashed Grifo on Quit.
+    grifo = make()
+    palette = grifo.open_palette("one")
+    grifo.open_palette("two")
+    settings = grifo.open_settings()
+    settings.close()
+    grifo.open_settings()
+    _run_deferred_deletes()
+    assert not shiboken6.isValid(palette)
+    assert not shiboken6.isValid(settings)
+
+
+def test_bug_quit_deletes_windows_and_tray(make):
+    grifo = make()
+    grifo._quit_app = lambda: None
+    palette = grifo.open_palette("x")
+    settings = grifo.open_settings()
+    tray, menu = grifo.tray, grifo.tray.menu
+    grifo.quit()
+    _run_deferred_deletes()
+    assert grifo.palette is None and grifo.settings_window is None
+    for obj in (palette, settings, tray, menu):
+        assert not shiboken6.isValid(obj)
+    grifo.close_windows()  # a second call does nothing
+
+
+REOPEN_AND_QUIT = """
+import os, tempfile
+from pathlib import Path
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp()
+import httpx
+from PySide6.QtWidgets import QApplication
+from grifo.adapters.storage.vault import PlainCipher, SecretStore
+from grifo.app import GrifoApp
+app = QApplication([])
+tmp = Path(tempfile.mkdtemp())
+with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404))) as client:
+    grifo = GrifoApp(SecretStore(tmp / "v.bin", PlainCipher()), client,
+                     config_file=tmp / "s.json", quit_app=lambda: None)
+    for _ in range(10):
+        grifo.open_palette("hello")
+        app.processEvents()
+        grifo.palette.close()
+        grifo.open_settings()
+        app.processEvents()
+        grifo.settings_window.close()
+        app.processEvents()
+    grifo.quit()
+print("left:", len(app.topLevelWidgets()))
+"""
+
+
+def test_bug_quit_after_reopening_windows_does_not_crash():
+    # A session that opened the palette and Settings 10 times segfaulted on exit.
+    done = subprocess.run(
+        [sys.executable, "-c", REOPEN_AND_QUIT],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert "left: 0" in done.stdout
+
+
 def test_tray_open_uses_clipboard_text(make):
     grifo = make(desktop=FakeDesktop(clipboard="from clipboard"))
     grifo.open_palette_from_tray()
@@ -285,15 +355,15 @@ def test_run_demo_opens_palette(monkeypatch, qapp):
     seen = {}
 
     def fake_exec(application):
-        seen["visible"] = [w for w in application.topLevelWidgets() if w.isVisible()]
-        for widget in seen["visible"]:
+        visible = [w for w in application.topLevelWidgets() if w.isVisible()]
+        seen["strips"] = [w.strip.text() for w in visible if type(w).__name__ == "PaletteWindow"]
+        for widget in visible:
             widget.close()
         return 0
 
     monkeypatch.setattr(app, "_exec", fake_exec)
     assert app.run_demo("hello") == 0
-    palettes = [w for w in seen["visible"] if type(w).__name__ == "PaletteWindow"]
-    assert palettes and palettes[0].strip.text().startswith("hello")
+    assert seen["strips"] and seen["strips"][0].startswith("hello")
 
 
 def fake_parts(listeners):
@@ -431,8 +501,7 @@ def test_effects_reach_the_palette_and_settings(store, client, tmp_path):
     assert palette.has_backdrop and len(effects.popups) == 1
     grifo.open_settings()
     assert len(effects.title_bars) == 1
-    palette.close()
-    grifo.settings_window.close()
+    grifo.close_windows()
 
 
 def test_qt_app_applies_the_theme_once(qapp):

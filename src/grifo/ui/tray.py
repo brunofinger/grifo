@@ -55,9 +55,23 @@ class Tray(QSystemTrayIcon):
         self.menu.addAction("Quit", on_quit)
         self.setContextMenu(self.menu)
         self.set_hotkey(hotkey)
-        self.activated.connect(
-            lambda reason: on_open() if reason == QSystemTrayIcon.ActivationReason.Trigger else None
-        )
+        self._on_open = on_open
+        self.activated.connect(self._activated)
+
+    def _activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        """Open the palette on a plain click of the icon.
+
+        Args:
+            reason: How the icon was activated.
+        """
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self._on_open()
+
+    def dispose(self) -> None:
+        """Hide the icon and delete it and its menu (the menu has no Qt parent)."""
+        self.hide()
+        self.menu.deleteLater()
+        self.deleteLater()
 
     def set_hotkey(self, hotkey: str) -> None:
         """Update the tooltip with the shortcut.

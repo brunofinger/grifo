@@ -4,6 +4,7 @@ import types
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QGuiApplication
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 
 from grifo.core.actions import (
@@ -566,3 +567,54 @@ def test_acrylic_palette_drops_the_shadow(qtbot, calls):
 def test_refused_acrylic_keeps_the_shadow(qtbot, calls):
     w = make_bare(qtbot, calls, backdrop=lambda hwnd, dark: False)
     assert not w.has_backdrop and w.card.graphicsEffect() is not None
+
+
+def test_bug_closed_palette_is_not_kept_alive_by_its_own_signals(qapp, calls):
+    # Lambdas that capture `self`, connected to the window's own widgets, made a cycle
+    # through C++ that the garbage collector cannot see: every palette leaked, and the
+    # leftovers were destroyed after QApplication at exit (segfault).
+    import gc
+    import weakref
+
+    w = PaletteWindow(
+        actions=ACTIONS,
+        text="x",
+        run=calls.do_run,
+        copy=calls.copy.append,
+        replace=lambda text, hide: None,
+        open_url=calls.urls.append,
+        open_settings=lambda: None,
+        footer_text=CHATGPT_FOOTER,
+    )
+    w.show()
+    w.close()
+    ref = weakref.ref(w)
+    del w
+    gc.collect()
+    assert ref() is None
+
+
+def test_bug_back_by_shortcut_then_closing_the_palette_does_not_crash(qapp, calls):
+    # Back from the result's own Backspace shortcut used `deleteLater` on the view; if the
+    # palette was destroyed before that deletion ran, the next event crashed Qt.
+    w = PaletteWindow(
+        actions=ACTIONS,
+        text="x",
+        run=calls.do_run,
+        copy=calls.copy.append,
+        replace=lambda text, hide: None,
+        open_url=calls.urls.append,
+        open_settings=lambda: None,
+        footer_text="",
+    )
+    w.show()
+    w.search.setText("Uppercase")
+    QTest.keyClick(w.search, Qt.Key.Key_Return)
+    deadline = 250
+    while w.busy and deadline:
+        QTest.qWait(20)
+        deadline -= 1
+    QTest.keyClick(w.result_view.buttons[0], Qt.Key.Key_Backspace)
+    assert w.result_view is None
+    del w
+    qapp.processEvents()

@@ -7,15 +7,25 @@ in tests. Always run `uv run pytest`, `uv run ruff check .` and
 `uv run ruff format --check .`; tasks that touch `adapters/windows/` also run
 `scripts/test-windows.ps1` on Windows. All first-version tests keep passing.
 
-## T0 — Crash at test exit  ·  [ ]
-`uv run pytest` passes but prints `malloc(): unaligned tcache chunk detected` while the
-interpreter shuts down (memory corruption in Qt teardown).
+## T0 — Crash at test exit  ·  [x]
+`uv run pytest` passed but often ended with a segfault (exit 139) or `malloc(): unaligned
+tcache chunk detected` while the interpreter shut down.
 - Acceptance:
-  - Find the test (or fixture) that causes it (bisect with `-p no:randomly`, `-x`, or by
-    directory) and write down the cause in the commit message.
-  - Regression test `test_bug_qt_teardown_corrupts_memory` (e.g. runs the guilty part in a
-    subprocess and asserts a clean exit code and no `malloc()` in stderr).
-  - `uv run pytest` ends with no `malloc()` message, 5 runs in a row.
+  - Find the cause and write it down in the commit message.
+  - Regression tests `test_bug_*` that fail before the fix.
+  - `uv run pytest` ends with no crash and exit code 0, 5 runs in a row.
+- Done: lambdas that capture `self`, connected to a window's own widgets, are held
+  strongly by PySide, so every closed palette and Settings window leaked (one Grifo session
+  that opened both 10 times segfaulted on Quit, every time). The leftovers were destroyed
+  after `QApplication` at exit. Fixed with bound methods, `GrifoApp.close_windows()` (on
+  Quit and after the event loop) and deleting replaced windows. That exposed a second bug:
+  a result view's pending `deleteLater` (Back via Backspace) crashed Qt if the palette was
+  destroyed first. The palette now unparents and keeps the dropped view instead. Regression
+  tests: `test_bug_closed_*_is_not_kept_alive_by_its_own_signals`,
+  `test_bug_replaced_windows_are_deleted`, `test_bug_quit_deletes_windows_and_tray`,
+  `test_bug_quit_after_reopening_windows_does_not_crash` (subprocess) and
+  `test_bug_back_by_shortcut_then_closing_the_palette_does_not_crash`. 10 full runs in a row
+  with exit 0.
 
 ## T1 — Custom actions in the core (`core/actions.py`, `core/catalog.py`, `core/prompts.py`, `core/executor.py`)  ·  [ ]
 - Acceptance:

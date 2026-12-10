@@ -30,33 +30,36 @@ class Action:
     name: str
     description: str
     kind: Kind
-    icon: str = ""             # icon file name without .svg; "" = choose by key
+    icon: str = ""  # icon file name without .svg; "" = choose by key
+
 
 CUSTOM_PREFIX = "custom:"
 
+
 @dataclass(frozen=True)
 class CustomAction:
-    id: str                    # "custom:<8 hex>", generated once, never reused
+    id: str  # "custom:<8 hex>", generated once, never reused
     name: str
     description: str
-    instructions: str          # the task sent to the AI, before the selected text
+    instructions: str  # the task sent to the AI, before the selected text
     icon: str = "sparkles"
 
-    def to_action(self) -> Action: ...   # Kind.AI, key = id
+    def to_action(self) -> Action: ...  # Kind.AI, key = id
 ```
 
 ### adapters/storage/config.py
 New `Settings` fields (all with defaults, so an old `config.json` loads unchanged):
 
 ```python
-custom_actions: list[CustomAction] = []          # JSON: list of objects
-favorites: list[str] = []                        # action keys, in palette order
-action_hotkeys: dict[str, ActionHotkey] = {}     # key -> shortcut and "then"
+custom_actions: list[CustomAction] = []  # JSON: list of objects
+favorites: list[str] = []  # action keys, in palette order
+action_hotkeys: dict[str, ActionHotkey] = {}  # key -> shortcut and "then"
+
 
 @dataclass(frozen=True)
-class ActionHotkey:          # lives in core/shortcuts.py (pure)
-    hotkey: str              # e.g. "ctrl+shift+k"
-    then: str = "show"       # "show" | "replace"
+class ActionHotkey:  # lives in core/shortcuts.py (pure)
+    hotkey: str  # e.g. "ctrl+shift+k"
+    then: str = "show"  # "show" | "replace"
 ```
 
 Load rules (never raise, like the rest of `config.py`):
@@ -125,10 +128,12 @@ Today it registers one hotkey with id 1. It becomes:
 
 ```python
 class HotkeyListener:
-    def __init__(self, on_triggered: Callable[[str], None],
-                 on_failed: Callable[[str, str], None]): ...
+    def __init__(
+        self, on_triggered: Callable[[str], None], on_failed: Callable[[str, str], None]
+    ): ...
     def start(self, bindings: dict[str, str]) -> list[str]:
         """Register every binding on one message thread; return the ids that failed."""
+
     def stop(self) -> None: ...
 ```
 - One thread, one message loop; each binding gets a numeric id (1, 2, …) mapped back to its
