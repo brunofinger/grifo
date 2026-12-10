@@ -350,10 +350,12 @@ class GrifoApp(QObject):
         Safe to call more than once. Deletion happens at once when called outside the
         event loop, otherwise as soon as control returns to it.
         """
-        for window in (self.palette, self.settings_window):
-            if window is not None:
-                window.close()
-                window.deleteLater()
+        if self.palette is not None:
+            self.palette.close()
+            self.palette.deleteLater()
+        if self.settings_window is not None:
+            self.settings_window.close_quietly()  # quitting does not ask about edits
+            self.settings_window.deleteLater()
         self.palette = None
         self.settings_window = None
         if not self._closed:

@@ -277,6 +277,26 @@ def test_bug_quit_deletes_windows_and_tray(make):
     grifo.close_windows()  # a second call does nothing
 
 
+def test_quit_does_not_ask_about_unsaved_settings(make, qtbot):
+    from PySide6.QtCore import QTimer
+
+    grifo = make()
+    grifo._quit_app = lambda: None
+    grifo.open_settings().hotkey.setText("ctrl+shift+k")
+    asked = []
+
+    def dismiss():
+        box = QApplication.activeModalWidget()
+        if box is not None:
+            asked.append(box)
+            box.reject()
+
+    QTimer.singleShot(0, dismiss)
+    grifo.quit()
+    qtbot.wait(20)
+    assert asked == []
+
+
 REOPEN_AND_QUIT = """
 import os, tempfile
 from pathlib import Path

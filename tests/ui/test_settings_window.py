@@ -1,4 +1,5 @@
 import threading
+import types
 
 import httpx
 import pytest
@@ -11,7 +12,7 @@ from grifo.adapters.storage.config import Settings
 from grifo.adapters.storage.vault import ChatGPTTokens, PlainCipher, SecretStore
 from grifo.services.settings_service import SettingsService
 from grifo.ui.settings.welcome import BODY, TITLE, ChatGPTWelcome
-from grifo.ui.settings.window import ENV_KEY_TEXT, WAITING, SettingsWindow
+from grifo.ui.settings.window import ENV_KEY_TEXT, UNSAVED_TEXT, WAITING, SettingsWindow
 
 MODELS = [
     {"slug": "gpt-5", "display_name": "GPT-5", "visibility": "list"},
@@ -86,7 +87,17 @@ def urls():
 
 
 @pytest.fixture
-def make(qtbot, store, path, auth, fake_api, urls):
+def asks():
+    """Answers to "Save your changes?" (`answer`) and how many times it was asked."""
+    return types.SimpleNamespace(answer="discard", count=0)
+
+
+@pytest.fixture
+def make(qtbot, store, path, auth, fake_api, urls, asks):
+    def ask():
+        asks.count += 1
+        return asks.answer
+
     def _make(environ=None, settings=None):
         if settings is not None:
             config.save(settings, path)
@@ -98,7 +109,7 @@ def make(qtbot, store, path, auth, fake_api, urls):
             sign_in_fn=auth.sign_in,
             revoke_fn=auth.revoke,
         )
-        w = SettingsWindow(service, urls.append)
+        w = SettingsWindow(service, urls.append, ask_to_save=ask)
         qtbot.addWidget(w)
         w.show()
         return w
@@ -439,3 +450,133 @@ def test_bug_closed_settings_window_is_not_kept_alive_by_its_own_signals(
     del w
     gc.collect()
     assert ref() is None
+
+
+# --- closing with unsaved changes ------------------------------------------------------
+
+
+def test_closing_without_changes_does_not_ask(make, asks):
+    w = make()
+    w.close()
+    assert not w.isVisible() and asks.count == 0
+
+
+def test_bug_closing_with_unsaved_changes_asks_and_can_save(make, asks, path):
+    # Closing Settings with the window's X used to drop the edits without a word, so a
+    # changed shortcut was silently lost.
+    w = make()
+    w.hotkey.setText("ctrl+shift+k")
+    asks.answer = "save"
+    w.close()
+    assert asks.count == 1 and not w.isVisible()
+    assert config.load(path).hotkey == "ctrl+shift+k"
+
+
+def test_discarding_unsaved_changes_closes_without_saving(make, asks, path):
+    w = make()
+    w.start_with_windows.setChecked(True)
+    w.close()
+    assert asks.count == 1 and not w.isVisible()
+    assert config.load(path).start_with_windows is False
+
+
+def test_cancelling_the_question_keeps_the_window_and_the_edits(make, asks, path):
+    w = make()
+    w.ai_model.setText("llama3")
+    asks.answer = "cancel"
+    w.close()
+    assert w.isVisible() and w.ai_model.text() == "llama3"
+    assert config.load(path).ai_model == ""
+
+
+def test_saving_from_the_question_can_fail_and_stays_open(make, asks, path):
+    w = make()
+    w.hotkey.setText("ctrl+")
+    asks.answer = "save"
+    w.close()
+    assert w.isVisible() and w.save_error.isVisible()
+    assert config.load(path).hotkey == "ctrl+alt+space"
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda w: w.provider.setCurrentIndex(1),
+        lambda w: w.base_url.setText("http://localhost:11434/v1"),
+        lambda w: (w.new_language.setText("French"), w.add_language_button.click()),
+        lambda w: w.api_key.setText("typed-key"),
+    ],
+)
+def test_each_edit_counts_as_a_change(make, asks, edit):
+    w = make()
+    edit(w)
+    assert w.has_unsaved_changes()
+
+
+def test_whitespace_only_edits_do_not_count(make):
+    w = make()
+    w.hotkey.setText(" ctrl+alt+space ")
+    w.ai_model.setText("  ")
+    assert not w.has_unsaved_changes()
+
+
+def test_cancel_button_discards_without_asking(make, qtbot, asks, path):
+    w = make()
+    w.hotkey.setText("ctrl+shift+k")
+    qtbot.mouseClick(w.cancel_button, Qt.MouseButton.LeftButton)
+    assert not w.isVisible() and asks.count == 0
+    assert config.load(path).hotkey == "ctrl+alt+space"
+
+
+def test_save_button_closes_without_asking(make, qtbot, asks):
+    w = make()
+    w.hotkey.setText("ctrl+shift+k")
+    qtbot.mouseClick(w.save_button, Qt.MouseButton.LeftButton)
+    assert not w.isVisible() and asks.count == 0
+
+
+def test_close_quietly_drops_edits_without_asking(make, asks):
+    w = make()
+    w.hotkey.setText("ctrl+shift+k")
+    w.close_quietly()
+    assert not w.isVisible() and asks.count == 0
+
+
+def test_models_loaded_after_sign_in_are_not_a_change(make, qtbot, asks):
+    w = make()
+    sign_in(w, qtbot)
+    assert w.model.count() > 0
+    assert not w.has_unsaved_changes()
+    w.model.setCurrentIndex(w.model.count() - 1)
+    assert w.has_unsaved_changes() == (w.model.count() > 1)
+
+
+def test_default_question_offers_save_discard_and_cancel(qapp, store, path, auth, fake_api, urls):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    service = SettingsService(
+        store,
+        httpx.Client(transport=httpx.MockTransport(fake_api)),
+        path,
+        environ={},
+        sign_in_fn=auth.sign_in,
+        revoke_fn=auth.revoke,
+    )
+    w = SettingsWindow(service, urls.append)
+    w.show()
+    w.hotkey.setText("ctrl+shift+k")
+    seen = {}
+
+    def answer():
+        box = QApplication.activeModalWidget()
+        seen["text"] = box.text()
+        seen["buttons"] = [b.text().replace("&", "") for b in box.buttons()]
+        box.button(QMessageBox.StandardButton.Discard).click()
+
+    QTimer.singleShot(0, answer)
+    w.close()
+    assert not w.isVisible()
+    assert seen["text"] == UNSAVED_TEXT
+    assert {"Save", "Cancel"} <= set(seen["buttons"]) and len(seen["buttons"]) == 3
+    w.deleteLater()

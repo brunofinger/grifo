@@ -8,6 +8,7 @@ import threading
 from collections.abc import Callable
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QMessageBox,
     QPushButton,
     QStackedWidget,
     QVBoxLayout,
@@ -41,6 +43,7 @@ log = logging.getLogger(__name__)
 PROVIDERS = (("chatgpt", "ChatGPT (uses your plan)"), ("compatible", "OpenAI-compatible API"))
 WAITING = "Waiting for sign-in in the browser…"
 ENV_KEY_TEXT = f"Using the {API_KEY_ENV} environment variable"
+UNSAVED_TEXT = "Save your changes to the settings?"
 API_HELP = "Any OpenAI-compatible API, e.g. https://api.openai.com/v1 or http://localhost:11434/v1"
 
 
@@ -71,6 +74,7 @@ class SettingsWindow(QWidget):
         service: SettingsService,
         open_url: Callable[[str], None],
         title_bar: Callable[[int, bool], None] | None = None,
+        ask_to_save: Callable[[], str] | None = None,
     ):
         """Build the window from the current settings.
 
@@ -78,6 +82,9 @@ class SettingsWindow(QWidget):
             service: Settings service.
             open_url: Opens an address in the browser.
             title_bar: `(window handle, dark)`: matches the Windows title bar to the mode.
+            ask_to_save: Asks what to do with unsaved changes when the window is closed;
+                returns `save`, `discard` or `cancel`. Defaults to a message box (tests
+                inject an answer).
         """
         super().__init__(objectName="settings")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -85,6 +92,8 @@ class SettingsWindow(QWidget):
         self._service = service
         self._open_url = open_url
         self._cancel: threading.Event | None = None
+        self._ask_to_save = ask_to_save or self._ask_with_dialog
+        self._quiet = False
         self.welcome: ChatGPTWelcome | None = None
         current = service.settings
         self._languages = list(current.languages)
@@ -108,7 +117,7 @@ class SettingsWindow(QWidget):
         self.save_button.setDefault(True)
         self.save_button.clicked.connect(self._save)
         self.cancel_button = QPushButton("Cancel")
-        self.cancel_button.clicked.connect(self.close)
+        self.cancel_button.clicked.connect(self.close_quietly)
         self.save_error = QLabel(objectName="saveError")
         self.save_error.hide()
         bottom = QHBoxLayout()
@@ -134,6 +143,7 @@ class SettingsWindow(QWidget):
 
         self._show_provider()
         self._show_account(service.signed_in(), current.chatgpt_email)
+        self._baseline = self._form_state()
         if service.signed_in():
             self._load_models()
 
@@ -442,6 +452,7 @@ class SettingsWindow(QWidget):
         self.sign_out_button.setEnabled(True)
         self.model.clear()
         self._show_account(False)
+        self._baseline["model"] = self._form_state()["model"]
 
     def _load_models(self) -> None:
         """Fetch the model list on the worker."""
@@ -454,16 +465,21 @@ class SettingsWindow(QWidget):
     def _fill_models(self, models: list[tuple[str, str]]) -> None:
         """Fill the model list, keeping the saved model selected when it is still there.
 
+        A model the list selects on its own does not count as an unsaved change.
+
         Args:
             models: `(slug, display name)` pairs.
         """
         self.refresh_button.setEnabled(True)
+        untouched = self._form_state()["model"] == self._baseline["model"]
         wanted = self.model.currentData() or self._saved_model
         self.model.clear()
         for slug, name in models:
             self.model.addItem(name, slug)
         index = self.model.findData(wanted)
         self.model.setCurrentIndex(index if index >= 0 else 0)
+        if untouched:  # the list picked a model by itself: not the user's edit
+            self._baseline["model"] = self._form_state()["model"]
 
     def _models_failed(self, exc: Exception) -> None:
         """Say why the model list could not be loaded.
@@ -496,10 +512,18 @@ class SettingsWindow(QWidget):
         self.test_status.setText(message)
 
     def _save(self) -> None:
-        """Save and close; on failure, say why and stay open.
+        """Save and close; on failure, say why and stay open."""
+        if self._try_save():
+            self.close_quietly()
+
+    def _try_save(self) -> bool:
+        """Save the window's settings, showing why if that fails.
 
         A shortcut that cannot be registered is shown next to the shortcut field, and
         nothing is saved.
+
+        Returns:
+            Whether the settings were saved.
         """
         key = None if self._service.env_api_key() else self.api_key.text()
         try:
@@ -507,9 +531,74 @@ class SettingsWindow(QWidget):
         except ActionError as exc:
             self.save_error.hide()
             self.show_hotkey_problem(str(exc))
-            return
+            return False
         except (OSError, ValueError) as exc:
             self.save_error.setText(f"Could not save: {exc}")
             self.save_error.show()
+            return False
+        return True
+
+    def _form_state(self) -> dict[str, object]:
+        """Capture what the user can edit, the way Save would store it.
+
+        Returns:
+            The editable values, trimmed like `SettingsService.save` does; the API key is
+            left out while the environment variable provides it.
+        """
+        return {
+            "provider": self.provider_key(),
+            "model": self.model.currentData() or self._saved_model,
+            "base_url": self.base_url.text().strip(),
+            "ai_model": self.ai_model.text().strip(),
+            "languages": tuple(self._languages),
+            "hotkey": self.hotkey.text().strip(),
+            "start_with_windows": self.start_with_windows.isChecked(),
+            "api_key": None if self._service.env_api_key() else self.api_key.text(),
+        }
+
+    def has_unsaved_changes(self) -> bool:
+        """Tell whether the window differs from what it showed when it opened.
+
+        Returns:
+            `True` if any editable value changed.
+        """
+        return self._form_state() != self._baseline
+
+    def close_quietly(self) -> None:
+        """Close without asking about unsaved changes (Cancel, after Save, on Quit)."""
+        self._quiet = True
+        try:
+            self.close()
+        finally:
+            self._quiet = False
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt name)
+        """Ask what to do with unsaved changes before the window closes.
+
+        Args:
+            event: The close event; ignored to keep the window open.
+        """
+        if self._quiet or not self.has_unsaved_changes():
+            event.accept()
             return
-        self.close()
+        choice = self._ask_to_save()
+        if choice == "discard" or (choice == "save" and self._try_save()):
+            event.accept()
+        else:
+            event.ignore()
+
+    def _ask_with_dialog(self) -> str:
+        """Ask in a message box what to do with the unsaved changes.
+
+        Returns:
+            `save`, `discard` or `cancel`.
+        """
+        buttons = QMessageBox.StandardButton
+        choice = QMessageBox.question(
+            self,
+            "Grifo — Settings",
+            UNSAVED_TEXT,
+            buttons.Save | buttons.Discard | buttons.Cancel,
+            buttons.Save,
+        )
+        return {buttons.Save: "save", buttons.Discard: "discard"}.get(choice, "cancel")
