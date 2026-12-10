@@ -17,11 +17,12 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QApplication
 
 from grifo import __version__
-from grifo.adapters.selection import capture_selection
+from grifo.adapters.selection import capture_selection, capture_selection_or_word
 from grifo.adapters.storage import config
 from grifo.adapters.storage.config import Settings
 from grifo.adapters.storage.vault import SecretStore
 from grifo.core.ports import Desktop
+from grifo.core.shortcuts import ACTION_PREFIX, PALETTE, THEN_REPLACE, bindings
 from grifo.services.palette_service import PaletteService
 from grifo.services.settings_service import SettingsService
 from grifo.services.single_instance import SingleInstance
@@ -39,23 +40,23 @@ NOT_WINDOWS = 'Grifo runs on Windows. To try the palette here, use: grifo --demo
 class Listener(Protocol):
     """The global shortcut listener (`win32.HotkeyListener` on Windows)."""
 
-    def start(self, hotkey: str) -> str | None:
-        """Switch to a shortcut, keeping the current one if the new one cannot be had.
+    def start(self, bindings: dict[str, str]) -> dict[str, str]:
+        """Switch to these shortcuts, keeping the old one of any that cannot be had.
 
         Args:
-            hotkey: Shortcut text.
+            bindings: Binding id → shortcut text.
 
         Returns:
-            `None` if it is active, or why it could not be registered.
+            Binding id → why it could not be registered, for those that failed.
         """
         ...
 
     def stop(self) -> None:
-        """Unregister the shortcut."""
+        """Unregister every shortcut."""
         ...
 
 
-ListenerFactory = Callable[[Callable[[], None]], Listener]
+ListenerFactory = Callable[[Callable[[str], None]], Listener]
 
 
 class Effects(Protocol):
@@ -159,12 +160,12 @@ class GrifoApp(QObject):
     `hotkey_pressed`, which Qt delivers on the main thread.
 
     Attributes:
-        hotkey_pressed: Emitted when the user presses the shortcut.
+        hotkey_pressed: Emitted with the binding id when the user presses a shortcut.
         palette: The open palette, if any.
         settings_window: The settings window, if it was opened.
     """
 
-    hotkey_pressed = Signal()
+    hotkey_pressed = Signal(str)
 
     def __init__(
         self,
@@ -206,7 +207,7 @@ class GrifoApp(QObject):
             client,
             config_file,
             on_saved=self._apply,
-            register_hotkey=self.register_hotkey,
+            register_hotkeys=self.register_hotkeys,
         )
         self.palette_service = PaletteService(
             lambda: self.settings.settings,
@@ -230,39 +231,44 @@ class GrifoApp(QObject):
         )
 
     def start(self) -> None:
-        """Show the tray icon and register the shortcut."""
+        """Show the tray icon and register every shortcut."""
         self.tray.show()
-        problem = self.register_hotkey(self.settings.settings.hotkey)
-        if problem is not None:
-            self._hotkey_failed(problem)
+        current = self.settings.settings
+        failures = self.register_hotkeys(bindings(current))
+        if failures:
+            self._hotkeys_failed(failures, current)
 
-    def register_hotkey(self, hotkey: str) -> str | None:
-        """Switch to a shortcut, keeping the current one if the new one cannot be had.
+    def register_hotkeys(self, wanted: dict[str, str]) -> dict[str, str]:
+        """Switch to these shortcuts, keeping the old one of any that cannot be had.
 
         Args:
-            hotkey: Shortcut text.
+            wanted: Binding id → shortcut text.
 
         Returns:
-            `None` if it is active (or there is no listener), or why it could not be
-            registered.
+            Binding id → why it could not be registered (empty when all are active, or
+            when there is no listener).
         """
         if self._listener is None:
-            return None
-        problem = self._listener.start(hotkey)
-        if problem is None:
-            log.info("Shortcut %s registered", hotkey)
-        else:
-            log.warning(problem)
-        return problem
+            return {}
+        failures = self._listener.start(wanted)
+        for bid, text in wanted.items():
+            if bid in failures:
+                log.warning("Could not register %s for %s: %s", text, bid, failures[bid])
+            else:
+                log.info("Shortcut %s registered", text)
+        return failures
 
-    def _hotkey_failed(self, message: str) -> None:
-        """Make a taken shortcut impossible to miss: log, tray message and Settings.
+    def _hotkeys_failed(self, failures: dict[str, str], current: Settings) -> None:
+        """Make taken shortcuts impossible to miss: tray message and Settings.
 
         Args:
-            message: Why the shortcut could not be registered.
+            failures: Binding id → why it could not be registered.
+            current: The settings the shortcuts come from.
         """
-        self.tray.notify(message)
-        self.open_settings().show_hotkey_problem(message)
+        for bid in failures:
+            self.tray.notify(self.settings.failure_notice(bid, current))
+        messages = self.settings.failure_messages(failures, current)
+        self.open_settings().show_hotkey_problems(messages)
 
     def _apply(self, saved: Settings) -> None:
         """Apply saved settings: tooltip and "Start with Windows".
@@ -280,15 +286,38 @@ class GrifoApp(QObject):
                 log.warning("Could not change Start with Windows: %s", type(exc).__name__)
                 self.tray.notify("Could not change Start with Windows.")
 
-    def on_hotkey(self) -> None:
-        """Copy the selection of the focused program and open the palette with it."""
-        text = ""
-        if self._desktop is not None:
-            try:
-                text = capture_selection(self._desktop)
-            except OSError as exc:
-                log.warning("Could not read the selection: %s", type(exc).__name__)
-        self.open_palette(text)
+    def on_hotkey(self, binding: str = PALETTE) -> None:
+        """Answer a shortcut: open the palette, or run an action on the selection.
+
+        Args:
+            binding: The binding id: `palette`, or `action:<key>` for an action's own
+                shortcut. With nothing selected, an action runs on the word just typed.
+        """
+        key = binding.removeprefix(ACTION_PREFIX)
+        if binding == PALETTE or key == binding:
+            self.open_palette(self._capture(capture_selection))
+            return
+        shortcut = self.settings.settings.action_hotkeys.get(key)
+        replace = shortcut is not None and shortcut.then == THEN_REPLACE
+        palette = self.open_palette(self._capture(capture_selection_or_word), activate=not replace)
+        palette.run_now(key, auto_replace=replace)
+
+    def _capture(self, capture: Callable[[Desktop], str]) -> str:
+        """Copy the selection of the focused program.
+
+        Args:
+            capture: How (the selection only, or the word just typed when nothing is).
+
+        Returns:
+            The text, or `""` outside Windows or when it could not be read.
+        """
+        if self._desktop is None:
+            return ""
+        try:
+            return capture(self._desktop)
+        except OSError as exc:
+            log.warning("Could not read the selection: %s", type(exc).__name__)
+            return ""
 
     def open_palette_from_tray(self) -> None:
         """Open the palette from the tray, with the clipboard text (nothing is selected)."""
@@ -300,11 +329,13 @@ class GrifoApp(QObject):
                 text = ""
         self.open_palette(text)
 
-    def open_palette(self, text: str) -> PaletteWindow:
+    def open_palette(self, text: str, activate: bool = True) -> PaletteWindow:
         """Open a new palette for the text (closing any open one).
 
         Args:
             text: The selected text.
+            activate: Whether it takes the focus (an action shortcut that replaces the text
+                leaves it in the user's program).
 
         Returns:
             The palette.
@@ -326,7 +357,7 @@ class GrifoApp(QObject):
             favorites=service.favorites(),
             toggle_favorite=service.toggle_favorite,
         )
-        self.palette.show_near_cursor()
+        self.palette.show_near_cursor(activate)
         return self.palette
 
     def open_settings(self) -> SettingsWindow:

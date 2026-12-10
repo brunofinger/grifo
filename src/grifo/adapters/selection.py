@@ -59,3 +59,22 @@ def capture_selection(desktop: Desktop, timeout_ms: int = 400) -> str:
     text = (desktop.get_clipboard() or "") if changed else ""
     restore_clipboard(desktop, old)
     return text
+
+
+def capture_selection_or_word(desktop: Desktop, timeout_ms: int = 400) -> str:
+    """Copy the selection; with nothing selected, select the word just typed and copy it.
+
+    Used by action shortcuts, so a typo can be fixed right after typing it.
+
+    Args:
+        desktop: The desktop.
+        timeout_ms: How long to wait for each copy.
+
+    Returns:
+        The selected text, the word before the cursor, or `""` if neither was copied.
+    """
+    text = capture_selection(desktop, timeout_ms)
+    if text.strip():
+        return text
+    desktop.send_select_word_left()
+    return capture_selection(desktop, timeout_ms)

@@ -55,3 +55,27 @@ def palette_actions(actions: list[Action], favorites: list[str], query: str) -> 
     by_key = {a.key: a for a in actions}
     shown = [by_key[key] for key in favorites if key in by_key]
     return shown or list(actions)
+
+
+def keep_spacing(original: str, new: str) -> str:
+    """Give a replacement the spaces and line breaks around the text it replaces.
+
+    The AI trims its answers, so replacing "helo " with "hello" would eat the space.
+
+    Args:
+        original: The selected text.
+        new: The text that replaces it.
+
+    Returns:
+        `new` without its own outer whitespace, between the original's leading and
+        trailing whitespace; a blank `new` is returned as it is, and a blank original
+        adds nothing.
+    """
+    core = new.strip()
+    if not core:
+        return new
+    if not original.strip():
+        return core
+    lead = original[: len(original) - len(original.lstrip())]
+    trail = original[len(original.rstrip()) :]
+    return f"{lead}{core}{trail}"

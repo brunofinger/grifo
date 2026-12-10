@@ -127,6 +127,10 @@ class Desktop(Protocol):
         """Simulate Ctrl+V in the focused program."""
         ...
 
+    def send_select_word_left(self) -> None:
+        """Simulate Ctrl+Shift+Left: select the word before the cursor."""
+        ...
+
     def sleep(self, ms: int) -> None:
         """Wait.
 

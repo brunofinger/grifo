@@ -196,7 +196,7 @@ no Settings UI needed).
   `on_saved` is not called). A favorite that cannot be saved is logged and left unchanged.
   Custom actions use their own icon in the row.
 
-## T9b — Palette: run an action directly (`ui/palette/window.py`)  ·  [ ]
+## T9b — Palette: run an action directly (`ui/palette/window.py`)  ·  [x]
 - Acceptance (pytest-qt):
   - `run_now("ai_fix")` without auto-replace: the list is hidden, the row shows
     "Thinking…", then the result view with Copy/Replace/Back.
@@ -205,7 +205,7 @@ no Settings UI needed).
     the results are shown; with `OpenUrlResult` the URL opens and the palette closes.
   - `run_now` with no selected text shows "No text selected — …" and does not call `run`.
 
-## T10 — Several global shortcuts and wiring (`adapters/windows/win32.py`, `adapters/replace.py`, `app.py`)  ·  [ ]
+## T10 — Several global shortcuts and wiring (`adapters/windows/win32.py`, `adapters/replace.py`, `app.py`)  ·  [x]
 - Acceptance:
   - `GrifoApp.start()` calls `listener.start({"palette": …, "action:ai_fix": …})` with every
     binding from the settings (fake listener).
@@ -226,6 +226,17 @@ no Settings UI needed).
     unregisters everything.
   - Manual on Windows: Ctrl+Shift+K with Replace selection fixes the text in Notepad; the
     palette shortcut keeps working at the same time.
+- Decisions (T9b + T10, built and tested together):
+  - Fixing as you type: with nothing selected, an action shortcut selects the word just
+    typed (Ctrl+Shift+Left) and runs on it (`capture_selection_or_word`). Programs that copy
+    the whole line when nothing is selected (VS Code) give the line instead.
+  - "Replace selection" runs quietly: the palette appears without taking the focus, so the
+    paste lands in the user's program; it comes forward only to show an error or a result
+    that cannot be pasted. `keep_spacing` keeps the original's spaces around the result.
+  - All shortcuts live on one listener thread (`RegisterHotKey` delivers to the thread that
+    registered); switching registers each new shortcut before releasing its old one.
+  - Known limit: swapping two of Grifo's own shortcuts in one save reports a false "another
+    program" failure; set one to something else first.
 
 ## T11 — Docs, build and end-to-end check  ·  [ ]
 - Acceptance:

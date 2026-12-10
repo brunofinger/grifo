@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from grifo.adapters.selection import restore_clipboard
+from grifo.adapters.selection import restore_clipboard, wait_for_modifiers
 from grifo.core.actions import ActionError
 from grifo.core.ports import Desktop
 
@@ -29,6 +29,7 @@ def replace_with(desktop: Desktop, text: str, hide: Callable[[], None]) -> None:
     desktop.set_clipboard(text)
     hide()
     desktop.sleep(FOCUS_DELAY_MS)
+    wait_for_modifiers(desktop)  # Ctrl+V with Shift still held would be something else
     desktop.send_paste()
     desktop.sleep(PASTE_DELAY_MS)
     restore_clipboard(desktop, old)

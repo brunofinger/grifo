@@ -721,3 +721,25 @@ def test_removing_a_language_drops_its_shortcut_problem(make):
     w.languages.setCurrentRow(1)
     w.remove_language_button.click()
     assert w.save_button.isEnabled() and "ai_translate:French" not in w.actions_tab.items
+
+
+def test_a_refused_save_shows_the_reason_next_to_the_shortcut(make, monkeypatch):
+    from grifo.core.actions import ActionError
+
+    w = make()
+
+    def refuse(settings, key):
+        raise ActionError("Fix text: Already used by the palette")
+
+    monkeypatch.setattr(w._service, "save", refuse)
+    w.tabs.setCurrentWidget(w.ai_tab)
+    w.save_button.click()
+    assert w.isVisible() and w.tabs.currentWidget() is w.general_tab
+    assert w.hotkey_error.text() == "Fix text: Already used by the palette"
+
+
+def test_no_action_problems_keeps_the_current_tab(make):
+    w = make()
+    w.tabs.setCurrentWidget(w.ai_tab)
+    w.show_hotkey_problems({})
+    assert w.tabs.currentWidget() is w.ai_tab

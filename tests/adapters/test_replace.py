@@ -13,7 +13,7 @@ def test_records_exact_sequence():
         ("set_clipboard", "new text"),
         "hide",
         ("sleep", 150),
-        "send_paste",
+        ("send_paste", 150),
         ("sleep", 400),
         ("set_clipboard", "old"),
     ]
@@ -31,3 +31,19 @@ def test_empty_text():
     with pytest.raises(ActionError, match="Nothing to replace"):
         replace_with(d, "", hide=lambda: hidden.append(1))
     assert d.calls == [] and hidden == []
+
+
+def test_paste_waits_until_the_shortcut_keys_are_released():
+    # An action shortcut (Ctrl+Shift+K) may still be held when a fast answer arrives:
+    # Ctrl+V with Shift held would be a different command.
+    d = FakeDesktop(clipboard="old", modifiers_ms=300)
+    replace_with(d, "fixed", hide=lambda: None)
+    paste_at = next(c[1] for c in d.calls if isinstance(c, tuple) and c[0] == "send_paste")
+    assert paste_at >= 300
+
+
+def test_paste_gives_up_waiting_after_half_a_second():
+    d = FakeDesktop(clipboard="old", modifiers_ms=10_000)
+    replace_with(d, "fixed", hide=lambda: None)
+    paste_at = next(c[1] for c in d.calls if isinstance(c, tuple) and c[0] == "send_paste")
+    assert 150 + 500 <= paste_at < 150 + 600

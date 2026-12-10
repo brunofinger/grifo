@@ -82,7 +82,7 @@ def test_replace_uses_the_desktop(store):
     desktop = FakeDesktop(clipboard="old")
     svc = service(store, desktop=desktop)
     svc.replace("new", hide=lambda: None)
-    assert "send_paste" in desktop.calls and desktop.clipboard == "old"
+    assert any(c[0] == "send_paste" for c in desktop.calls) and desktop.clipboard == "old"
 
 
 def test_replace_without_desktop(store):

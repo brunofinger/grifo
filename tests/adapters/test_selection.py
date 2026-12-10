@@ -1,6 +1,10 @@
 import pytest
 
-from grifo.adapters.selection import capture_selection, wait_for_modifiers
+from grifo.adapters.selection import (
+    capture_selection,
+    capture_selection_or_word,
+    wait_for_modifiers,
+)
 from tests.fakes import FakeDesktop
 
 
@@ -50,3 +54,21 @@ def test_copy_of_non_text_returns_empty():
     d.send_copy = lambda: setattr(d, "seq", d.seq + 1)  # clipboard changed, but no text
     assert capture_selection(d) == ""
     assert d.calls[-1] == "clear_clipboard"
+
+
+def test_selection_or_word_uses_the_selection_when_there_is_one():
+    d = FakeDesktop(clipboard="old", copied="the selection", word="word")
+    assert capture_selection_or_word(d) == "the selection"
+    assert "send_select_word_left" not in d.calls
+
+
+def test_selection_or_word_selects_the_word_just_typed_when_nothing_is_selected():
+    d = FakeDesktop(clipboard="old", copied=None, word="helo ")
+    assert capture_selection_or_word(d) == "helo "
+    assert d.calls.count("send_select_word_left") == 1
+    assert d.clipboard == "old"  # the user's clipboard is given back
+
+
+def test_selection_or_word_returns_nothing_when_there_is_no_word():
+    d = FakeDesktop(clipboard="old", copied=None, word=None)
+    assert capture_selection_or_word(d) == ""

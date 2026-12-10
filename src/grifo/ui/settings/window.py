@@ -32,6 +32,7 @@ from grifo.core.shortcuts import ACTION_PREFIX, PALETTE
 from grifo.services.palette_service import USAGE_URL
 from grifo.services.settings_service import (
     API_KEY_ENV,
+    HotkeyError,
     Settings,
     SettingsService,
     SignInOutcome,
@@ -422,6 +423,26 @@ class SettingsWindow(QWidget):
         self.hotkey.setFocus()
         self.hotkey.selectAll()
 
+    def show_hotkey_problems(self, problems: dict[str, str]) -> None:
+        """Show shortcuts Windows refused, each where it is set (Save stays enabled).
+
+        The palette's goes next to its field in General; the actions' under their rows,
+        and the Actions tab is shown when the palette shortcut is fine.
+
+        Args:
+            problems: Binding id → message, e.g. "Ctrl+Shift+K is used by another program."
+        """
+        actions = {
+            bid.removeprefix(ACTION_PREFIX): message
+            for bid, message in problems.items()
+            if bid != PALETTE
+        }
+        self.actions_tab.show_problems(actions)
+        if PALETTE in problems:
+            self.show_hotkey_problem(problems[PALETTE])
+        elif actions:
+            self.tabs.setCurrentWidget(self.actions_tab)
+
     def _add_language(self) -> None:
         """Add the typed language (blanks and repeats are ignored)."""
         self._languages = add_language(self._languages, self.new_language.text())
@@ -643,6 +664,10 @@ class SettingsWindow(QWidget):
         key = None if self._service.env_api_key() else self.api_key.text()
         try:
             self._service.save(self.draft(), key)
+        except HotkeyError as exc:
+            self.save_error.hide()
+            self.show_hotkey_problems(exc.failures)
+            return False
         except ActionError as exc:
             self.save_error.hide()
             self.show_hotkey_problem(str(exc))

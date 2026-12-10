@@ -9,7 +9,13 @@ from grifo.adapters.storage import config
 from grifo.adapters.storage.config import Settings
 from grifo.adapters.storage.vault import ChatGPTTokens, PlainCipher, SecretStore
 from grifo.core.actions import ActionError
-from grifo.services.settings_service import SettingsService, SignInOutcome, add_language
+from grifo.core.shortcuts import PALETTE, ActionHotkey
+from grifo.services.settings_service import (
+    HotkeyError,
+    SettingsService,
+    SignInOutcome,
+    add_language,
+)
 
 
 def tokens(client_id="oaiapp_1"):
@@ -64,7 +70,7 @@ def auth(store):
 
 @pytest.fixture
 def make(store, path, auth):
-    def _make(environ=None, on_saved=None, register_hotkey=None):
+    def _make(environ=None, on_saved=None, register_hotkeys=None):
         return SettingsService(
             store,
             httpx.Client(transport=httpx.MockTransport(api)),
@@ -73,7 +79,7 @@ def make(store, path, auth):
             sign_in_fn=auth.sign_in,
             revoke_fn=auth.revoke,
             on_saved=on_saved,
-            register_hotkey=register_hotkey,
+            register_hotkeys=register_hotkeys,
         )
 
     return _make
@@ -110,28 +116,49 @@ def test_copies_include_the_action_lists(make, path):
     assert fresh.action_hotkeys == {"ai_fix": ActionHotkey("ctrl+shift+k")}
 
 
+class FakeRegistrar:
+    """Records each registration and refuses the shortcut texts in `taken`."""
+
+    def __init__(self, taken=(), path=None):
+        self.taken = set(taken)
+        self.path = path
+        self.calls = []
+
+    def __call__(self, wanted):
+        on_disk = config.load(self.path).hotkey if self.path else None
+        self.calls.append((dict(wanted), on_disk))
+        return {bid: "taken" for bid, text in wanted.items() if text in self.taken}
+
+    @property
+    def wanted(self):
+        return [call[0] for call in self.calls]
+
+
 def test_bug_taken_shortcut_is_not_saved(make, path, store):
     saved = []
-    svc = make(on_saved=saved.append, register_hotkey=lambda hotkey: f"{hotkey} is taken")
-    with pytest.raises(ActionError, match="ctrl\\+shift\\+k is taken"):
+    registrar = FakeRegistrar(taken={"ctrl+shift+k"})
+    svc = make(on_saved=saved.append, register_hotkeys=registrar)
+    with pytest.raises(HotkeyError, match="ctrl\\+shift\\+k: another program") as caught:
         svc.save(Settings(hotkey=" ctrl+shift+k ", ai_model="m"), "typed-key")
+    assert list(caught.value.failures) == [PALETTE]
     on_disk = config.load(path)
     assert on_disk.hotkey == "ctrl+alt+space" and on_disk.ai_model == ""
     assert svc.settings.hotkey == "ctrl+alt+space"
     assert store.get_api_key({}) == "" and saved == []
+    assert registrar.wanted[-1] == {PALETTE: "ctrl+alt+space"}  # the old one is put back
 
 
 def test_shortcut_is_registered_before_the_file_is_written(make, path):
-    seen = []
-    svc = make(register_hotkey=lambda hotkey: seen.append((hotkey, config.load(path).hotkey)))
+    registrar = FakeRegistrar(path=path)
+    svc = make(register_hotkeys=registrar)
     svc.save(Settings(hotkey=" ctrl+shift+k "), None)
-    assert seen == [("ctrl+shift+k", "ctrl+alt+space")]
+    assert registrar.calls == [({PALETTE: "ctrl+shift+k"}, "ctrl+alt+space")]
     assert config.load(path).hotkey == "ctrl+shift+k"
 
 
 def test_failed_write_goes_back_to_the_previous_shortcut(make, path, monkeypatch):
-    registered = []
-    svc = make(register_hotkey=lambda hotkey: registered.append(hotkey))
+    registrar = FakeRegistrar()
+    svc = make(register_hotkeys=registrar)
 
     def broken(settings, target):
         raise OSError("disk full")
@@ -139,8 +166,50 @@ def test_failed_write_goes_back_to_the_previous_shortcut(make, path, monkeypatch
     monkeypatch.setattr(config, "save", broken)
     with pytest.raises(OSError):
         svc.save(Settings(hotkey="ctrl+shift+k"), None)
-    assert registered == ["ctrl+shift+k", "ctrl+alt+space"]
+    assert registrar.wanted == [{PALETTE: "ctrl+shift+k"}, {PALETTE: "ctrl+alt+space"}]
     assert svc.settings.hotkey == "ctrl+alt+space"
+
+
+def test_save_registers_the_action_shortcuts_with_the_palette(make, path):
+    registrar = FakeRegistrar()
+    svc = make(register_hotkeys=registrar)
+    svc.save(Settings(action_hotkeys={"ai_fix": ActionHotkey("ctrl+shift+u", "replace")}), None)
+    assert registrar.wanted == [{PALETTE: "ctrl+alt+space", "action:ai_fix": "ctrl+shift+u"}]
+    assert config.load(path).action_hotkeys == {"ai_fix": ActionHotkey("ctrl+shift+u", "replace")}
+
+
+def test_bug_taken_action_shortcut_is_not_saved(make, path):
+    registrar = FakeRegistrar(taken={"ctrl+shift+k"})
+    svc = make(register_hotkeys=registrar)
+    with pytest.raises(HotkeyError) as caught:
+        svc.save(Settings(action_hotkeys={"ai_fix": ActionHotkey("ctrl+shift+k")}), None)
+    assert caught.value.failures == {
+        "action:ai_fix": "Ctrl+Shift+K is used by another program. Choose another one."
+    }
+    assert config.load(path).action_hotkeys == {}
+    assert registrar.wanted[-1] == {PALETTE: "ctrl+alt+space"}
+
+
+def test_failure_notice_names_the_action_or_the_palette(make):
+    svc = make()
+    settings = Settings(hotkey="ctrl+q", action_hotkeys={"ai_fix": ActionHotkey("ctrl+shift+k")})
+    assert svc.failure_notice("action:ai_fix", settings) == (
+        "Could not register Ctrl+Shift+K for Fix text: another program is using it."
+    )
+    assert "Could not register the shortcut ctrl+q" in svc.failure_notice(PALETTE, settings)
+    assert svc.failure_notice("action:gone", settings).startswith("Could not register  for")
+
+
+def test_deleting_an_action_with_a_shortcut_releases_it(make):
+    registrar = FakeRegistrar()
+    svc = make(register_hotkeys=registrar)
+    action = svc.add_custom_action("Bullets", "", "Turn into bullets", "wand")
+    plain = svc.add_custom_action("Plain", "", "Plain text", "wand")
+    svc._commit(action_hotkeys={action.id: ActionHotkey("ctrl+shift+b")})
+    svc.delete_custom_action(plain.id)  # no shortcut: nothing to release
+    assert registrar.wanted == []
+    svc.delete_custom_action(action.id)
+    assert registrar.wanted == [{PALETTE: "ctrl+alt+space"}]
 
 
 def test_failed_write_without_a_listener_changes_nothing(make, monkeypatch):
@@ -335,7 +404,6 @@ def test_add_language(languages, text, expected):
 import re  # noqa: E402
 
 from grifo.core.actions import CustomAction  # noqa: E402
-from grifo.core.shortcuts import ActionHotkey  # noqa: E402
 from grifo.services.settings_service import new_custom_action  # noqa: E402
 
 

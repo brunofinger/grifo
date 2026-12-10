@@ -73,3 +73,22 @@ def test_blank_query_still_shows_favorites():
 def test_search_covers_every_action_not_only_favorites():
     assert names(palette_actions(ACTIONS, ["ai_fix"], "upper")) == ["Uppercase"]
     assert names(palette_actions(ACTIONS, ["ai_fix"], "úpper")) == ["Uppercase"]
+
+
+import pytest  # noqa: E402
+
+from grifo.core.textfilter import keep_spacing  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("original", "new", "result"),
+    [
+        ("helo ", "hello", "hello "),
+        ("  helo\n", " hello ", "  hello\n"),
+        ("helo", "hello", "hello"),
+        ("helo ", "", ""),
+        ("   ", " x ", "x"),
+    ],
+)
+def test_keep_spacing(original, new, result):
+    assert keep_spacing(original, new) == result

@@ -717,3 +717,115 @@ def test_ctrl_d_with_nothing_listed_does_nothing(make, qtbot, calls):
 def test_custom_icon_is_used_by_the_row():
     row = ActionRow(Action("custom:ab12cd34", "Bullets", "", Kind.AI, "wand"))
     assert row.icon_name == "wand"
+
+
+# --- run an action directly (an action's own shortcut) -----------------------------------
+
+
+def test_run_now_shows_only_the_running_action_then_the_result(make, calls, qtbot):
+    calls.gate = threading.Event()
+    w = make(text="helo")
+    w.run_now("ai_fix")
+    assert not w.list.isVisible() and not w.search.isVisible()
+    assert w.running_row.isVisible() and w.running_row.description.text() == "Thinking…"
+    calls.gate.set()
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    assert calls.run == [("ai_fix", "helo")]
+    labels = [b.text() for b in w.result_view.buttons]
+    assert any("Copy" in t for t in labels) and any("Back" in t for t in labels)
+    assert calls.replace == []
+
+
+def test_run_now_with_auto_replace_pastes_once_and_closes(make, calls, qtbot):
+    calls.outcome = TextResult(" hello ")
+    w = make(text="helo ")
+    w.run_now("ai_fix", auto_replace=True)
+    qtbot.waitUntil(lambda: bool(calls.replace))
+    assert calls.replace == ["hello "]  # the space after the word is kept
+    qtbot.waitUntil(lambda: not w.isVisible())
+
+
+def test_run_now_auto_replace_shows_errors_and_multi_results(make, calls, qtbot):
+    calls.outcome = ActionError("The AI is busy")
+    w = make()
+    w.run_now("ai_fix", auto_replace=True)
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    assert calls.replace == [] and w.isVisible()
+    calls.outcome = MultiResult([LabeledText("English", "Hello"), LabeledText("Spanish", "Hola")])
+    w2 = make()
+    w2.run_now("ai_translate_all", auto_replace=True)
+    qtbot.waitUntil(lambda: w2.result_view is not None)
+    assert calls.replace == [] and w2.isVisible()
+
+
+def test_run_now_auto_replace_opens_urls_and_closes(make, calls, qtbot):
+    calls.outcome = OpenUrlResult("https://www.google.com/search?q=hi")
+    w = make()
+    w.run_now("web_search", auto_replace=True)
+    qtbot.waitUntil(lambda: bool(calls.urls))
+    assert calls.urls == ["https://www.google.com/search?q=hi"] and not w.isVisible()
+
+
+def test_run_now_without_text_says_so_and_runs_nothing(make, calls):
+    w = make(text="  ")
+    w.run_now("ai_fix", auto_replace=True)
+    assert calls.run == []
+    assert w.result_view is not None and w.result_view.isVisible()
+    assert NO_TEXT in " ".join(label.text() for label in w.result_view.findChildren(QLabel))
+
+
+def test_run_now_of_an_unknown_action_says_it_is_gone(make, calls):
+    w = make()
+    w.run_now("custom:00000000")
+    assert calls.run == []
+    texts = " ".join(label.text() for label in w.result_view.findChildren(QLabel))
+    assert "no longer exists" in texts
+
+
+def test_failed_auto_replace_brings_the_palette_forward_with_the_error(qtbot, calls):
+    def fail(text, hide):
+        hide()
+        raise ActionError("Replace is only available on Windows")
+
+    w = PaletteWindow(
+        actions=ACTIONS,
+        text="helo",
+        run=calls.do_run,
+        copy=calls.copy.append,
+        replace=fail,
+        open_url=calls.urls.append,
+        open_settings=lambda: None,
+    )
+    qtbot.addWidget(w)
+    w.show_near_cursor(activate=False)
+    assert w.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+    w.run_now("ai_fix", auto_replace=True)
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    assert w.isVisible()
+    assert not w.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+
+
+def test_results_shown_after_a_quiet_start_take_the_focus(qtbot, calls):
+    w = PaletteWindow(
+        actions=ACTIONS,
+        text="helo",
+        run=calls.do_run,
+        copy=calls.copy.append,
+        replace=lambda text, hide: None,
+        open_url=calls.urls.append,
+        open_settings=lambda: None,
+    )
+    qtbot.addWidget(w)
+    w.show_near_cursor(activate=False)
+    w.run_now("ai_fix")
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    assert not w.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+
+
+def test_manual_replace_also_keeps_the_spacing(make, calls, qtbot):
+    calls.outcome = TextResult("hello")
+    w = make(text="  helo\n")
+    w.run_now("ai_fix")
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    w._replace_result("hello")
+    assert calls.replace == ["  hello\n"]

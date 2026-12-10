@@ -69,7 +69,7 @@ class SettingsService:
         sign_in_fn: Callable[..., chatgpt_auth.SignInResult] = chatgpt_auth.sign_in,
         revoke_fn: Callable[[httpx.Client, SecretStore], None] = chatgpt_auth.revoke,
         on_saved: Callable[[Settings], None] | None = None,
-        register_hotkey: Callable[[str], str | None] | None = None,
+        register_hotkeys: Callable[[dict[str, str]], dict[str, str]] | None = None,
     ):
         """Create the service and load the settings.
 
@@ -82,9 +82,9 @@ class SettingsService:
             revoke_fn: The sign-out flow (tests inject a fake).
             on_saved: Called with the saved settings (updates the tray and applies "Start
                 with Windows").
-            register_hotkey: Switches the global shortcut, keeping the old one on failure;
-                returns `None` or why it failed. `None` where there is no shortcut (demo,
-                tests).
+            register_hotkeys: Switches the global shortcuts (binding id → text), keeping
+                the old shortcut of any that fails; returns binding id → why, for those.
+                `None` where there are no shortcuts (demo, tests).
         """
         self._store = store
         self._client = client
@@ -93,7 +93,7 @@ class SettingsService:
         self._sign_in = sign_in_fn
         self._revoke = revoke_fn
         self._on_saved = on_saved
-        self._register_hotkey = register_hotkey
+        self._register_hotkeys = register_hotkeys
         self._settings = config.load(path)
         self._lock = threading.Lock()
 
@@ -218,11 +218,13 @@ class SettingsService:
         current = self.settings
         if all(a.id != action_id for a in current.custom_actions):
             return
-        self._commit(
+        saved = self._commit(
             custom_actions=[a for a in current.custom_actions if a.id != action_id],
             favorites=[key for key in current.favorites if key != action_id],
             action_hotkeys={k: v for k, v in current.action_hotkeys.items() if k != action_id},
         )
+        if action_id in current.action_hotkeys:
+            self._register(bindings(saved))  # release its shortcut
 
     # --- API key -------------------------------------------------------------------------
 
@@ -299,19 +301,20 @@ class SettingsService:
             new: The settings from the window.
             api_key: The typed key; `None` leaves the saved key untouched.
 
-        The new shortcut is registered before anything is written: if it cannot be had,
-        nothing is saved and the current shortcut keeps working.
+        The new shortcuts are registered before anything is written: if one cannot be had,
+        nothing is saved and every current shortcut keeps working.
 
         Raises:
             ValueError: If the palette shortcut is invalid.
-            ActionError: If an action shortcut is invalid or already used, or the shortcut
-                could not be registered (e.g. another program uses it); nothing was saved.
+            HotkeyError: If a shortcut could not be registered (another program uses it),
+                with the message for each; nothing was saved.
+            ActionError: If an action shortcut is invalid or already used; nothing was
+                saved.
             OSError: If the file cannot be written; the previous shortcut is restored.
         """
         parse_hotkey(new.hotkey)
         hotkey = new.hotkey.strip()
         current = self.settings
-        previous = current.hotkey
         actions = all_actions(list(new.languages), current.custom_actions)
         known = known_keys(actions)
         action_hotkeys = {
@@ -324,10 +327,11 @@ class SettingsService:
         if problems:  # the window blocks Save first; this is the safety net
             bid, problem = next(iter(problems.items()))
             raise ActionError(f"{names[bid]}: {problem}")
-        if self._register_hotkey is not None:
-            problem = self._register_hotkey(hotkey)
-            if problem is not None:
-                raise ActionError(problem)
+        wanted = dataclasses.replace(new, hotkey=hotkey, action_hotkeys=action_hotkeys)
+        failures = self._register(bindings(wanted))
+        if failures:
+            self._register(bindings(current))  # put back the ones that did switch
+            raise HotkeyError(self.failure_messages(failures, wanted))
         try:
             saved = self._commit(
                 ai_provider=new.ai_provider,
@@ -341,13 +345,80 @@ class SettingsService:
                 action_hotkeys=action_hotkeys,
             )
         except OSError:
-            if self._register_hotkey is not None:
-                self._register_hotkey(previous)
+            self._register(bindings(current))
             raise
         if api_key is not None and not self.env_api_key():
             self._store.set_api_key(api_key)
         if self._on_saved is not None:
             self._on_saved(saved)
+
+    def _register(self, wanted: dict[str, str]) -> dict[str, str]:
+        """Switch the global shortcuts, if there is a listener.
+
+        Args:
+            wanted: Binding id → shortcut text.
+
+        Returns:
+            Binding id → why it failed, for those that could not be registered.
+        """
+        return self._register_hotkeys(wanted) if self._register_hotkeys is not None else {}
+
+    def _hotkey_names(self, settings: Settings) -> dict[str, tuple[str, str]]:
+        """Name every binding of some settings, for messages.
+
+        Args:
+            settings: The settings.
+
+        Returns:
+            Binding id → (action name or "the palette", shortcut text).
+        """
+        actions = all_actions(list(settings.languages), self.settings.custom_actions)
+        names = {binding_id(a.key): a.name for a in actions}
+        names[PALETTE] = "the palette"
+        return {bid: (names.get(bid, bid), text) for bid, text in bindings(settings).items()}
+
+    def failure_messages(self, failures: dict[str, str], settings: Settings) -> dict[str, str]:
+        """Say, for Settings, which shortcuts another program holds.
+
+        Args:
+            failures: Binding id → the listener's reason.
+            settings: The settings the shortcuts come from.
+
+        Returns:
+            Binding id → message shown next to that shortcut.
+        """
+        names = self._hotkey_names(settings)
+        messages = {}
+        for bid in failures:
+            text = names.get(bid, ("", ""))[1]
+            if bid == PALETTE:
+                messages[bid] = (
+                    f"Could not register the shortcut {text}: another program is using it. "
+                    "Choose another one in Settings."
+                )
+            else:
+                messages[bid] = (
+                    f"{self.display_hotkey(text)} is used by another program. Choose another one."
+                )
+        return messages
+
+    def failure_notice(self, bid: str, settings: Settings) -> str:
+        """Say, for the tray, that a shortcut could not be registered at start.
+
+        Args:
+            bid: The binding id.
+            settings: The settings the shortcut comes from.
+
+        Returns:
+            The message, naming the action and its shortcut.
+        """
+        if bid == PALETTE:
+            return self.failure_messages({bid: ""}, settings)[bid]
+        name, text = self._hotkey_names(settings).get(bid, (bid, ""))
+        return (
+            f"Could not register {self.display_hotkey(text)} for {name}: "
+            "another program is using it."
+        )
 
     def hotkey_problems(self, draft: Settings) -> dict[str, str]:
         """Check every shortcut of the window: the palette's and the actions'.
@@ -471,6 +542,23 @@ def add_language(languages: list[str], text: str) -> list[str]:
     if not name or name.casefold() in {lang.casefold() for lang in languages}:
         return list(languages)
     return [*languages, name]
+
+
+class HotkeyError(ActionError):
+    """Some shortcuts could not be registered; nothing was saved.
+
+    Attributes:
+        failures: Binding id → message shown next to that shortcut.
+    """
+
+    def __init__(self, failures: dict[str, str]):
+        """Create the error.
+
+        Args:
+            failures: Binding id → message.
+        """
+        super().__init__(next(iter(failures.values())))
+        self.failures = failures
 
 
 def _custom_action(
