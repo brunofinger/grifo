@@ -1,5 +1,6 @@
 import functools
 import logging
+import subprocess
 import sys
 import threading
 import types
@@ -7,35 +8,53 @@ import uuid
 
 import httpx
 import pytest
+import shiboken6
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from grifo import __version__, app
 from grifo.adapters.storage import config
+from grifo.adapters.storage.config import Settings
 from grifo.adapters.storage.vault import PlainCipher, SecretStore
 from grifo.app import GrifoApp, WindowsParts, autostart_command, main
+from grifo.core.shortcuts import THEN_REPLACE, THEN_SHOW, ActionHotkey
 from grifo.services.single_instance import SingleInstance
+from grifo.ui.palette.busy_bar import MARGIN
 from tests.fakes import FakeDesktop
 
 
 class FakeListener:
-    def __init__(self, on_triggered, on_failed, ok=True):
-        self.on_triggered, self.on_failed, self.ok = on_triggered, on_failed, ok
-        self.started, self.stopped = [], 0
+    """Behaves like `win32.HotkeyListener`: a taken shortcut fails and keeps the old one."""
 
-    def start(self, hotkey):
-        self.started.append(hotkey)
-        if not self.ok:
-            self.on_failed(f"Could not register the shortcut {hotkey}.")
-        return self.ok
+    def __init__(self, on_triggered, taken=()):
+        self.on_triggered, self.taken = on_triggered, set(taken)
+        self.active, self.started, self.stopped = {}, [], 0
+
+    def start(self, bindings):
+        self.started.append(dict(bindings))
+        failures = {}
+        for bid in [bid for bid in self.active if bid not in bindings]:
+            del self.active[bid]
+        for bid, text in bindings.items():
+            if self.active.get(bid) == text:
+                continue
+            if text in self.taken:
+                failures[bid] = "Another program is using this shortcut."
+            else:
+                self.active[bid] = text
+        return failures
 
     def stop(self):
         self.stopped += 1
+        self.active = {}
 
 
 @pytest.fixture(autouse=True)
 def isolated_config(tmp_path, monkeypatch):
+    # Both: Windows reads %APPDATA%, so XDG alone left the user's real settings in use.
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "cfg"))
     monkeypatch.delenv("GRIFO_AI_API_KEY", raising=False)
 
 
@@ -54,11 +73,12 @@ def client():
 def make(qtbot, store, client, tmp_path):
     made = []
 
-    def _make(desktop=None, ok=True, autostart=None):
+    def _make(desktop=None, ok=True, autostart=None, taken=()):
         holder = {}
+        taken = set(taken) | (set() if ok else {"ctrl+alt+space"})
 
-        def factory(on_triggered, on_failed):
-            holder["listener"] = FakeListener(on_triggered, on_failed, ok)
+        def factory(on_triggered):
+            holder["listener"] = FakeListener(on_triggered, taken)
             return holder["listener"]
 
         grifo = GrifoApp(
@@ -77,11 +97,7 @@ def make(qtbot, store, client, tmp_path):
 
     yield _make
     for grifo in made:
-        if grifo.palette is not None:
-            grifo.palette.close()
-        if grifo.settings_window is not None:
-            grifo.settings_window.close()
-        grifo.tray.hide()
+        grifo.close_windows()
 
 
 # --- command line ------------------------------------------------------------------
@@ -125,7 +141,7 @@ def test_start_shows_tray_and_registers_shortcut(make, caplog):
     grifo = make()
     grifo.start()
     assert "Shortcut ctrl+alt+space registered" in caplog.text
-    assert grifo.listener.started == ["ctrl+alt+space"]
+    assert grifo.listener.started == [{"palette": "ctrl+alt+space"}]
     assert grifo.tray.toolTip() == "Grifo — Ctrl+Alt+Space"
     texts = [a.text() for a in grifo.tray.menu.actions() if not a.isSeparator()]
     assert texts == ["Open palette", "Settings", "Quit"]
@@ -136,7 +152,7 @@ def test_shortcut_captures_selection_and_opens_palette(make, qtbot):
     grifo = make(desktop=desktop)
     grifo.start()
     # The real listener calls back on its own thread.
-    threading.Thread(target=grifo.listener.on_triggered).start()
+    threading.Thread(target=grifo.listener.on_triggered, args=("palette",)).start()
     qtbot.waitUntil(lambda: grifo.palette is not None and grifo.palette.isVisible())
     assert grifo.palette.strip.text().startswith("selected words")
     assert ("send_copy", 0) in desktop.calls
@@ -192,11 +208,152 @@ def test_editing_the_shortcut_clears_the_problem(make, qtbot):
     assert window.hotkey_error.text() == "Invalid shortcut"
 
 
+def test_bug_saving_a_taken_shortcut_keeps_the_old_one(make, tmp_path):
+    # Save used to write a shortcut another program owned, unregister the working one
+    # first, and close Settings over the error: no shortcut worked, and the next start
+    # failed again, so the new shortcut looked like it had not been saved.
+    grifo = make(taken={"ctrl+shift+k"})
+    grifo.tray.notify = lambda message: None
+    grifo.start()
+    window = grifo.open_settings()
+    window.hotkey.setText("ctrl+shift+k")
+    window.save_button.click()
+    assert window.isVisible()
+    assert window.hotkey_error.isVisible() and "ctrl+shift+k" in window.hotkey_error.text()
+    assert grifo.listener.active == {"palette": "ctrl+alt+space"}
+    assert config.load(tmp_path / "settings.json").hotkey == "ctrl+alt+space"
+    assert grifo.tray.toolTip() == "Grifo — Ctrl+Alt+Space"
+
+
+def test_saving_a_free_shortcut_switches_to_it(make, tmp_path):
+    grifo = make()
+    grifo.start()
+    window = grifo.open_settings()
+    window.hotkey.setText("ctrl+shift+k")
+    window.save_button.click()
+    assert not window.isVisible()
+    assert grifo.listener.active == {"palette": "ctrl+shift+k"}
+    assert config.load(tmp_path / "settings.json").hotkey == "ctrl+shift+k"
+
+
+def test_saving_the_same_shortcut_retries_after_a_failed_start(make, qtbot):
+    # The other program was closed: saving without changes registers the shortcut now.
+    grifo = make(ok=False)
+    grifo.tray.notify = lambda message: None
+    grifo.start()
+    qtbot.waitUntil(lambda: grifo.settings_window is not None)
+    assert grifo.listener.active == {}
+    grifo.listener.taken.clear()
+    grifo.settings_window.save_button.click()
+    assert grifo.listener.active == {"palette": "ctrl+alt+space"}
+
+
+def test_ctrl_d_in_the_palette_saves_the_favorite(make, qtbot, tmp_path):
+    from PySide6.QtCore import Qt
+
+    grifo = make()
+    palette = grifo.open_palette("x")
+    qtbot.keyClick(palette.search, Qt.Key.Key_D, Qt.KeyboardModifier.ControlModifier)
+    assert config.load(tmp_path / "settings.json").favorites == ["ai_fix"]
+    assert grifo.open_palette("y").visible_keys() == ["ai_fix"]
+
+
 def test_new_palette_replaces_the_open_one(make):
     grifo = make()
     first = grifo.open_palette("one")
     second = grifo.open_palette("two")
     assert not first.isVisible() and second.isVisible()
+
+
+def _run_deferred_deletes():
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_bug_replaced_windows_are_deleted(make):
+    # Closed windows used to stay alive until exit, where they were destroyed after
+    # QApplication and crashed Grifo on Quit.
+    grifo = make()
+    palette = grifo.open_palette("one")
+    grifo.open_palette("two")
+    settings = grifo.open_settings()
+    settings.close()
+    grifo.open_settings()
+    _run_deferred_deletes()
+    assert not shiboken6.isValid(palette)
+    assert not shiboken6.isValid(settings)
+
+
+def test_bug_quit_deletes_windows_and_tray(make):
+    grifo = make()
+    grifo._quit_app = lambda: None
+    palette = grifo.open_palette("x")
+    settings = grifo.open_settings()
+    tray, menu = grifo.tray, grifo.tray.menu
+    grifo.quit()
+    _run_deferred_deletes()
+    assert grifo.palette is None and grifo.settings_window is None
+    for obj in (palette, settings, tray, menu):
+        assert not shiboken6.isValid(obj)
+    grifo.close_windows()  # a second call does nothing
+
+
+def test_quit_does_not_ask_about_unsaved_settings(make, qtbot):
+    from PySide6.QtCore import QTimer
+
+    grifo = make()
+    grifo._quit_app = lambda: None
+    grifo.open_settings().hotkey.setText("ctrl+shift+k")
+    asked = []
+
+    def dismiss():
+        box = QApplication.activeModalWidget()
+        if box is not None:
+            asked.append(box)
+            box.reject()
+
+    QTimer.singleShot(0, dismiss)
+    grifo.quit()
+    qtbot.wait(20)
+    assert asked == []
+
+
+REOPEN_AND_QUIT = """
+import os, tempfile
+from pathlib import Path
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+os.environ["XDG_CONFIG_HOME"] = os.environ["APPDATA"] = tempfile.mkdtemp()
+import httpx
+from PySide6.QtWidgets import QApplication
+from grifo.adapters.storage.vault import PlainCipher, SecretStore
+from grifo.app import GrifoApp
+app = QApplication([])
+tmp = Path(tempfile.mkdtemp())
+with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404))) as client:
+    grifo = GrifoApp(SecretStore(tmp / "v.bin", PlainCipher()), client,
+                     config_file=tmp / "s.json", quit_app=lambda: None)
+    for _ in range(10):
+        grifo.open_palette("hello")
+        app.processEvents()
+        grifo.palette.close()
+        grifo.open_settings()
+        app.processEvents()
+        grifo.settings_window.close()
+        app.processEvents()
+    grifo.quit()
+print("left:", len(app.topLevelWidgets()))
+"""
+
+
+def test_bug_quit_after_reopening_windows_does_not_crash():
+    # A session that opened the palette and Settings 10 times segfaulted on exit.
+    done = subprocess.run(
+        [sys.executable, "-c", REOPEN_AND_QUIT],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert "left: 0" in done.stdout
 
 
 def test_tray_open_uses_clipboard_text(make):
@@ -237,6 +394,111 @@ def test_palette_open_settings(make):
     assert grifo.settings_window.isVisible() and not palette.isVisible()
 
 
+# --- action shortcuts ------------------------------------------------------------------
+
+
+def _with_action_shortcut(tmp_path, then, hotkey="ctrl+shift+u", key="uppercase"):
+    config.save(
+        Settings(action_hotkeys={key: ActionHotkey(hotkey, then)}), tmp_path / "settings.json"
+    )
+
+
+def test_start_registers_the_action_shortcuts(make, tmp_path):
+    _with_action_shortcut(tmp_path, THEN_SHOW)
+    grifo = make()
+    grifo.start()
+    assert grifo.listener.active == {
+        "palette": "ctrl+alt+space",
+        "action:uppercase": "ctrl+shift+u",
+    }
+
+
+def test_action_shortcut_with_replace_fixes_the_word_just_typed(make, tmp_path, qtbot):
+    _with_action_shortcut(tmp_path, THEN_REPLACE)
+    desktop = FakeDesktop(clipboard="old", word="helo ", caret=(400, 300))
+    grifo = make(desktop=desktop)
+    grifo.start()
+    threading.Thread(target=grifo.listener.on_triggered, args=("action:uppercase",)).start()
+    qtbot.waitUntil(lambda: grifo.palette is not None)
+    seen = {"palette": False}
+
+    def check():
+        seen["palette"] |= grifo.palette.isVisible()
+        return any(c[0] == "send_paste" for c in desktop.calls)
+
+    qtbot.waitUntil(check)
+    assert not seen["palette"]  # only the tiny bar shows, never the palette
+    assert "send_select_word_left" in desktop.calls and "caret_position" in desktop.calls
+    assert ("set_clipboard", "HELO ") in desktop.calls
+
+
+def test_quiet_run_puts_the_bar_above_the_caret(make, tmp_path, qtbot):
+    _with_action_shortcut(tmp_path, THEN_REPLACE)
+    grifo = make(desktop=FakeDesktop(copied="text", caret=(400, 300)))
+    grifo.on_hotkey("action:uppercase")
+    bar = grifo.palette.busy_bar
+    assert bar.isVisible() and bar.x() == 400 - MARGIN and bar.geometry().bottom() < 300
+    assert not grifo.palette.isVisible()
+    qtbot.waitUntil(lambda: not grifo.palette._busy)
+
+
+def test_quiet_run_without_a_desktop_says_nothing_is_selected(make, tmp_path):
+    _with_action_shortcut(tmp_path, THEN_REPLACE)
+    grifo = make()
+    grifo.on_hotkey("action:uppercase")
+    assert grifo.palette.isVisible() and grifo.palette.result_view is not None
+    assert grifo.palette.busy_bar is None
+
+
+def test_action_shortcut_with_show_opens_the_result(make, tmp_path, qtbot):
+    _with_action_shortcut(tmp_path, THEN_SHOW)
+    desktop = FakeDesktop(clipboard="old", copied="some text")
+    grifo = make(desktop=desktop)
+    grifo.on_hotkey("action:uppercase")
+    qtbot.waitUntil(lambda: grifo.palette.result_view is not None)
+    assert grifo.palette.isVisible()
+    assert all(c[0] != "send_paste" for c in desktop.calls if isinstance(c, tuple))
+
+
+def test_bug_taken_action_shortcut_at_start_is_reported(make, tmp_path, qtbot):
+    _with_action_shortcut(tmp_path, THEN_REPLACE, hotkey="ctrl+shift+k", key="ai_fix")
+    grifo = make(taken={"ctrl+shift+k"})
+    messages = []
+    grifo.tray.notify = messages.append
+    grifo.start()
+    qtbot.waitUntil(lambda: grifo.settings_window is not None)
+    window = grifo.settings_window
+    assert messages == [
+        "Could not register Ctrl+Shift+K for Fix text: another program is using it."
+    ]
+    assert window.tabs.currentWidget() is window.actions_tab
+    problem = window.actions_tab.items["ai_fix"].problem
+    assert "used by another program" in problem.text()
+    assert grifo.listener.active == {"palette": "ctrl+alt+space"}
+
+
+def test_saving_a_taken_action_shortcut_keeps_settings_open(make, tmp_path):
+    grifo = make(taken={"ctrl+shift+k"})
+    grifo.start()
+    window = grifo.open_settings()
+    window.actions_tab._ask_shortcut = lambda *args: ActionHotkey("ctrl+shift+k")
+    window.actions_tab.edit_shortcut("ai_fix")
+    window.save_button.click()
+    assert window.isVisible()
+    assert window.tabs.currentWidget() is window.actions_tab
+    assert "used by another program" in window.actions_tab.items["ai_fix"].problem.text()
+    assert config.load(tmp_path / "settings.json").action_hotkeys == {}
+    assert grifo.listener.active == {"palette": "ctrl+alt+space"}
+
+
+def test_palette_problem_wins_over_action_problems(make):
+    grifo = make()
+    window = grifo.open_settings()
+    window.show_hotkey_problems({"palette": "Taken", "action:ai_fix": "Also taken"})
+    assert window.tabs.currentWidget() is not window.actions_tab
+    assert window.hotkey_error.text() == "Taken"
+
+
 def test_saving_settings_reapplies_shortcut_and_autostart(make, tmp_path):
     switches = []
     grifo = make(autostart=switches.append)
@@ -245,7 +507,7 @@ def test_saving_settings_reapplies_shortcut_and_autostart(make, tmp_path):
     new.hotkey = "ctrl+shift+g"
     new.start_with_windows = True
     grifo.settings.save(new, None)
-    assert grifo.listener.started == ["ctrl+alt+space", "ctrl+shift+g"]
+    assert grifo.listener.started == [{"palette": "ctrl+alt+space"}, {"palette": "ctrl+shift+g"}]
     assert grifo.tray.toolTip() == "Grifo — Ctrl+Shift+G"
     assert switches == [True]
     assert config.load(tmp_path / "settings.json").hotkey == "ctrl+shift+g"
@@ -285,20 +547,20 @@ def test_run_demo_opens_palette(monkeypatch, qapp):
     seen = {}
 
     def fake_exec(application):
-        seen["visible"] = [w for w in application.topLevelWidgets() if w.isVisible()]
-        for widget in seen["visible"]:
+        visible = [w for w in application.topLevelWidgets() if w.isVisible()]
+        seen["strips"] = [w.strip.text() for w in visible if type(w).__name__ == "PaletteWindow"]
+        for widget in visible:
             widget.close()
         return 0
 
     monkeypatch.setattr(app, "_exec", fake_exec)
     assert app.run_demo("hello") == 0
-    palettes = [w for w in seen["visible"] if type(w).__name__ == "PaletteWindow"]
-    assert palettes and palettes[0].strip.text().startswith("hello")
+    assert seen["strips"] and seen["strips"][0].startswith("hello")
 
 
 def fake_parts(listeners):
-    def factory(on_triggered, on_failed):
-        listener = FakeListener(on_triggered, on_failed)
+    def factory(on_triggered):
+        listener = FakeListener(on_triggered)
         listeners.append(listener)
         return listener
 
@@ -346,8 +608,10 @@ def test_run_windows_starts_and_second_run_shows_settings(
 
     monkeypatch.setattr(app, "_exec", fake_exec)
     assert app.run_windows(fake_parts(listeners)) == 0
-    assert seen == {"second": False, "settings_shown": True}
-    assert listeners[0].started == ["ctrl+alt+space"]
+    # Inside one process Windows cannot deliver the message to the running Grifo; the real
+    # two-process case is tested in test_single_instance.py.
+    assert seen == {"second": False, "settings_shown": sys.platform != "win32"}
+    assert listeners[0].started == [{"palette": "ctrl+alt+space"}]
     log_file = tmp_path / "cfg" / "grifo" / "grifo.log"
     for handler in logging.getLogger().handlers:
         handler.flush()
@@ -377,6 +641,8 @@ def test_windows_parts_uses_win32(monkeypatch):
         lambda enabled, command: calls.append((enabled, command)),
     )
     import grifo.adapters.windows as windows_pkg
+
+    monkeypatch.setattr("grifo.adapters.windows.effects.windows_build", lambda: 0)
 
     monkeypatch.setattr(windows_pkg, "win32", fake, raising=False)
     parts = app.windows_parts()
@@ -431,8 +697,7 @@ def test_effects_reach_the_palette_and_settings(store, client, tmp_path):
     assert palette.has_backdrop and len(effects.popups) == 1
     grifo.open_settings()
     assert len(effects.title_bars) == 1
-    palette.close()
-    grifo.settings_window.close()
+    grifo.close_windows()
 
 
 def test_qt_app_applies_the_theme_once(qapp):

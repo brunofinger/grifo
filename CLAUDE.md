@@ -5,8 +5,10 @@ action palette (AI through the ChatGPT plan or an OpenAI-compatible API + local 
 Copy/Replace. Packaged as an `.exe` with PyInstaller.
 
 ## Planning
-`docs/epics/first-version/{brief,plan,tasks}.md`. Follow `plan.md` (layers, module names,
-functions and messages) and mark the task `[x]` in `tasks.md` when done.
+Current epic: `docs/epics/actions-and-shortcuts/{brief,plan,tasks}.md` (custom actions,
+favorites, per-action global shortcuts). It builds on `docs/epics/first-version/` (done).
+Follow the epic's `plan.md` (layers, module names, functions and messages) and mark the task
+`[x]` in its `tasks.md` when done.
 
 ## Architecture (checked by `tests/test_architecture.py`)
 - `core/` pure rules · `adapters/` disk, AI and Windows · `services/` what the UI calls ·

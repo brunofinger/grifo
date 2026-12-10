@@ -37,6 +37,7 @@ class Tokens:
         text: Body text.
         muted: Descriptions, captions and icons.
         danger: Error text.
+        favorite: The favorite star (gold, at least 3:1 against `bg` and `surface`).
         accent: Selected row and primary button.
         on_accent: Text on `accent`.
         accent_text: Links and focus lines, readable on `bg`.
@@ -51,6 +52,7 @@ class Tokens:
     text: str
     muted: str
     danger: str
+    favorite: str
     accent: str
     on_accent: str
     accent_text: str
@@ -66,6 +68,7 @@ _NEUTRALS = {
         "text": INK,
         "muted": "#6E675B",
         "danger": "#C42B1C",
+        "favorite": "#B97F00",
     },
     True: {
         "bg": "#1E1B18",
@@ -76,6 +79,7 @@ _NEUTRALS = {
         "text": "#F1ECE4",
         "muted": "#A89F91",
         "danger": "#FF99A4",
+        "favorite": "#F5C04A",
     },
 }
 
@@ -227,8 +231,30 @@ QToolTip {{ background: {t.surface}; color: {t.text}; border: 1px solid {t.borde
 #card[backdrop="true"] {{ background: {rgba(t.bg, BACKDROP_ALPHA)}; border: none; }}
 #footerLine {{ background: {t.divider}; max-height: 1px; min-height: 1px; border: none; }}
 #strip {{ color: {t.muted}; font-family: {MONO}; font-size: 12px; }}
-#footer, #empty, #actionDescription, #apiHelp, #testStatus {{ color: {t.muted}; }}
-#footer, #actionDescription, #apiHelp {{ font-size: 12px; }}
+#footer, #empty, #actionDescription, #apiHelp, #testStatus, #favoritesHint {{
+    color: {t.muted};
+}}
+#footer, #actionDescription, #apiHelp, #favoritesHint {{ font-size: 12px; }}
+#favoritesHint {{ padding: 0 4px; }}
+#favoriteStar {{ color: {t.favorite}; font-size: 12px; }}
+QWidget[selected="true"] #favoriteStar {{ color: {t.on_accent}; }}
+#actionsList {{ background: {t.surface}; border: 1px solid {t.border}; border-radius: 8px; }}
+#actionsList > QWidget > QWidget {{ background: {t.surface}; }}
+#sectionLabel {{ color: {t.muted}; font-size: 12px; padding: 8px 4px 2px 4px; }}
+#noFavorites {{ color: {t.muted}; padding: 6px 4px; }}
+#favoriteToggle {{ background: transparent; border: none; border-radius: 4px; padding: 2px; }}
+#favoriteToggle:hover {{ background: {t.hover}; }}
+#favoriteToggle:focus {{ border: 1px solid {t.accent_text}; }}
+#actionItem {{ border-radius: 4px; }}
+QPushButton#shortcutChip {{
+    background: {t.bg}; border: 1px solid {t.border}; border-radius: 4px;
+    padding: 2px 8px; font-size: 12px; color: {t.text};
+}}
+QPushButton#shortcutChip[empty="true"] {{
+    background: transparent; border: 1px dashed {t.divider}; color: {t.muted};
+}}
+QPushButton#shortcutChip:hover {{ background: {t.hover}; }}
+#actionItem[dragging="true"] {{ background: {t.hover}; border: 1px solid {t.border}; }}
 #actionName, #blockLabel {{ font-weight: 600; }}
 #resultTitle, #welcomeTitle {{ font-weight: 600; font-size: 15px; }}
 #aiTag {{
@@ -288,6 +314,14 @@ QGroupBox {{
 QGroupBox::title {{ subcontrol-origin: margin; left: 4px; top: 2px; color: {t.text}; }}
 QGroupBox QWidget {{ font-weight: 400; }}
 QCheckBox {{ spacing: 8px; }}
+
+QTabWidget::pane {{ border: none; border-top: 1px solid {t.divider}; top: -1px; }}
+QTabBar::tab {{
+    background: transparent; color: {t.muted}; padding: 6px 14px; margin-right: 2px;
+    border: none; border-bottom: 2px solid transparent;
+}}
+QTabBar::tab:hover {{ color: {t.text}; }}
+QTabBar::tab:selected {{ color: {t.text}; border-bottom: 2px solid {t.accent_text}; }}
 
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; }}
 QScrollBar::handle:vertical {{

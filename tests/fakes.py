@@ -4,9 +4,13 @@
 class FakeDesktop:
     """Records every call; `send_copy` puts `copied` on the clipboard after `copy_delay_ms`."""
 
-    def __init__(self, clipboard=None, copied=None, copy_delay_ms=0, modifiers_ms=0):
+    def __init__(
+        self, clipboard=None, copied=None, copy_delay_ms=0, modifiers_ms=0, word=None, caret=None
+    ):
         self.clipboard = clipboard
         self.copied = copied
+        self.caret = caret  # where the text cursor is, or None
+        self.word = word  # what Ctrl+C copies once the word before the cursor is selected
         self.copy_delay_ms = copy_delay_ms
         self.modifiers_ms = modifiers_ms
         self.seq = 1
@@ -47,7 +51,15 @@ class FakeDesktop:
             self.pending_copy_at = self.now + self.copy_delay_ms
 
     def send_paste(self):
-        self.calls.append("send_paste")
+        self.calls.append(("send_paste", self.now))
+
+    def caret_position(self):
+        self.calls.append("caret_position")
+        return self.caret
+
+    def send_select_word_left(self):
+        self.calls.append("send_select_word_left")
+        self.copied = self.word
 
     def sleep(self, ms):
         self.calls.append(("sleep", ms))

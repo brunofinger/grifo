@@ -20,9 +20,6 @@ from PySide6.QtGui import (
     QCursor,
     QGuiApplication,
     QKeyEvent,
-    QPainter,
-    QPaintEvent,
-    QPixmap,
 )
 from PySide6.QtWidgets import (
     QFrame,
@@ -47,11 +44,12 @@ from grifo.core.actions import (
     Result,
     TextResult,
 )
-from grifo.core.textfilter import filter_actions
+from grifo.core.textfilter import keep_spacing, palette_actions
 from grifo.services.palette_service import CHATGPT_FOOTER, USAGE_URL
 from grifo.services.worker import run_in_background
 from grifo.ui import theme
-from grifo.ui.icon import icon_name, icon_pixmap
+from grifo.ui.icon import IconView, icon_name, icon_pixmap
+from grifo.ui.palette.busy_bar import BusyBar
 from grifo.ui.palette.result_view import ResultView
 
 log = logging.getLogger(__name__)
@@ -60,6 +58,8 @@ WIDTH, HEIGHT = 560, 440
 STRIP_CHARS = 60
 NO_TEXT = "No text selected — select some text and press the shortcut again."
 UNEXPECTED = "Something went wrong. Try again."
+GONE = "This action no longer exists. Check its shortcut in Settings."
+FAVORITES_HINT = "Favorites · type to search all actions"
 _KEY_ROLE = Qt.ItemDataRole.UserRole
 _CURSOR_OFFSET = 12
 
@@ -114,43 +114,6 @@ def place_within(anchor: QPoint, size: QSize, area: QRect) -> QPoint:
     return QPoint(x, y)
 
 
-class IconView(QWidget):
-    """A fixed-size widget that paints one icon pixmap (not a label, so row texts stay labels).
-
-    Attributes:
-        pixmap: The icon being shown.
-    """
-
-    def __init__(self, size: int):
-        """Create an empty icon area.
-
-        Args:
-            size: Width and height in device-independent pixels.
-        """
-        super().__init__(objectName="actionIcon")
-        self.setFixedSize(size, size)
-        self.pixmap = QPixmap()
-
-    def setPixmap(self, pixmap: QPixmap) -> None:  # noqa: N802 (Qt-style name)
-        """Show a new icon.
-
-        Args:
-            pixmap: The icon.
-        """
-        self.pixmap = pixmap
-        self.update()
-
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 (Qt name)
-        """Paint the icon.
-
-        Args:
-            event: The paint event.
-        """
-        painter = QPainter(self)
-        painter.drawPixmap(0, 0, self.pixmap)
-        painter.end()
-
-
 class ActionRow(QWidget):
     """One row of the list: icon, name, description and an "AI" tag for AI actions.
 
@@ -159,22 +122,33 @@ class ActionRow(QWidget):
         icon_name: Which icon it shows.
         description: The description label (shows "Thinking…" while running).
         tag: The "AI" tag, or `None` for local actions.
+        star: The favorite star after the name, or `None` when not a favorite.
     """
 
-    def __init__(self, action: Action):
+    def __init__(self, action: Action, favorite: bool = False):
         """Create the row.
 
         Args:
             action: The action shown.
+            favorite: Whether to show the favorite star.
         """
         super().__init__()
-        self.icon_name = icon_name(action.key)
+        self.icon_name = icon_name(action)
         self.icon = IconView(ICON_SIZE)
         name = QLabel(action.name, objectName="actionName")
         self.description = QLabel(action.description, objectName="actionDescription")
+        title = QHBoxLayout()
+        title.setSpacing(6)
+        title.addWidget(name)
+        self.star: QLabel | None = None
+        if favorite:
+            self.star = QLabel("★", objectName="favoriteStar")
+            self.star.setToolTip("Favorite (Ctrl+D)")
+            title.addWidget(self.star)
+        title.addStretch(1)
         texts = QVBoxLayout()
         texts.setSpacing(0)
-        texts.addWidget(name)
+        texts.addLayout(title)
         texts.addWidget(self.description)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 6, 8, 6)
@@ -210,6 +184,8 @@ class PaletteWindow(QWidget):
 
     Attributes:
         result_view: The result screen being shown, or `None` on the list.
+        running_row: The row of an action run from its shortcut, while it runs.
+        busy_bar: The progress bar of a quiet run (`run_quietly`), while it runs.
     """
 
     def __init__(
@@ -223,6 +199,8 @@ class PaletteWindow(QWidget):
         open_settings: Callable[[], None],
         footer_text: str = "",
         backdrop: Backdrop | None = None,
+        favorites: list[str] | None = None,
+        toggle_favorite: Callable[[str], list[str]] | None = None,
     ):
         """Create the palette.
 
@@ -238,6 +216,10 @@ class PaletteWindow(QWidget):
             footer_text: `CHATGPT_FOOTER`, `"AI: <model>"` or `""`.
             backdrop: `(window handle, dark) -> bool`: asks Windows 11 for acrylic behind
                 the window; `None` or `False` keeps the solid background and the shadow.
+            favorites: Keys of the favorite actions, listed alone while the search is
+                empty; `None` or empty lists every action.
+            toggle_favorite: Stars or unstars an action (Ctrl+D) and returns the new
+                favorites; `None` turns Ctrl+D off.
         """
         super().__init__(
             None,
@@ -256,27 +238,37 @@ class PaletteWindow(QWidget):
         self._replace = replace
         self._open_url = open_url
         self._open_settings = open_settings
+        self._favorites = list(favorites or [])
+        self._toggle_favorite = toggle_favorite
         self._busy = False
+        self._quiet = False
+        self._placed = False
+        self.busy_bar: BusyBar | None = None
+        self.running_row: ActionRow | None = None
         self.result_view: ResultView | None = None
+        self._dropped_view: ResultView | None = None
+        self._result_title = ""
 
         self.search = QLineEdit(placeholderText="Search actions…")
         self.search.installEventFilter(self)
-        self.search.textChanged.connect(self._refresh)
+        self.search.textChanged.connect(self._search_changed)
         self.strip = QLabel(strip_text(text), objectName="strip")
         self.list = QListWidget(objectName="actions")
         self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.list.itemActivated.connect(lambda item: self._activate(item))
-        self.list.itemDoubleClicked.connect(lambda item: self._activate(item))
+        self.list.itemActivated.connect(self._activate)
+        self.list.itemDoubleClicked.connect(self._activate)
         self.list.currentItemChanged.connect(self._mark_selected)
         self.empty = QLabel(objectName="empty", alignment=Qt.AlignmentFlag.AlignCenter)
         self.empty.hide()
+        self.favorites_hint = QLabel(FAVORITES_HINT, objectName="favoritesHint")
+        self.favorites_hint.hide()
 
         self.footer = QLabel(objectName="footer")
         self.usage_button = QPushButton("Manage usage", objectName="usageLink")
         self.usage_button.setFlat(True)
         self.usage_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.usage_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.usage_button.clicked.connect(lambda: self._open_url(USAGE_URL))
+        self.usage_button.clicked.connect(self._open_usage)
         footer = QHBoxLayout()
         footer.setContentsMargins(4, 0, 4, 0)
         footer.addWidget(self.footer)
@@ -292,6 +284,7 @@ class PaletteWindow(QWidget):
         page.addWidget(self.strip)
         page.addWidget(self.list, 1)
         page.addWidget(self.empty, 1)
+        page.addWidget(self.favorites_hint)
         self.stack = QStackedWidget()
         self.stack.addWidget(self.list_page)
 
@@ -347,24 +340,53 @@ class PaletteWindow(QWidget):
         self.footer.setVisible(bool(footer_text))
         self.usage_button.setVisible(is_chatgpt)
 
-    def _refresh(self) -> None:
-        """Fill the list with the actions that match the search, first one selected."""
+    def _refresh(self, row: int = 0) -> None:
+        """Fill the list: the favorites while the search is empty, otherwise the matches.
+
+        Args:
+            row: The row to select (kept inside the list).
+        """
         query = self.search.text()
-        matches = filter_actions(self._actions, query)
+        matches = palette_actions(self._actions, self._favorites, query)
+        favorites = set(self._favorites)
         self.list.clear()
         for action in matches:
             item = QListWidgetItem()
             item.setData(_KEY_ROLE, action.key)
-            row = ActionRow(action)
-            item.setSizeHint(row.sizeHint())
+            widget = ActionRow(action, favorite=action.key in favorites)
+            item.setSizeHint(widget.sizeHint())
             self.list.addItem(item)
-            self.list.setItemWidget(item, row)
+            self.list.setItemWidget(item, widget)
         if matches:
-            self.list.setCurrentRow(0)
-            self._mark_selected(self.list.item(0), None)
+            selected = min(max(row, 0), len(matches) - 1)
+            self.list.setCurrentRow(selected)
+            self._mark_selected(self.list.item(selected), None)
         self.empty.setText(f"No actions found for “{query.strip()}”")
         self.list.setVisible(bool(matches))
         self.empty.setVisible(not matches)
+        showing_favorites = not query.strip() and any(a.key in favorites for a in matches)
+        self.favorites_hint.setVisible(showing_favorites)
+
+    def _search_changed(self, _text: str) -> None:
+        """Refill the list for the new search, first row selected.
+
+        Args:
+            _text: The search text (read again by `_refresh`).
+        """
+        self._refresh()
+
+    def toggle_current_favorite(self) -> None:
+        """Star or unstar the selected action (Ctrl+D), keeping it selected if still listed."""
+        item = self.list.currentItem()
+        if self._toggle_favorite is None or item is None or self.list.isHidden():
+            return
+        key = item.data(_KEY_ROLE)
+        row = self.list.currentRow()
+        self._favorites = self._toggle_favorite(key)
+        self._refresh(row)
+        keys = self.visible_keys()
+        if key in keys:
+            self.list.setCurrentRow(keys.index(key))
 
     def _mark_selected(
         self, current: QListWidgetItem | None, previous: QListWidgetItem | None
@@ -441,6 +463,99 @@ class PaletteWindow(QWidget):
             on_error=lambda exc: self._finished(action, exc),
         )
 
+    def run_now(self, key: str) -> None:
+        """Run one action straight away, without the list (an action's own shortcut).
+
+        The palette shows only that action as running, then its result.
+
+        Args:
+            key: The action key.
+        """
+        action = self._startable(key)
+        if action is None:
+            return
+        self.running_row = ActionRow(action)
+        self.running_row.set_selected(True)
+        self.running_row.description.setText("Thinking…" if action.kind == Kind.AI else "Running…")
+        page = QWidget(self.stack)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(QLabel(strip_text(self._text), objectName="strip"))
+        layout.addWidget(self.running_row)
+        layout.addStretch(1)
+        self.stack.addWidget(page)
+        self.stack.setCurrentWidget(page)
+        self._start(action)
+
+    def run_quietly(self, key: str, anchor: QPoint) -> None:
+        """Run one action and paste its text over the selection, with the palette hidden.
+
+        Only a tiny progress bar shows, above the anchor; the focus stays in the user's
+        program. The palette appears only for what cannot be pasted: an error, several
+        results, or no text selected.
+
+        Args:
+            key: The action key.
+            anchor: Where the bar goes (the top of the text cursor, or the mouse pointer).
+        """
+        action = self._startable(key)
+        if action is None:
+            return
+        self._quiet = True
+        self.busy_bar = BusyBar()
+        self.busy_bar.show_at(anchor)
+        self._start(action)
+
+    def _startable(self, key: str) -> Action | None:
+        """Find an action to run now, or show why it cannot run.
+
+        Args:
+            key: The action key.
+
+        Returns:
+            The action, or `None` after showing the reason (unknown action, no text).
+        """
+        action = next((a for a in self._actions if a.key == key), None)
+        if action is None:
+            self._reveal()
+            self.show_result("Grifo", ActionError(GONE))
+            return None
+        if not self.has_text:
+            self._reveal()
+            self.show_result(action.name, ActionError(NO_TEXT))
+            return None
+        return action
+
+    def _start(self, action: Action) -> None:
+        """Run an action in the background.
+
+        Args:
+            action: The action.
+        """
+        self._busy = True
+        run_in_background(
+            self._run,
+            action.key,
+            self._text,
+            on_done=lambda result: self._finished(action, result),
+            on_error=lambda exc: self._finished(action, exc),
+        )
+
+    def _reveal(self) -> None:
+        """Show the palette with the focus: near the cursor if it was never shown."""
+        if not self._placed:
+            self.show_near_cursor()
+            return
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def _stop_busy_bar(self) -> None:
+        """Remove the progress bar of a quiet run, if any."""
+        if self.busy_bar is not None:
+            self.busy_bar.stop()
+            self.busy_bar = None
+
     def _finished(self, action: Action, outcome: Result | Exception) -> None:
         """Show what the action returned (ignored if the palette was closed meanwhile).
 
@@ -449,8 +564,15 @@ class PaletteWindow(QWidget):
             outcome: Its result, or the exception it raised.
         """
         self._busy = False
-        if not self.isVisible():
+        quiet, self._quiet = self._quiet, False
+        self._stop_busy_bar()
+        if not quiet and not self.isVisible():
             return
+        if quiet and isinstance(outcome, TextResult):
+            self._do_replace(action.name, outcome.value)
+            return
+        if quiet:
+            self._reveal()
         if isinstance(outcome, OpenUrlResult):
             self._open_url(outcome.url)
             self.close()
@@ -469,24 +591,34 @@ class PaletteWindow(QWidget):
             outcome: The text result(s) or the error.
         """
         self._drop_result_view()
+        self._result_title = title
         self.result_view = ResultView(
             title,
             outcome,
             copy=self._copy,
-            replace=lambda text: self._do_replace(title, text),
+            replace=self._replace_result,
             back=self.back,
             open_url=self._open_url,
             open_settings=self._go_to_settings,
+            parent=self.stack,
         )
         self.stack.addWidget(self.result_view)
         self.stack.setCurrentWidget(self.result_view)
         self.result_view.buttons[0].setFocus()  # every result screen has at least Back
 
     def _drop_result_view(self) -> None:
-        """Remove the current result screen, if any."""
+        """Remove the current result screen, if any.
+
+        The view is unparented and kept until the next drop (or until the palette goes),
+        when Python frees it. Not `deleteLater`: Back often runs from the view's own
+        Backspace shortcut, and a deletion still pending when the palette is destroyed
+        crashed Qt on the next event.
+        """
         if self.result_view is not None:
             self.stack.removeWidget(self.result_view)
-            self.result_view.deleteLater()
+            self.result_view.hide()
+            self.result_view.setParent(None)
+            self._dropped_view = self.result_view
             self.result_view = None
 
     def back(self) -> None:
@@ -497,6 +629,14 @@ class PaletteWindow(QWidget):
         self._refresh()
         self.search.setFocus()
 
+    def _replace_result(self, text: str) -> None:
+        """Replace the selection with a text from the result on screen.
+
+        Args:
+            text: The text to paste.
+        """
+        self._do_replace(self._result_title, text)
+
     def _do_replace(self, title: str, text: str) -> None:
         """Replace the selection and close, or show why it could not.
 
@@ -505,12 +645,20 @@ class PaletteWindow(QWidget):
             text: The text to paste.
         """
         try:
-            self._replace(text, self.hide)
+            self._replace(keep_spacing(self._text, text), self.hide)
         except ActionError as exc:
-            self.show()
+            self._reveal()
             self.show_result(title, exc)
             return
         self.close()
+
+    def _open_usage(self) -> None:
+        """Open the ChatGPT usage page.
+
+        A bound method, not a lambda: PySide holds a connected lambda strongly, so one that
+        captures `self` would keep a closed window alive forever.
+        """
+        self._open_url(USAGE_URL)
 
     def _go_to_settings(self) -> None:
         """Open the settings window and close the palette."""
@@ -518,7 +666,7 @@ class PaletteWindow(QWidget):
         self.close()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
-        """Let the search field drive the list with the arrow keys, Enter and Esc.
+        """Let the search field drive the list: arrow keys, Enter, Esc and Ctrl+D.
 
         Args:
             watched: The object that received the event.
@@ -540,6 +688,9 @@ class PaletteWindow(QWidget):
                 return True
             if key == Qt.Key.Key_Escape:
                 self.close()
+                return True
+            if key == Qt.Key.Key_D and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                self.toggle_current_favorite()
                 return True
         return super().eventFilter(watched, event)
 
@@ -565,14 +716,18 @@ class PaletteWindow(QWidget):
         """
         if event.type() == QEvent.Type.WindowDeactivate:
             self.close()
+        elif event.type() == QEvent.Type.Close:
+            self._quiet = False  # replaced by a new palette: drop the late result
+            self._stop_busy_bar()
         return super().event(event)
 
     def show_near_cursor(self) -> None:
-        """Show the window next to the mouse cursor, inside that screen, focused, fading in."""
+        """Show the window next to the mouse cursor, inside that screen, fading in."""
         anchor = QCursor.pos()
         screen = QGuiApplication.screenAt(anchor) or QGuiApplication.primaryScreen()
         self.move(place_within(anchor, self.size(), screen.availableGeometry()))
         self.setWindowOpacity(0.0)
+        self._placed = True
         self.show()
         self._fade.start()
         self.raise_()

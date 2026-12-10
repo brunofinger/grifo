@@ -155,3 +155,11 @@ def test_default_accent_reads_the_app_palette(qapp):
         assert t._accent() == system_accent(qapp.palette())
     finally:
         t.setParent(None)
+
+
+@pytest.mark.parametrize("dark", [False, True])
+def test_favorite_star_is_gold_and_visible_on_both_backgrounds(dark):
+    tokens = make_tokens(dark)
+    for bg in (tokens.bg, tokens.surface):
+        assert contrast(tokens.favorite, bg) >= 3
+    assert f"#favoriteStar {{ color: {tokens.favorite};" in stylesheet(dark=dark)

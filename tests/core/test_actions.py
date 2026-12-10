@@ -111,3 +111,19 @@ def test_action_error_kind():
 def test_action_error_rejects_unknown_kind():
     with pytest.raises(ValueError):
         ActionError("x", kind="other")
+
+
+def test_action_icon_defaults_to_empty():
+    from grifo.core.actions import Action, Kind
+
+    assert Action("k", "Name", "Desc", Kind.LOCAL).icon == ""
+    assert all(a.icon == "" for a in default_actions(["English"]))
+
+
+def test_custom_action_to_action():
+    from grifo.core.actions import CUSTOM_PREFIX, Action, CustomAction, Kind
+
+    c = CustomAction("custom:ab12cd34", "Bullets", "As a list", "Turn the text below into a list")
+    assert CUSTOM_PREFIX == "custom:"
+    assert c.icon == "sparkles"
+    assert c.to_action() == Action("custom:ab12cd34", "Bullets", "As a list", Kind.AI, "sparkles")

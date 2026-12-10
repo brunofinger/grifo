@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 
 from grifo.core.actions import (
     TRANSLATE_PREFIX,
     ActionError,
+    CustomAction,
     LabeledText,
     MultiResult,
     Result,
@@ -94,14 +96,22 @@ def _translate_all(provider: Provider, languages: list[str], text: str) -> Multi
     return MultiResult(items)
 
 
-def execute(key: str, text: str, languages: list[str], provider: Provider | None) -> Result:
+def execute(
+    key: str,
+    text: str,
+    languages: list[str],
+    provider: Provider | None,
+    custom: Mapping[str, CustomAction] | None = None,
+) -> Result:
     """Run an action on the selected text.
 
     Args:
-        key: Action key (e.g. `ai_fix`, `ai_translate:English`, `uppercase`).
+        key: Action key (e.g. `ai_fix`, `ai_translate:English`, `uppercase`,
+            `custom:ab12cd34`).
         text: Selected text.
         languages: Configured languages (used by "Translate to all languages").
         provider: AI provider; may be `None` when only local actions are used.
+        custom: The user's custom actions, by key.
 
     Returns:
         The action result: one text, several labeled texts or an address to open.
@@ -116,7 +126,7 @@ def execute(key: str, text: str, languages: list[str], provider: Provider | None
         if not languages:
             raise ActionError("Add languages in Settings", kind="not_configured")
         return _translate_all(_require(provider), languages, text)
-    prompt = prompt_for(key, text)
+    prompt = prompt_for(key, text, custom)
     if prompt is not None:
         return TextResult(_require(provider).complete(prompt))
     return run_local(key, text)

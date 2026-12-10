@@ -127,6 +127,19 @@ class Desktop(Protocol):
         """Simulate Ctrl+V in the focused program."""
         ...
 
+    def caret_position(self) -> tuple[int, int] | None:
+        """Find the text cursor in the focused program.
+
+        Returns:
+            Its top-left corner in physical screen pixels, or `None` when the program does
+            not report one.
+        """
+        ...
+
+    def send_select_word_left(self) -> None:
+        """Simulate Ctrl+Shift+Left: select the word before the cursor."""
+        ...
+
     def sleep(self, ms: int) -> None:
         """Wait.
 

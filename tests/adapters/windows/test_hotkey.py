@@ -62,3 +62,29 @@ def test_supported_keys(text, vk):
 def test_invalid(text):
     with pytest.raises(ValueError, match="Invalid shortcut"):
         parse_hotkey(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("ctrl+shift+k", "Ctrl+Shift+K"),
+        ("alt+f12", "Alt+F12"),
+        ("ctrl+alt+space", "Ctrl+Alt+Space"),
+        ("Alt + CONTROL + Space", "Ctrl+Alt+Space"),
+        ("win+shift+7", "Win+Shift+7"),
+        ("ctrl+return", "Ctrl+Enter"),
+        ("alt+tab", "Alt+Tab"),
+    ],
+)
+def test_format_hotkey_normalizes_for_display(text, shown):
+    from grifo.adapters.windows.hotkey import format_hotkey
+
+    assert format_hotkey(text) == shown
+
+
+@pytest.mark.parametrize("text", ["", "ctrl+", "k", "ctrl+ctrl+k", "hyper+k"])
+def test_format_hotkey_rejects_invalid_text(text):
+    from grifo.adapters.windows.hotkey import format_hotkey
+
+    with pytest.raises(ValueError, match="Invalid shortcut"):
+        format_hotkey(text)

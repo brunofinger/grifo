@@ -6,10 +6,12 @@ Import this module only when `sys.platform == "win32"`.
 from __future__ import annotations
 
 import ctypes
+import queue
 import threading
 import time
 from collections.abc import Callable
 from ctypes import wintypes
+from dataclasses import dataclass, field
 
 from grifo.adapters.windows.hotkey import parse_hotkey
 
@@ -140,6 +142,8 @@ _INPUT_KEYBOARD = 1
 _KEYEVENTF_KEYUP = 0x0002
 _VK_SHIFT, _VK_CONTROL, _VK_MENU, _VK_LWIN, _VK_RWIN = 0x10, 0x11, 0x12, 0x5B, 0x5C
 _VK_C, _VK_V = 0x43, 0x56
+_VK_LEFT = 0x25
+_KEYEVENTF_EXTENDEDKEY = 0x0001
 _OPEN_RETRIES = 10
 
 
@@ -180,6 +184,26 @@ class _Input(ctypes.Structure):
     _fields_ = [("type", wintypes.DWORD), ("u", _InputUnion)]
 
 
+class _GUIThreadInfo(ctypes.Structure):
+    """`GUITHREADINFO`: focus and caret of a thread."""
+
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("hwndActive", wintypes.HWND),
+        ("hwndFocus", wintypes.HWND),
+        ("hwndCapture", wintypes.HWND),
+        ("hwndMenuOwner", wintypes.HWND),
+        ("hwndMoveSize", wintypes.HWND),
+        ("hwndCaret", wintypes.HWND),
+        ("rcCaret", wintypes.RECT),
+    ]
+
+
+_user32.GetGUIThreadInfo.argtypes = [wintypes.DWORD, ctypes.POINTER(_GUIThreadInfo)]
+_user32.GetGUIThreadInfo.restype = wintypes.BOOL
+_user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+_user32.ClientToScreen.restype = wintypes.BOOL
 _user32.OpenClipboard.argtypes = [wintypes.HWND]
 _user32.OpenClipboard.restype = wintypes.BOOL
 _user32.CloseClipboard.restype = wintypes.BOOL
@@ -283,19 +307,36 @@ class _OpenClipboard:
         _user32.CloseClipboard()
 
 
-def _key_input(vk: int, up: bool) -> _Input:
+def _key_input(vk: int, up: bool, extended: bool = False) -> _Input:
     """Build one keyboard event for `SendInput`.
 
     Args:
         vk: Virtual-key code.
         up: `True` for key release, `False` for key press.
+        extended: Whether it is an extended key (the arrows), so programs read the arrow
+            and not the number pad.
 
     Returns:
         The `INPUT` structure.
     """
+    flags = (_KEYEVENTF_KEYUP if up else 0) | (_KEYEVENTF_EXTENDEDKEY if extended else 0)
     event = _Input(type=_INPUT_KEYBOARD)
-    event.u.ki = _KeybdInput(wVk=vk, dwFlags=_KEYEVENTF_KEYUP if up else 0)
+    event.u.ki = _KeybdInput(wVk=vk, dwFlags=flags)
     return event
+
+
+def _send(events: list[_Input]) -> None:
+    """Send keyboard events to the focused program.
+
+    Args:
+        events: The events, in order.
+
+    Raises:
+        OSError: If Windows blocked the input (for example, an elevated program is focused).
+    """
+    array = (_Input * len(events))(*events)
+    if _user32.SendInput(len(events), array, ctypes.sizeof(_Input)) != len(events):
+        raise OSError(ctypes.get_last_error(), "SendInput was blocked")
 
 
 def _send_ctrl(vk: int) -> None:
@@ -307,14 +348,14 @@ def _send_ctrl(vk: int) -> None:
     Raises:
         OSError: If Windows blocked the input (for example, an elevated program is focused).
     """
-    events = (_Input * 4)(
-        _key_input(_VK_CONTROL, False),
-        _key_input(vk, False),
-        _key_input(vk, True),
-        _key_input(_VK_CONTROL, True),
+    _send(
+        [
+            _key_input(_VK_CONTROL, False),
+            _key_input(vk, False),
+            _key_input(vk, True),
+            _key_input(_VK_CONTROL, True),
+        ]
     )
-    if _user32.SendInput(len(events), events, ctypes.sizeof(_Input)) != len(events):
-        raise OSError(ctypes.get_last_error(), "SendInput was blocked")
 
 
 class Win32Desktop:
@@ -394,6 +435,36 @@ class Win32Desktop:
         """Simulate Ctrl+V in the focused program."""
         _send_ctrl(_VK_V)
 
+    def caret_position(self) -> tuple[int, int] | None:
+        """Find the top-left corner of the text cursor in the focused program.
+
+        Classic Windows programs (Notepad, Word) report it; most browsers and Electron
+        programs do not.
+
+        Returns:
+            The point in physical screen pixels, or `None` when no caret is reported.
+        """
+        info = _GUIThreadInfo(cbSize=ctypes.sizeof(_GUIThreadInfo))
+        if not _user32.GetGUIThreadInfo(0, ctypes.byref(info)) or not info.hwndCaret:
+            return None
+        point = wintypes.POINT(info.rcCaret.left, info.rcCaret.top)
+        if not _user32.ClientToScreen(info.hwndCaret, ctypes.byref(point)):
+            return None
+        return point.x, point.y
+
+    def send_select_word_left(self) -> None:
+        """Simulate Ctrl+Shift+Left: select the word before the cursor."""
+        _send(
+            [
+                _key_input(_VK_CONTROL, False),
+                _key_input(_VK_SHIFT, False),
+                _key_input(_VK_LEFT, False, extended=True),
+                _key_input(_VK_LEFT, True, extended=True),
+                _key_input(_VK_SHIFT, True),
+                _key_input(_VK_CONTROL, True),
+            ]
+        )
+
     def sleep(self, ms: int) -> None:
         """Wait.
 
@@ -408,7 +479,7 @@ class Win32Desktop:
 _WM_HOTKEY = 0x0312
 _WM_QUIT = 0x0012
 _PM_NOREMOVE = 0x0000
-_HOTKEY_ID = 1
+_WM_SWITCH = 0x8000 + 1  # WM_APP + 1: "change the registrations"
 
 _user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
 _user32.RegisterHotKey.restype = wintypes.BOOL
@@ -439,85 +510,147 @@ _user32.PostThreadMessageW.restype = wintypes.BOOL
 _kernel32.GetCurrentThreadId.restype = wintypes.DWORD
 
 
-class HotkeyListener:
-    """Registers a global shortcut with `RegisterHotKey` on its own message thread.
+TAKEN = "Another program is using this shortcut."
 
-    The callbacks run on that thread, not on the Qt main thread: the caller must hand
-    them over (for example, by emitting a Qt signal, which Qt queues across threads).
+
+@dataclass
+class _Switch:
+    """One request to the listener thread: the bindings wanted and, once done, failures.
+
+    Attributes:
+        wanted: Binding id → parsed `(modifiers, vk)`.
+        failures: Binding id → message, for those that could not be registered.
+        done: Set by the listener thread when the switch is finished.
     """
 
-    def __init__(self, on_triggered: Callable[[], None], on_failed: Callable[[str], None]):
+    wanted: dict[str, tuple[int, int]]
+    failures: dict[str, str] = field(default_factory=dict)
+    done: threading.Event = field(default_factory=threading.Event)
+
+
+class HotkeyListener:
+    """Registers global shortcuts with `RegisterHotKey`, all on one message thread.
+
+    Each binding (`"palette"`, `"action:ai_fix"`, …) gets a numeric hotkey id. Windows
+    delivers `WM_HOTKEY` to the thread that registered the shortcut, so every registration
+    happens on the listener thread: `start` hands it a request and waits for the answer.
+
+    `on_triggered` runs on that thread, not on the Qt main thread: the caller must hand it
+    over (for example, by emitting a Qt signal, which Qt queues across threads).
+    """
+
+    def __init__(self, on_triggered: Callable[[str], None]):
         """Create the listener (nothing is registered until `start`).
 
         Args:
-            on_triggered: Called every time the user presses the shortcut.
-            on_failed: Called with a message for the user when the shortcut cannot be
-                registered (usually because another program already uses it).
+            on_triggered: Called with the binding id every time its shortcut is pressed.
         """
         self._on_triggered = on_triggered
-        self._on_failed = on_failed
         self._thread: threading.Thread | None = None
         self._thread_id = 0
+        self._requests: queue.Queue[_Switch] = queue.Queue()
+        # Owned by the listener thread once it runs:
+        self._registered: dict[str, tuple[int, tuple[int, int]]] = {}
+        self._ids: dict[int, str] = {}
+        self._next_id = 1
 
-    def start(self, hotkey: str) -> bool:
-        """Register the shortcut, replacing any previous one.
+    def start(self, bindings: dict[str, str]) -> dict[str, str]:
+        """Switch to these shortcuts, keeping the old one of any that cannot be had.
+
+        Bindings no longer wanted are released first. A new or changed binding is
+        registered before its old shortcut is released, so one that another program holds
+        keeps working with its old shortcut. Unchanged bindings are left alone.
 
         Args:
-            hotkey: Shortcut text, e.g. `ctrl+alt+space`.
+            bindings: Binding id → shortcut text, e.g. `{"palette": "ctrl+alt+space"}`.
 
         Returns:
-            `True` if the shortcut was registered; `False` if it failed (`on_failed` was
-            called).
+            Binding id → message for each binding that could not be registered (empty when
+            every shortcut is active).
 
         Raises:
-            ValueError: If the shortcut text is invalid.
+            ValueError: If a shortcut text is invalid (nothing is changed).
         """
-        modifiers, vk = parse_hotkey(hotkey)
-        self.stop()
+        wanted = {bid: parse_hotkey(text) for bid, text in bindings.items()}
+        self._ensure_thread()
+        request = _Switch(wanted)
+        self._requests.put(request)
+        _user32.PostThreadMessageW(self._thread_id, _WM_SWITCH, 0, 0)
+        request.done.wait()
+        return request.failures
+
+    def _ensure_thread(self) -> None:
+        """Start the listener thread and wait for its message queue, if not running."""
+        if self._thread is not None:
+            return
         ready = threading.Event()
-        result: list[bool] = []
-        thread = threading.Thread(
-            target=self._run, args=(modifiers, vk, ready, result), daemon=True
-        )
+        thread = threading.Thread(target=self._run, args=(ready,), daemon=True)
         thread.start()
         ready.wait()
-        if not result[0]:
-            thread.join()
-            self._on_failed(
-                f"Could not register the shortcut {hotkey}: another program is using it. "
-                "Choose another one in Settings."
-            )
-            return False
         self._thread = thread
-        return True
 
-    def _run(self, modifiers: int, vk: int, ready: threading.Event, result: list[bool]) -> None:
+    def _run(self, ready: threading.Event) -> None:
         """Message loop of the listener thread.
 
         Args:
-            modifiers: `MOD_*` flags.
-            vk: Virtual-key code.
-            ready: Set once the registration result is known.
-            result: Receives whether the registration worked.
+            ready: Set once the thread can receive requests.
         """
         msg = wintypes.MSG()
-        # Create this thread's message queue so `stop` can post WM_QUIT to it.
+        # Create this thread's message queue so requests and WM_QUIT can be posted to it.
         _user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, _PM_NOREMOVE)
         self._thread_id = _kernel32.GetCurrentThreadId()
-        ok = bool(_user32.RegisterHotKey(None, _HOTKEY_ID, modifiers, vk))
-        result.append(ok)
         ready.set()
-        if not ok:
-            return
         try:
             while _user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-                if msg.message == _WM_HOTKEY and msg.wParam == _HOTKEY_ID:
-                    self._on_triggered()
+                if msg.message == _WM_HOTKEY and msg.wParam in self._ids:
+                    self._on_triggered(self._ids[msg.wParam])
+                elif msg.message == _WM_SWITCH:
+                    self._serve()
         finally:
-            _user32.UnregisterHotKey(None, _HOTKEY_ID)
+            for hotkey_id in self._ids:
+                _user32.UnregisterHotKey(None, hotkey_id)
+            self._ids.clear()
+            self._registered.clear()
+
+    def _serve(self) -> None:
+        """Carry out every waiting request (on the listener thread)."""
+        while not self._requests.empty():
+            request = self._requests.get_nowait()
+            request.failures = self._switch(request.wanted)
+            request.done.set()
+
+    def _switch(self, wanted: dict[str, tuple[int, int]]) -> dict[str, str]:
+        """Change the registrations to `wanted` (on the listener thread).
+
+        Args:
+            wanted: Binding id → parsed shortcut.
+
+        Returns:
+            Binding id → message for those that could not be registered.
+        """
+        for bid in [b for b in self._registered if b not in wanted]:
+            hotkey_id, _ = self._registered.pop(bid)
+            _user32.UnregisterHotKey(None, hotkey_id)
+            del self._ids[hotkey_id]
+        failures: dict[str, str] = {}
+        for bid, keys in wanted.items():
+            old = self._registered.get(bid)
+            if old is not None and old[1] == keys:
+                continue
+            hotkey_id = self._next_id
+            self._next_id += 1
+            if not _user32.RegisterHotKey(None, hotkey_id, *keys):
+                failures[bid] = TAKEN
+                continue
+            if old is not None:
+                _user32.UnregisterHotKey(None, old[0])
+                del self._ids[old[0]]
+            self._registered[bid] = (hotkey_id, keys)
+            self._ids[hotkey_id] = bid
+        return failures
 
     def stop(self) -> None:
-        """Unregister the shortcut and end the thread (does nothing if not running)."""
+        """Unregister every shortcut and end the thread (does nothing if not running)."""
         thread = self._thread
         if thread is None:
             return

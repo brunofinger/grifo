@@ -1,4 +1,5 @@
 import threading
+import types
 
 import httpx
 import pytest
@@ -11,7 +12,7 @@ from grifo.adapters.storage.config import Settings
 from grifo.adapters.storage.vault import ChatGPTTokens, PlainCipher, SecretStore
 from grifo.services.settings_service import SettingsService
 from grifo.ui.settings.welcome import BODY, TITLE, ChatGPTWelcome
-from grifo.ui.settings.window import ENV_KEY_TEXT, WAITING, SettingsWindow
+from grifo.ui.settings.window import ENV_KEY_TEXT, UNSAVED_TEXT, WAITING, SettingsWindow
 
 MODELS = [
     {"slug": "gpt-5", "display_name": "GPT-5", "visibility": "list"},
@@ -86,7 +87,17 @@ def urls():
 
 
 @pytest.fixture
-def make(qtbot, store, path, auth, fake_api, urls):
+def asks():
+    """Answers to "Save your changes?" (`answer`) and how many times it was asked."""
+    return types.SimpleNamespace(answer="discard", count=0)
+
+
+@pytest.fixture
+def make(qtbot, store, path, auth, fake_api, urls, asks):
+    def ask():
+        asks.count += 1
+        return asks.answer
+
     def _make(environ=None, settings=None):
         if settings is not None:
             config.save(settings, path)
@@ -98,7 +109,7 @@ def make(qtbot, store, path, auth, fake_api, urls):
             sign_in_fn=auth.sign_in,
             revoke_fn=auth.revoke,
         )
-        w = SettingsWindow(service, urls.append)
+        w = SettingsWindow(service, urls.append, ask_to_save=ask)
         qtbot.addWidget(w)
         w.show()
         return w
@@ -114,6 +125,7 @@ def sign_in(w, qtbot):
 
 def test_provider_switch_shows_one_section(make):
     w = make()
+    w.tabs.setCurrentWidget(w.ai_tab)
     assert w.provider.currentText() == "ChatGPT (uses your plan)"
     assert w.chatgpt_box.isVisible() and not w.compatible_box.isVisible()
     w.provider.setCurrentIndex(1)
@@ -132,6 +144,7 @@ def test_opens_on_the_saved_provider(make):
 
 def test_signed_out_shows_continue_with_chatgpt(make):
     w = make()
+    w.tabs.setCurrentWidget(w.ai_tab)
     assert w.account_pages.currentIndex() == 0
     assert w.continue_button.isVisible()
     assert w.continue_button.text() == "Continue with ChatGPT"
@@ -141,6 +154,7 @@ def test_signed_out_shows_continue_with_chatgpt(make):
 def test_sign_in_waits_and_cancel_interrupts(make, qtbot, auth):
     auth.wait_for_cancel = True
     w = make()
+    w.tabs.setCurrentWidget(w.ai_tab)
     qtbot.mouseClick(w.continue_button, Qt.MouseButton.LeftButton)
     assert w.waiting.isVisible() and w.waiting.text() == WAITING
     assert w.cancel_sign_in.isVisible() and not w.continue_button.isVisible()
@@ -158,6 +172,7 @@ def test_cancel_without_sign_in_is_harmless(make):
 
 def test_sign_in_ok_shows_account_and_models(make, qtbot):
     w = make()
+    w.tabs.setCurrentWidget(w.ai_tab)
     sign_in(w, qtbot)
     assert w.signed_in_label.text() == "Signed in as a@b.c"
     assert [w.model.itemText(i) for i in range(w.model.count())] == ["GPT-5", "GPT-5 mini"]
@@ -415,3 +430,316 @@ def test_title_bar_follows_the_theme(qtbot, store, path, fake_api):
     qtbot.addWidget(w)
     assert len(seen) == 1 and isinstance(seen[0][0], int) and seen[0][1] is False
     assert w.objectName() == "settings"
+
+
+def test_bug_closed_settings_window_is_not_kept_alive_by_its_own_signals(
+    qapp, store, path, auth, fake_api, urls
+):
+    # See the palette test of the same name: a self-capturing lambda leaked every window.
+    import gc
+    import weakref
+
+    service = SettingsService(
+        store,
+        httpx.Client(transport=httpx.MockTransport(fake_api)),
+        path,
+        environ={},
+        sign_in_fn=auth.sign_in,
+        revoke_fn=auth.revoke,
+    )
+    w = SettingsWindow(service, urls.append)
+    w.show()
+    w.close()
+    ref = weakref.ref(w)
+    del w
+    gc.collect()
+    assert ref() is None
+
+
+# --- closing with unsaved changes ------------------------------------------------------
+
+
+def test_closing_without_changes_does_not_ask(make, asks):
+    w = make()
+    w.close()
+    assert not w.isVisible() and asks.count == 0
+
+
+def test_bug_closing_with_unsaved_changes_asks_and_can_save(make, asks, path):
+    # Closing Settings with the window's X used to drop the edits without a word, so a
+    # changed shortcut was silently lost.
+    w = make()
+    w.hotkey.setText("ctrl+shift+k")
+    asks.answer = "save"
+    w.close()
+    assert asks.count == 1 and not w.isVisible()
+    assert config.load(path).hotkey == "ctrl+shift+k"
+
+
+def test_discarding_unsaved_changes_closes_without_saving(make, asks, path):
+    w = make()
+    w.start_with_windows.setChecked(True)
+    w.close()
+    assert asks.count == 1 and not w.isVisible()
+    assert config.load(path).start_with_windows is False
+
+
+def test_cancelling_the_question_keeps_the_window_and_the_edits(make, asks, path):
+    w = make()
+    w.ai_model.setText("llama3")
+    asks.answer = "cancel"
+    w.close()
+    assert w.isVisible() and w.ai_model.text() == "llama3"
+    assert config.load(path).ai_model == ""
+
+
+def test_saving_from_the_question_can_fail_and_stays_open(make, asks, path):
+    w = make()
+    w.hotkey.setText("ctrl+")
+    asks.answer = "save"
+    w.close()
+    assert w.isVisible() and w.save_error.isVisible()
+    assert config.load(path).hotkey == "ctrl+alt+space"
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda w: w.provider.setCurrentIndex(1),
+        lambda w: w.base_url.setText("http://localhost:11434/v1"),
+        lambda w: (w.new_language.setText("French"), w.add_language_button.click()),
+        lambda w: w.api_key.setText("typed-key"),
+    ],
+)
+def test_each_edit_counts_as_a_change(make, asks, edit):
+    w = make()
+    edit(w)
+    assert w.has_unsaved_changes()
+
+
+def test_whitespace_only_edits_do_not_count(make):
+    w = make()
+    w.hotkey.setText(" ctrl+alt+space ")
+    w.ai_model.setText("  ")
+    assert not w.has_unsaved_changes()
+
+
+def test_cancel_button_discards_without_asking(make, qtbot, asks, path):
+    w = make()
+    w.hotkey.setText("ctrl+shift+k")
+    qtbot.mouseClick(w.cancel_button, Qt.MouseButton.LeftButton)
+    assert not w.isVisible() and asks.count == 0
+    assert config.load(path).hotkey == "ctrl+alt+space"
+
+
+def test_save_button_closes_without_asking(make, qtbot, asks):
+    w = make()
+    w.hotkey.setText("ctrl+shift+k")
+    qtbot.mouseClick(w.save_button, Qt.MouseButton.LeftButton)
+    assert not w.isVisible() and asks.count == 0
+
+
+def test_close_quietly_drops_edits_without_asking(make, asks):
+    w = make()
+    w.hotkey.setText("ctrl+shift+k")
+    w.close_quietly()
+    assert not w.isVisible() and asks.count == 0
+
+
+def test_models_loaded_after_sign_in_are_not_a_change(make, qtbot, asks):
+    w = make()
+    sign_in(w, qtbot)
+    assert w.model.count() > 0
+    assert not w.has_unsaved_changes()
+    w.model.setCurrentIndex(w.model.count() - 1)
+    assert w.has_unsaved_changes() == (w.model.count() > 1)
+
+
+def test_default_question_offers_save_discard_and_cancel(qapp, store, path, auth, fake_api, urls):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    service = SettingsService(
+        store,
+        httpx.Client(transport=httpx.MockTransport(fake_api)),
+        path,
+        environ={},
+        sign_in_fn=auth.sign_in,
+        revoke_fn=auth.revoke,
+    )
+    w = SettingsWindow(service, urls.append)
+    w.show()
+    w.hotkey.setText("ctrl+shift+k")
+    seen = {}
+
+    def answer():
+        box = QApplication.activeModalWidget()
+        seen["text"] = box.text()
+        seen["buttons"] = [b.text().replace("&", "") for b in box.buttons()]
+        box.button(QMessageBox.StandardButton.Discard).click()
+
+    QTimer.singleShot(0, answer)
+    w.close()
+    assert not w.isVisible()
+    assert seen["text"] == UNSAVED_TEXT
+    assert {"Save", "Cancel"} <= set(seen["buttons"]) and len(seen["buttons"]) == 3
+    w.deleteLater()
+
+
+def test_settings_are_split_in_general_ai_and_actions_tabs(make):
+    w = make()
+    assert [w.tabs.tabText(i) for i in range(w.tabs.count())] == ["General", "AI", "Actions"]
+    assert w.tabs.currentWidget() is w.general_tab
+    assert w.hotkey.isVisible() and not w.provider.isVisible()
+    assert w.save_button.isVisible() and w.cancel_button.isVisible()
+    w.tabs.setCurrentWidget(w.ai_tab)
+    assert w.provider.isVisible() and w.test_button.isVisible() and not w.hotkey.isVisible()
+    assert w.save_button.isVisible() and w.cancel_button.isVisible()
+
+
+def test_hotkey_problem_switches_to_the_general_tab(make):
+    w = make()
+    w.tabs.setCurrentWidget(w.ai_tab)
+    w.show_hotkey_problem("Another program already uses this shortcut")
+    assert w.tabs.currentWidget() is w.general_tab
+    assert w.hotkey_error.isVisible()
+
+
+def test_actions_tab_lists_actions_with_unsaved_languages(make, qtbot):
+    w = make(settings=Settings(languages=["English"]))
+    assert "ai_translate:French" not in w.actions_tab.items
+    w.new_language.setText("French")
+    w.add_language_button.click()
+    w.tabs.setCurrentWidget(w.actions_tab)
+    item = w.actions_tab.items["ai_translate:French"]
+    assert item.isVisible() and not item.favorite
+
+
+def test_stars_save_at_once_and_are_not_unsaved_changes(make, qtbot, path, asks):
+    w = make()
+    w.tabs.setCurrentWidget(w.actions_tab)
+    qtbot.mouseClick(w.actions_tab.items["ai_fix"].star, Qt.MouseButton.LeftButton)
+    assert config.load(path).favorites == ["ai_fix"]
+    assert not w.has_unsaved_changes()
+    qtbot.mouseClick(w.cancel_button, Qt.MouseButton.LeftButton)
+    assert config.load(path).favorites == ["ai_fix"] and asks.count == 0
+
+
+def test_save_keeps_stars_and_drops_favorites_of_removed_languages(make, qtbot, path):
+    w = make(settings=Settings(languages=["English", "French"], favorites=["ai_fix"]))
+    w.tabs.setCurrentWidget(w.actions_tab)
+    qtbot.mouseClick(w.actions_tab.items["ai_translate:French"].star, Qt.MouseButton.LeftButton)
+    w.tabs.setCurrentWidget(w.general_tab)
+    w.languages.setCurrentRow(1)
+    w.remove_language_button.click()
+    qtbot.mouseClick(w.save_button, Qt.MouseButton.LeftButton)
+    assert config.load(path).favorites == ["ai_fix"]
+
+
+def test_coming_to_the_front_reloads_favorites_set_in_the_palette(make, qtbot):
+    from PySide6.QtCore import QEvent
+
+    w = make()
+    w._service.set_favorites(["uppercase"])  # Ctrl+D in the palette
+    assert not w.actions_tab.items["uppercase"].favorite
+    w.isActiveWindow = lambda: False  # going to the back: nothing to reload
+    w.changeEvent(QEvent(QEvent.Type.ActivationChange))
+    assert not w.actions_tab.items["uppercase"].favorite
+    w.isActiveWindow = lambda: True
+    w.changeEvent(QEvent(QEvent.Type.ActivationChange))
+    assert w.actions_tab.items["uppercase"].favorite
+
+
+def test_custom_actions_save_at_once_and_are_not_unsaved_changes(make, path, asks, qtbot):
+    from grifo.ui.settings.action_dialog import ActionFields
+
+    w = make()
+    w.actions_tab._ask_fields = lambda action, parent: ActionFields("Bullets", "", "Do it", "wand")
+    w.tabs.setCurrentWidget(w.actions_tab)
+    qtbot.mouseClick(w.actions_tab.new_button, Qt.MouseButton.LeftButton)
+    assert [a.name for a in config.load(path).custom_actions] == ["Bullets"]
+    assert not w.has_unsaved_changes()
+
+
+def _answer_shortcut(w, *answers):
+    queue = list(answers)
+    w.actions_tab._ask_shortcut = lambda name, current, valid, parent: queue.pop(0)
+
+
+def test_setting_an_action_shortcut_is_saved_with_save(make, qtbot, path):
+    from grifo.core.shortcuts import ActionHotkey
+
+    w = make()
+    _answer_shortcut(w, ActionHotkey("ctrl+shift+k", "replace"))
+    w.tabs.setCurrentWidget(w.actions_tab)
+    qtbot.mouseClick(w.actions_tab.items["ai_fix"].shortcut_button, Qt.MouseButton.LeftButton)
+    assert w.draft().action_hotkeys == {"ai_fix": ActionHotkey("ctrl+shift+k", "replace")}
+    assert w.has_unsaved_changes() and config.load(path).action_hotkeys == {}
+    qtbot.mouseClick(w.save_button, Qt.MouseButton.LeftButton)
+    assert config.load(path).action_hotkeys == {"ai_fix": ActionHotkey("ctrl+shift+k", "replace")}
+
+
+def test_clashing_shortcuts_show_on_both_sides_and_block_save(make, qtbot):
+    from grifo.core.shortcuts import ActionHotkey
+
+    w = make()
+    _answer_shortcut(w, ActionHotkey("shift+ctrl+k"), ActionHotkey("ctrl+shift+k"))
+    w.actions_tab.edit_shortcut("ai_fix")
+    assert w.save_button.isEnabled()
+    w.actions_tab.edit_shortcut("uppercase")
+    tab = w.actions_tab
+    assert tab.items["ai_fix"].problem.text() == "Already used by Uppercase"
+    assert tab.items["uppercase"].problem.text() == "Already used by Fix text"
+    assert not w.save_button.isEnabled()
+    w.hotkey.setText("ctrl+shift+k")  # the palette joins the clash
+    assert w.hotkey_error.text() == "Already used by Fix text"
+    w.hotkey.setText("ctrl+alt+space")
+    _answer_shortcut(w, ActionHotkey(""))
+    tab.edit_shortcut("uppercase")  # fixing one side re-enables Save
+    assert w.save_button.isEnabled() and not tab.items["ai_fix"].problem.isVisible()
+
+
+def test_saved_problems_show_when_the_window_opens(make):
+    from grifo.core.shortcuts import ActionHotkey
+
+    w = make(settings=Settings(action_hotkeys={"ai_fix": ActionHotkey("ctrl+alt+space")}))
+    assert w.actions_tab.items["ai_fix"].problem.text() == "Already used by the palette"
+    assert w.hotkey_error.text() == "Already used by Fix text"
+    assert not w.save_button.isEnabled()
+
+
+def test_removing_a_language_drops_its_shortcut_problem(make):
+    from grifo.core.shortcuts import ActionHotkey
+
+    w = make(
+        settings=Settings(
+            languages=["English", "French"],
+            action_hotkeys={"ai_translate:French": ActionHotkey("ctrl+alt+space")},
+        )
+    )
+    assert not w.save_button.isEnabled()
+    w.languages.setCurrentRow(1)
+    w.remove_language_button.click()
+    assert w.save_button.isEnabled() and "ai_translate:French" not in w.actions_tab.items
+
+
+def test_a_refused_save_shows_the_reason_next_to_the_shortcut(make, monkeypatch):
+    from grifo.core.actions import ActionError
+
+    w = make()
+
+    def refuse(settings, key):
+        raise ActionError("Fix text: Already used by the palette")
+
+    monkeypatch.setattr(w._service, "save", refuse)
+    w.tabs.setCurrentWidget(w.ai_tab)
+    w.save_button.click()
+    assert w.isVisible() and w.tabs.currentWidget() is w.general_tab
+    assert w.hotkey_error.text() == "Fix text: Already used by the palette"
+
+
+def test_no_action_problems_keeps_the_current_tab(make):
+    w = make()
+    w.tabs.setCurrentWidget(w.ai_tab)
+    w.show_hotkey_problems({})
+    assert w.tabs.currentWidget() is w.ai_tab

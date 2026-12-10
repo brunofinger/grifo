@@ -24,6 +24,8 @@ _MODIFIERS = {
     "win": MOD_WIN,
 }
 _NAMED_KEYS = {"space": VK_SPACE, "enter": VK_RETURN, "return": VK_RETURN, "tab": VK_TAB}
+_SHOWN_MODIFIERS = ((MOD_WIN, "Win"), (MOD_CONTROL, "Ctrl"), (MOD_ALT, "Alt"), (MOD_SHIFT, "Shift"))
+_SHOWN_KEYS = {VK_SPACE: "Space", VK_RETURN: "Enter", VK_TAB: "Tab"}
 
 
 def _virtual_key(name: str) -> int | None:
@@ -75,3 +77,29 @@ def parse_hotkey(text: str) -> tuple[int, int]:
     if vk is None:
         raise ValueError(f"Invalid shortcut: {text!r}")
     return modifiers, vk
+
+
+def format_hotkey(text: str) -> str:
+    """Write a shortcut the way Windows shows it, e.g. `Ctrl+Shift+K`.
+
+    Modifiers come in a fixed order (Win, Ctrl, Alt, Shift), so the same keys always
+    read the same however they were typed.
+
+    Args:
+        text: The shortcut text, e.g. `shift+ctrl+k`.
+
+    Returns:
+        The display text.
+
+    Raises:
+        ValueError: If the text is not a valid shortcut.
+    """
+    modifiers, vk = parse_hotkey(text)
+    names = [name for flag, name in _SHOWN_MODIFIERS if modifiers & flag]
+    if vk in _SHOWN_KEYS:
+        key = _SHOWN_KEYS[vk]
+    elif vk >= VK_F1:
+        key = f"F{vk - VK_F1 + 1}"
+    else:
+        key = chr(vk)
+    return "+".join([*names, key])

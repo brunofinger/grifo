@@ -205,3 +205,18 @@ def test_translate_all_blank_language_becomes_item_error():
     result = execute("ai_translate_all", "hello", ["English", "  "], provider)
     assert [i.value for i in result.items] == ["Hi", "Error: invalid language"]
     assert len(provider.prompts) == 1
+
+
+def test_custom_action_calls_the_provider_with_its_instruction():
+    from grifo.core.actions import CustomAction
+
+    c = CustomAction("custom:ab12cd34", "Bullets", "", "Turn the text below into a list")
+    provider = FakeProvider(answer=lambda prompt: "- hi")
+    assert execute(c.id, "hi", [], provider, custom={c.id: c}) == TextResult("- hi")
+    assert len(provider.prompts) == 1
+    assert provider.prompts[0].user.startswith("Turn the text below into a list")
+
+
+def test_unknown_custom_action():
+    with pytest.raises(ActionError, match="Unknown action: custom:missing"):
+        execute("custom:missing", "hi", [], FakeProvider(), custom={})

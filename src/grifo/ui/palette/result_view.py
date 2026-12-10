@@ -40,6 +40,7 @@ class ResultView(QWidget):
         back: Callable[[], None],
         open_url: Callable[[str], None],
         open_settings: Callable[[], None],
+        parent: QWidget | None = None,
     ):
         """Build the view for one outcome.
 
@@ -51,8 +52,11 @@ class ResultView(QWidget):
             back: Goes back to the action list.
             open_url: Opens an address in the browser.
             open_settings: Opens the settings window.
+            parent: The Qt parent. Pass it here rather than relying on a later
+                `addWidget`: that does not hand ownership to Qt in PySide, so Python and the
+                parent would both try to delete the view.
         """
-        super().__init__()
+        super().__init__(parent)
         self._copy = copy
         self.buttons: list[QPushButton] = []
         self.copy_buttons: list[QPushButton] = []

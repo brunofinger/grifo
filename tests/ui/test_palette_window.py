@@ -4,6 +4,7 @@ import types
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QGuiApplication
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 
 from grifo.core.actions import (
@@ -19,6 +20,7 @@ from grifo.core.actions import (
 from grifo.services.palette_service import CHATGPT_FOOTER
 from grifo.ui.palette import result_view
 from grifo.ui.palette.window import (
+    FAVORITES_HINT,
     HEIGHT,
     NO_TEXT,
     UNEXPECTED,
@@ -35,6 +37,7 @@ ACTIONS = default_actions(["English", "Spanish"])
 class Calls:
     def __init__(self):
         self.run, self.copy, self.replace, self.urls, self.settings = [], [], [], [], 0
+        self.toggles, self.favorites = [], []
         self.outcome = TextResult("done")
         self.gate = None  # a threading.Event that run waits on, if set
 
@@ -54,7 +57,17 @@ def calls():
 
 @pytest.fixture
 def make(qtbot, calls):
-    def _make(text="some text", actions=ACTIONS, footer_text=""):
+    def _make(text="some text", actions=ACTIONS, footer_text="", favorites=None, toggle=True):
+        calls.favorites = list(favorites or [])
+
+        def toggle_favorite(key):
+            calls.toggles.append(key)
+            if key in calls.favorites:
+                calls.favorites.remove(key)
+            else:
+                calls.favorites.append(key)
+            return list(calls.favorites)
+
         w = PaletteWindow(
             actions=actions,
             text=text,
@@ -64,6 +77,8 @@ def make(qtbot, calls):
             open_url=calls.urls.append,
             open_settings=lambda: setattr(calls, "settings", calls.settings + 1),
             footer_text=footer_text,
+            favorites=list(calls.favorites),
+            toggle_favorite=toggle_favorite if toggle else None,
         )
         qtbot.addWidget(w)
         w.show()
@@ -510,14 +525,13 @@ def make_bare(qtbot, calls, backdrop=None):
 
 
 def test_each_action_row_has_an_icon(make):
-    from grifo.ui.icon import icon_name
-    from grifo.ui.palette.window import IconView
+    from grifo.ui.icon import IconView, icon_name
 
     w = make()
     for i, action in enumerate(ACTIONS):
         row = w.list.itemWidget(w.list.item(i))
         assert isinstance(row.icon, IconView) and not row.icon.pixmap.isNull()
-        assert row.icon_name == icon_name(action.key)
+        assert row.icon_name == icon_name(action)
     w.repaint()  # paints the icons
 
 
@@ -566,3 +580,285 @@ def test_acrylic_palette_drops_the_shadow(qtbot, calls):
 def test_refused_acrylic_keeps_the_shadow(qtbot, calls):
     w = make_bare(qtbot, calls, backdrop=lambda hwnd, dark: False)
     assert not w.has_backdrop and w.card.graphicsEffect() is not None
+
+
+def test_bug_closed_palette_is_not_kept_alive_by_its_own_signals(qapp, calls):
+    # Lambdas that capture `self`, connected to the window's own widgets, made a cycle
+    # through C++ that the garbage collector cannot see: every palette leaked, and the
+    # leftovers were destroyed after QApplication at exit (segfault).
+    import gc
+    import weakref
+
+    w = PaletteWindow(
+        actions=ACTIONS,
+        text="x",
+        run=calls.do_run,
+        copy=calls.copy.append,
+        replace=lambda text, hide: None,
+        open_url=calls.urls.append,
+        open_settings=lambda: None,
+        footer_text=CHATGPT_FOOTER,
+    )
+    w.show()
+    w.close()
+    ref = weakref.ref(w)
+    del w
+    gc.collect()
+    assert ref() is None
+
+
+def test_bug_back_by_shortcut_then_closing_the_palette_does_not_crash(qapp, calls):
+    # Back from the result's own Backspace shortcut used `deleteLater` on the view; if the
+    # palette was destroyed before that deletion ran, the next event crashed Qt.
+    w = PaletteWindow(
+        actions=ACTIONS,
+        text="x",
+        run=calls.do_run,
+        copy=calls.copy.append,
+        replace=lambda text, hide: None,
+        open_url=calls.urls.append,
+        open_settings=lambda: None,
+        footer_text="",
+    )
+    w.show()
+    w.search.setText("Uppercase")
+    QTest.keyClick(w.search, Qt.Key.Key_Return)
+    deadline = 250
+    while w.busy and deadline:
+        QTest.qWait(20)
+        deadline -= 1
+    QTest.keyClick(w.result_view.buttons[0], Qt.Key.Key_Backspace)
+    assert w.result_view is None
+    del w
+    qapp.processEvents()
+
+
+# --- favorites ------------------------------------------------------------------------
+
+
+def ctrl_d(w, qtbot):
+    qtbot.keyClick(w.search, Qt.Key.Key_D, Qt.KeyboardModifier.ControlModifier)
+
+
+def test_favorites_are_listed_first_in_their_order_with_a_hint(make):
+    w = make(favorites=["ai_translate:English", "ai_fix"])
+    assert w.visible_keys() == ["ai_translate:English", "ai_fix"]
+    assert w.favorites_hint.isVisibleTo(w) and w.favorites_hint.text() == FAVORITES_HINT
+    assert FAVORITES_HINT == "Favorites · type to search all actions"
+
+
+def test_without_favorites_every_action_and_no_hint(make):
+    w = make()
+    assert w.visible_keys() == [a.key for a in ACTIONS]
+    assert not w.favorites_hint.isVisibleTo(w)
+
+
+def test_search_covers_every_action_and_clearing_goes_back_to_favorites(make):
+    w = make(favorites=["ai_fix"])
+    w.search.setText("upper")
+    assert w.visible_keys() == ["uppercase"] and not w.favorites_hint.isVisibleTo(w)
+    w.search.clear()
+    assert w.visible_keys() == ["ai_fix"] and w.favorites_hint.isVisibleTo(w)
+
+
+def test_favorite_rows_show_a_star(make):
+    w = make(favorites=["ai_fix"])
+    w.search.setText("fix")
+    rows = {
+        w.list.item(i).data(Qt.ItemDataRole.UserRole): w.list.itemWidget(w.list.item(i))
+        for i in range(w.list.count())
+    }
+    assert rows["ai_fix"].star is not None
+    w.search.setText("upper")
+    only = w.list.itemWidget(w.list.item(0))
+    assert only.star is None
+
+
+def test_ctrl_d_stars_the_selected_action_and_keeps_it_selected(make, qtbot, calls):
+    w = make()
+    w.search.setText("summ")
+    ctrl_d(w, qtbot)
+    assert calls.toggles == ["ai_summarize"]
+    current = w.list.itemWidget(w.list.currentItem())
+    assert w.list.currentItem().data(Qt.ItemDataRole.UserRole) == "ai_summarize"
+    assert current.star is not None
+    w.search.clear()
+    assert w.visible_keys() == ["ai_summarize"]
+
+
+def test_ctrl_d_again_removes_the_star(make, qtbot, calls):
+    w = make(favorites=["ai_fix", "uppercase"])
+    ctrl_d(w, qtbot)  # ai_fix is selected first
+    assert calls.toggles == ["ai_fix"]
+    assert w.visible_keys() == ["uppercase"]
+    assert w.list.currentRow() == 0
+
+
+def test_removing_the_last_favorite_shows_every_action(make, qtbot):
+    w = make(favorites=["ai_fix"])
+    ctrl_d(w, qtbot)
+    assert w.visible_keys() == [a.key for a in ACTIONS]
+    assert not w.favorites_hint.isVisibleTo(w)
+
+
+def test_ctrl_d_without_favorites_support_does_nothing(make, qtbot, calls):
+    w = make(toggle=False)
+    ctrl_d(w, qtbot)
+    assert calls.toggles == [] and w.visible_keys() == [a.key for a in ACTIONS]
+
+
+def test_ctrl_d_with_nothing_listed_does_nothing(make, qtbot, calls):
+    w = make()
+    w.search.setText("xyz")
+    ctrl_d(w, qtbot)
+    assert calls.toggles == []
+
+
+def test_custom_icon_is_used_by_the_row():
+    row = ActionRow(Action("custom:ab12cd34", "Bullets", "", Kind.AI, "wand"))
+    assert row.icon_name == "wand"
+
+
+# --- run an action directly (an action's own shortcut) -----------------------------------
+
+
+def test_run_now_shows_only_the_running_action_then_the_result(make, calls, qtbot):
+    calls.gate = threading.Event()
+    w = make(text="helo")
+    w.run_now("ai_fix")
+    assert not w.list.isVisible() and not w.search.isVisible()
+    assert w.running_row.isVisible() and w.running_row.description.text() == "Thinking…"
+    calls.gate.set()
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    assert calls.run == [("ai_fix", "helo")]
+    labels = [b.text() for b in w.result_view.buttons]
+    assert any("Copy" in t for t in labels) and any("Back" in t for t in labels)
+    assert calls.replace == []
+
+
+@pytest.fixture
+def hidden(qtbot, calls):
+    """A palette as an action shortcut set to "Replace selection" makes it: never shown."""
+
+    def _hidden(text="helo ", replace=None):
+        w = PaletteWindow(
+            actions=ACTIONS,
+            text=text,
+            run=calls.do_run,
+            copy=calls.copy.append,
+            replace=replace or (lambda text, hide: (calls.replace.append(text), hide())),
+            open_url=calls.urls.append,
+            open_settings=lambda: None,
+        )
+        qtbot.addWidget(w)
+        return w
+
+    return _hidden
+
+
+ANCHOR = QPoint(300, 300)
+
+
+def test_run_quietly_shows_only_the_bar_then_pastes_and_closes(hidden, calls, qtbot):
+    calls.gate = threading.Event()
+    calls.outcome = TextResult(" hello ")
+    w = hidden()
+    w.run_quietly("ai_fix", ANCHOR)
+    assert not w.isVisible()
+    bar = w.busy_bar
+    assert bar.isVisible() and bar.animation.state() == bar.animation.State.Running
+    assert bar.geometry().bottom() < ANCHOR.y()  # above the text cursor
+    calls.gate.set()
+    qtbot.waitUntil(lambda: bool(calls.replace))
+    assert calls.replace == ["hello "]  # the space after the word is kept
+    assert w.busy_bar is None
+    assert not w.isVisible()
+
+
+@pytest.mark.parametrize(
+    ("key", "outcome"),
+    [
+        ("ai_fix", ActionError("The AI is busy")),
+        (
+            "ai_translate_all",
+            MultiResult([LabeledText("English", "Hello"), LabeledText("Spanish", "Hola")]),
+        ),
+    ],
+)
+def test_run_quietly_shows_the_palette_for_what_it_cannot_paste(hidden, calls, qtbot, key, outcome):
+    calls.outcome = outcome
+    w = hidden()
+    w.run_quietly(key, ANCHOR)
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    assert calls.replace == [] and w.isVisible() and w.busy_bar is None
+
+
+def test_run_quietly_opens_urls_without_the_palette(hidden, calls, qtbot):
+    calls.outcome = OpenUrlResult("https://www.google.com/search?q=hi")
+    w = hidden()
+    w.run_quietly("web_search", ANCHOR)
+    qtbot.waitUntil(lambda: bool(calls.urls))
+    assert calls.urls == ["https://www.google.com/search?q=hi"] and not w.isVisible()
+
+
+def test_run_quietly_without_text_shows_why_and_runs_nothing(hidden, calls):
+    w = hidden(text="  ")
+    w.run_quietly("ai_fix", ANCHOR)
+    assert calls.run == [] and w.busy_bar is None
+    assert w.isVisible() and w.result_view is not None
+    assert NO_TEXT in " ".join(label.text() for label in w.result_view.findChildren(QLabel))
+
+
+def test_run_now_of_an_unknown_action_says_it_is_gone(make, calls):
+    w = make()
+    w.run_now("custom:00000000")
+    assert calls.run == []
+    texts = " ".join(label.text() for label in w.result_view.findChildren(QLabel))
+    assert "no longer exists" in texts
+
+
+def test_failed_quiet_paste_shows_the_palette_with_the_error(hidden, calls, qtbot):
+    def fail(text, hide):
+        hide()
+        raise ActionError("Replace is only available on Windows")
+
+    w = hidden(replace=fail)
+    w.run_quietly("ai_fix", ANCHOR)
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    assert w.isVisible()
+    texts = " ".join(label.text() for label in w.result_view.findChildren(QLabel))
+    assert "only available on Windows" in texts
+
+
+def test_failed_paste_from_a_shown_palette_comes_back_where_it_was(make, calls, qtbot):
+    def fail(text, hide):
+        hide()
+        raise ActionError("Replace is only available on Windows")
+
+    w = make(text="helo")
+    w._replace = fail
+    w.show_near_cursor()
+    where = w.pos()
+    w._replace_result("hello")
+    assert w.isVisible() and w.pos() == where and w.result_view is not None
+
+
+def test_a_palette_closed_during_a_quiet_run_drops_the_result(hidden, calls, qtbot):
+    calls.gate = threading.Event()
+    w = hidden()
+    w.run_quietly("ai_fix", ANCHOR)
+    bar = w.busy_bar
+    w.close()  # a new shortcut press replaced it
+    assert w.busy_bar is None and not bar.isVisible()
+    calls.gate.set()
+    qtbot.waitUntil(lambda: not w._busy)
+    assert calls.replace == [] and not w.isVisible()
+
+
+def test_manual_replace_also_keeps_the_spacing(make, calls, qtbot):
+    calls.outcome = TextResult("hello")
+    w = make(text="  helo\n")
+    w.run_now("ai_fix")
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    w._replace_result("hello")
+    assert calls.replace == ["  hello\n"]

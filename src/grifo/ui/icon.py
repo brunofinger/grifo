@@ -9,14 +9,19 @@ from functools import cache
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPaintEvent, QPixmap
 from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import QWidget
 
-from grifo.core.actions import TRANSLATE_PREFIX
+from grifo.core.actions import ICON_NAMES, TRANSLATE_PREFIX, Action
 
 ACCENT = "#2f6fdf"
 ICON_DIR = Path(__file__).parent / "assets" / "icons"
 DEFAULT_ICON = "sparkles"
+STAR = "star"
+STAR_FILLED = "star-filled"
+GRIP = "grip-vertical"
+UI_ICONS = frozenset({STAR, STAR_FILLED, GRIP})  # drawn by the interface, not offered for actions
 ACTION_ICONS = {
     "ai_fix": "sparkles",
     "ai_translate_all": "world",
@@ -32,18 +37,30 @@ ACTION_ICONS = {
 }
 
 
-def icon_name(key: str) -> str:
+def icon_name(action: Action) -> str:
     """Choose the icon for an action.
 
     Args:
-        key: The action key.
+        action: The action.
 
     Returns:
-        The icon file name without `.svg` ("language" for every translation).
+        The icon file name without `.svg`: the action's own icon when it has a known one,
+        otherwise the built-in choice by key ("language" for every translation).
     """
-    if key.startswith(TRANSLATE_PREFIX):
+    if action.icon in ICON_NAMES:
+        return action.icon
+    if action.key.startswith(TRANSLATE_PREFIX):
         return "language"
-    return ACTION_ICONS.get(key, DEFAULT_ICON)
+    return ACTION_ICONS.get(action.key, DEFAULT_ICON)
+
+
+def available_icons() -> list[str]:
+    """List the icons a custom action can use (every icon file but the interface's own).
+
+    Returns:
+        Icon names, sorted.
+    """
+    return sorted(p.stem for p in ICON_DIR.glob("*.svg") if p.stem not in UI_ICONS)
 
 
 @cache
@@ -108,3 +125,40 @@ def app_icon() -> QIcon:
         painter.end()
         icon.addPixmap(pixmap)
     return icon
+
+
+class IconView(QWidget):
+    """A fixed-size widget that paints one icon pixmap (not a label, so row texts stay labels).
+
+    Attributes:
+        pixmap: The icon being shown.
+    """
+
+    def __init__(self, size: int):
+        """Create an empty icon area.
+
+        Args:
+            size: Width and height in device-independent pixels.
+        """
+        super().__init__(objectName="actionIcon")
+        self.setFixedSize(size, size)
+        self.pixmap = QPixmap()
+
+    def setPixmap(self, pixmap: QPixmap) -> None:  # noqa: N802 (Qt-style name)
+        """Show a new icon.
+
+        Args:
+            pixmap: The icon.
+        """
+        self.pixmap = pixmap
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 (Qt name)
+        """Paint the icon.
+
+        Args:
+            event: The paint event.
+        """
+        painter = QPainter(self)
+        painter.drawPixmap(0, 0, self.pixmap)
+        painter.end()

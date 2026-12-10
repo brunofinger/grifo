@@ -9,7 +9,13 @@ from grifo.adapters.storage import config
 from grifo.adapters.storage.config import Settings
 from grifo.adapters.storage.vault import ChatGPTTokens, PlainCipher, SecretStore
 from grifo.core.actions import ActionError
-from grifo.services.settings_service import SettingsService, SignInOutcome, add_language
+from grifo.core.shortcuts import PALETTE, ActionHotkey
+from grifo.services.settings_service import (
+    HotkeyError,
+    SettingsService,
+    SignInOutcome,
+    add_language,
+)
 
 
 def tokens(client_id="oaiapp_1"):
@@ -64,7 +70,7 @@ def auth(store):
 
 @pytest.fixture
 def make(store, path, auth):
-    def _make(environ=None, on_saved=None):
+    def _make(environ=None, on_saved=None, register_hotkeys=None):
         return SettingsService(
             store,
             httpx.Client(transport=httpx.MockTransport(api)),
@@ -73,6 +79,7 @@ def make(store, path, auth):
             sign_in_fn=auth.sign_in,
             revoke_fn=auth.revoke,
             on_saved=on_saved,
+            register_hotkeys=register_hotkeys,
         )
 
     return _make
@@ -84,6 +91,162 @@ def test_loads_settings_and_returns_copies(make):
     copy.languages.append("Klingon")
     assert "Klingon" not in svc.settings.languages
     assert svc.settings.ext_agent_host_id
+
+
+def test_copies_include_the_action_lists(make, path):
+    from grifo.core.actions import CustomAction
+    from grifo.core.shortcuts import ActionHotkey
+
+    config.save(
+        Settings(
+            custom_actions=[CustomAction("custom:ab12cd34", "Bullets", "", "Make a list")],
+            favorites=["ai_fix"],
+            action_hotkeys={"ai_fix": ActionHotkey("ctrl+shift+k")},
+        ),
+        path,
+    )
+    svc = make()
+    copy = svc.settings
+    copy.custom_actions.clear()
+    copy.favorites.append("uppercase")
+    copy.action_hotkeys.clear()
+    fresh = svc.settings
+    assert len(fresh.custom_actions) == 1
+    assert fresh.favorites == ["ai_fix"]
+    assert fresh.action_hotkeys == {"ai_fix": ActionHotkey("ctrl+shift+k")}
+
+
+class FakeRegistrar:
+    """Records each registration and refuses the shortcut texts in `taken`."""
+
+    def __init__(self, taken=(), path=None):
+        self.taken = set(taken)
+        self.path = path
+        self.calls = []
+
+    def __call__(self, wanted):
+        on_disk = config.load(self.path).hotkey if self.path else None
+        self.calls.append((dict(wanted), on_disk))
+        return {bid: "taken" for bid, text in wanted.items() if text in self.taken}
+
+    @property
+    def wanted(self):
+        return [call[0] for call in self.calls]
+
+
+def test_bug_taken_shortcut_is_not_saved(make, path, store):
+    saved = []
+    registrar = FakeRegistrar(taken={"ctrl+shift+k"})
+    svc = make(on_saved=saved.append, register_hotkeys=registrar)
+    with pytest.raises(HotkeyError, match="ctrl\\+shift\\+k: another program") as caught:
+        svc.save(Settings(hotkey=" ctrl+shift+k ", ai_model="m"), "typed-key")
+    assert list(caught.value.failures) == [PALETTE]
+    on_disk = config.load(path)
+    assert on_disk.hotkey == "ctrl+alt+space" and on_disk.ai_model == ""
+    assert svc.settings.hotkey == "ctrl+alt+space"
+    assert store.get_api_key({}) == "" and saved == []
+    assert registrar.wanted[-1] == {PALETTE: "ctrl+alt+space"}  # the old one is put back
+
+
+def test_shortcut_is_registered_before_the_file_is_written(make, path):
+    registrar = FakeRegistrar(path=path)
+    svc = make(register_hotkeys=registrar)
+    svc.save(Settings(hotkey=" ctrl+shift+k "), None)
+    assert registrar.calls == [({PALETTE: "ctrl+shift+k"}, "ctrl+alt+space")]
+    assert config.load(path).hotkey == "ctrl+shift+k"
+
+
+def test_failed_write_goes_back_to_the_previous_shortcut(make, path, monkeypatch):
+    registrar = FakeRegistrar()
+    svc = make(register_hotkeys=registrar)
+
+    def broken(settings, target):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(config, "save", broken)
+    with pytest.raises(OSError):
+        svc.save(Settings(hotkey="ctrl+shift+k"), None)
+    assert registrar.wanted == [{PALETTE: "ctrl+shift+k"}, {PALETTE: "ctrl+alt+space"}]
+    assert svc.settings.hotkey == "ctrl+alt+space"
+
+
+def test_save_registers_the_action_shortcuts_with_the_palette(make, path):
+    registrar = FakeRegistrar()
+    svc = make(register_hotkeys=registrar)
+    svc.save(Settings(action_hotkeys={"ai_fix": ActionHotkey("ctrl+shift+u", "replace")}), None)
+    assert registrar.wanted == [{PALETTE: "ctrl+alt+space", "action:ai_fix": "ctrl+shift+u"}]
+    assert config.load(path).action_hotkeys == {"ai_fix": ActionHotkey("ctrl+shift+u", "replace")}
+
+
+def test_bug_taken_action_shortcut_is_not_saved(make, path):
+    registrar = FakeRegistrar(taken={"ctrl+shift+k"})
+    svc = make(register_hotkeys=registrar)
+    with pytest.raises(HotkeyError) as caught:
+        svc.save(Settings(action_hotkeys={"ai_fix": ActionHotkey("ctrl+shift+k")}), None)
+    assert caught.value.failures == {
+        "action:ai_fix": "Ctrl+Shift+K is used by another program. Choose another one."
+    }
+    assert config.load(path).action_hotkeys == {}
+    assert registrar.wanted[-1] == {PALETTE: "ctrl+alt+space"}
+
+
+def test_failure_notice_names_the_action_or_the_palette(make):
+    svc = make()
+    settings = Settings(hotkey="ctrl+q", action_hotkeys={"ai_fix": ActionHotkey("ctrl+shift+k")})
+    assert svc.failure_notice("action:ai_fix", settings) == (
+        "Could not register Ctrl+Shift+K for Fix text: another program is using it."
+    )
+    assert "Could not register the shortcut ctrl+q" in svc.failure_notice(PALETTE, settings)
+    assert svc.failure_notice("action:gone", settings).startswith("Could not register  for")
+
+
+def test_deleting_an_action_with_a_shortcut_releases_it(make):
+    registrar = FakeRegistrar()
+    svc = make(register_hotkeys=registrar)
+    action = svc.add_custom_action("Bullets", "", "Turn into bullets", "wand")
+    plain = svc.add_custom_action("Plain", "", "Plain text", "wand")
+    svc._commit(action_hotkeys={action.id: ActionHotkey("ctrl+shift+b")})
+    svc.delete_custom_action(plain.id)  # no shortcut: nothing to release
+    assert registrar.wanted == []
+    svc.delete_custom_action(action.id)
+    assert registrar.wanted == [{PALETTE: "ctrl+alt+space"}]
+
+
+def test_failed_write_without_a_listener_changes_nothing(make, monkeypatch):
+    svc = make()
+
+    def broken(settings, target):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(config, "save", broken)
+    with pytest.raises(OSError):
+        svc.save(Settings(hotkey="ctrl+shift+k"), None)
+    assert svc.settings.hotkey == "ctrl+alt+space"
+
+
+def test_set_favorites_saves_only_the_favorites(make, path):
+    saved = []
+    svc = make(on_saved=saved.append)
+    svc.set_favorites(["ai_fix", "uppercase"])
+    assert config.load(path).favorites == ["ai_fix", "uppercase"]
+    assert svc.settings.favorites == ["ai_fix", "uppercase"] and saved == []
+
+
+def test_save_from_the_window_keeps_favorites_set_in_the_palette(make, path):
+    svc = make()
+    window_copy = svc.settings  # Settings opened before the palette changed favorites
+    svc.set_favorites(["ai_fix"])
+    svc.save(window_copy, None)
+    assert config.load(path).favorites == ["ai_fix"]
+
+
+def test_save_prunes_favorites_of_actions_that_no_longer_exist(make, path):
+    svc = make()
+    svc.save(Settings(languages=["English", "French"]), None)
+    svc.set_favorites(["ai_translate:French", "ai_fix", "gone", "uppercase"])
+    svc.save(Settings(languages=["English"]), None)
+    assert config.load(path).favorites == ["ai_fix", "uppercase"]
+    assert svc.settings.favorites == ["ai_fix", "uppercase"]
 
 
 def test_save_writes_file_key_and_calls_on_saved(make, path, store):
@@ -234,3 +397,162 @@ def test_test_connection_chatgpt_signed_out(make):
 )
 def test_add_language(languages, text, expected):
     assert add_language(languages, text) == expected
+
+
+# --- custom actions ----------------------------------------------------------------------
+
+import re  # noqa: E402
+
+from grifo.core.actions import CustomAction  # noqa: E402
+from grifo.services.settings_service import new_custom_action  # noqa: E402
+
+
+def test_new_custom_action_trims_and_gets_a_custom_id():
+    action = new_custom_action(
+        " Bullets ", " As a list ", " Turn into bullets ", "list-details", []
+    )
+    assert re.fullmatch(r"custom:[0-9a-f]{8}", action.id)
+    assert (action.name, action.description, action.instructions, action.icon) == (
+        "Bullets",
+        "As a list",
+        "Turn into bullets",
+        "list-details",
+    )
+
+
+def test_new_custom_action_retries_when_the_id_is_taken():
+    tokens = iter(["aaaaaaaa", "aaaaaaaa", "bbbbbbbb"])
+    taken = [CustomAction("custom:aaaaaaaa", "Old", "", "x")]
+    action = new_custom_action("New", "", "Do it", "wand", taken, token=lambda: next(tokens))
+    assert action.id == "custom:bbbbbbbb"
+
+
+@pytest.mark.parametrize(("name", "instructions"), [("", "Do it"), ("  ", "Do it"), ("N", " ")])
+def test_new_custom_action_needs_a_name_and_an_instruction(name, instructions):
+    with pytest.raises(ActionError, match="needs a name and an instruction"):
+        new_custom_action(name, "", instructions, "wand", [])
+
+
+def test_unknown_icon_falls_back_and_long_texts_are_cut():
+    action = new_custom_action("N" * 99, "D" * 999, "I" * 9999, "no-such-icon", [])
+    assert action.icon == "sparkles"
+    assert (len(action.name), len(action.description), len(action.instructions)) == (
+        60,
+        120,
+        4000,
+    )
+
+
+def test_add_custom_action_saves_at_once(make, path):
+    svc = make()
+    action = svc.add_custom_action("Bullets", "", "Turn into bullets", "list-details")
+    assert config.load(path).custom_actions == [action]
+    assert svc.custom_actions() == [action]
+
+
+def test_update_custom_action_keeps_the_id_and_position(make, path):
+    svc = make()
+    first = svc.add_custom_action("A", "", "Do A", "wand")
+    second = svc.add_custom_action("B", "", "Do B", "wand")
+    edited = svc.update_custom_action(first.id, " A2 ", "new", " Do A2 ", "bulb")
+    assert edited == CustomAction(first.id, "A2", "new", "Do A2", "bulb")
+    assert config.load(path).custom_actions == [edited, second]
+
+
+def test_update_of_an_unknown_custom_action_fails(make):
+    with pytest.raises(ActionError, match="no longer exists"):
+        make().update_custom_action("custom:00000000", "A", "", "Do", "wand")
+
+
+def test_delete_custom_action_drops_its_star_and_shortcut(make, path):
+    svc = make()
+    action = svc.add_custom_action("Bullets", "", "Turn into bullets", "wand")
+    svc.set_favorites(["ai_fix", action.id])
+    svc._commit(
+        action_hotkeys={action.id: ActionHotkey("ctrl+shift+b"), "ai_fix": ActionHotkey("alt+f")}
+    )
+    svc.delete_custom_action(action.id)
+    on_disk = config.load(path)
+    assert on_disk.custom_actions == [] and on_disk.favorites == ["ai_fix"]
+    assert list(on_disk.action_hotkeys) == ["ai_fix"]
+    svc.delete_custom_action(action.id)  # already gone: nothing happens
+
+
+def test_save_keeps_favorites_of_custom_actions(make, path):
+    svc = make()
+    action = svc.add_custom_action("Bullets", "", "Turn into bullets", "wand")
+    svc.set_favorites([action.id])
+    svc.save(svc.settings, None)
+    assert config.load(path).favorites == [action.id]
+
+
+# --- action shortcuts --------------------------------------------------------------------
+
+
+def test_hotkey_problems_are_empty_for_good_shortcuts(make):
+    svc = make()
+    draft = Settings(action_hotkeys={"ai_fix": ActionHotkey("ctrl+shift+k")})
+    assert svc.hotkey_problems(draft) == {}
+
+
+def test_hotkey_problems_report_invalid_shortcuts(make):
+    svc = make()
+    draft = Settings(hotkey="ctrl+", action_hotkeys={"ai_fix": ActionHotkey("nonsense")})
+    assert svc.hotkey_problems(draft) == {
+        "palette": "Invalid shortcut",
+        "action:ai_fix": "Invalid shortcut",
+    }
+
+
+def test_hotkey_problems_name_the_other_action_or_the_palette(make):
+    svc = make()
+    draft = Settings(
+        hotkey="ctrl+alt+space",
+        action_hotkeys={
+            "ai_fix": ActionHotkey("ctrl+shift+k"),
+            "uppercase": ActionHotkey("Shift+Ctrl+K"),
+            "lowercase": ActionHotkey("alt+ctrl+space"),
+        },
+    )
+    assert svc.hotkey_problems(draft) == {
+        "action:ai_fix": "Already used by Uppercase",
+        "action:uppercase": "Already used by Fix text",
+        "palette": "Already used by Lowercase",
+        "action:lowercase": "Already used by the palette",
+    }
+
+
+def test_hotkey_problems_ignore_actions_that_no_longer_exist(make):
+    svc = make()
+    draft = Settings(action_hotkeys={"gone": ActionHotkey("ctrl+alt+space")})
+    assert svc.hotkey_problems(draft) == {}
+
+
+def test_save_writes_action_shortcuts_trimmed_and_pruned(make, path):
+    svc = make()
+    new = Settings(
+        action_hotkeys={
+            "ai_fix": ActionHotkey(" ctrl+shift+k ", "replace"),
+            "gone": ActionHotkey("ctrl+shift+g"),
+        }
+    )
+    svc.save(new, None)
+    assert config.load(path).action_hotkeys == {"ai_fix": ActionHotkey("ctrl+shift+k", "replace")}
+
+
+def test_save_refuses_a_conflict_that_slipped_past_the_window(make, path):
+    svc = make()
+    new = Settings(action_hotkeys={"ai_fix": ActionHotkey("ctrl+alt+space")})
+    with pytest.raises(ActionError, match="Fix text: Already used by the palette"):
+        svc.save(new, None)
+    assert config.load(path).action_hotkeys == {}
+
+
+def test_save_refuses_an_invalid_action_shortcut(make):
+    with pytest.raises(ActionError, match="Fix text: Invalid shortcut"):
+        make().save(Settings(action_hotkeys={"ai_fix": ActionHotkey("ctrl+")}), None)
+
+
+def test_display_hotkey_writes_shortcuts_like_windows():
+    assert SettingsService.display_hotkey("shift+ctrl+k") == "Ctrl+Shift+K"
+    assert SettingsService.display_hotkey(" ctrl+, ") == "ctrl+,"

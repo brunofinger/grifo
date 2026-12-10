@@ -82,7 +82,7 @@ def test_replace_uses_the_desktop(store):
     desktop = FakeDesktop(clipboard="old")
     svc = service(store, desktop=desktop)
     svc.replace("new", hide=lambda: None)
-    assert "send_paste" in desktop.calls and desktop.clipboard == "old"
+    assert any(c[0] == "send_paste" for c in desktop.calls) and desktop.clipboard == "old"
 
 
 def test_replace_without_desktop(store):
@@ -103,3 +103,56 @@ def test_footer_compatible(store):
     svc = service(store, Settings(ai_provider="compatible", ai_model="llama3"))
     assert svc.footer_text() == "AI: llama3"
     assert service(store, Settings(ai_provider="compatible", ai_model=" ")).footer_text() == ""
+
+
+# --- favorites and custom actions -------------------------------------------------------
+
+
+def test_favorites_come_from_the_settings(store):
+    svc = service(store, Settings(favorites=["ai_fix", "uppercase"]))
+    assert svc.favorites() == ["ai_fix", "uppercase"]
+
+
+def test_toggle_favorite_adds_at_the_end_then_removes(store):
+    import dataclasses
+
+    holder = {"settings": Settings(favorites=["ai_fix"])}
+    saved = []
+
+    def save(favorites):
+        saved.append(list(favorites))
+        holder["settings"] = dataclasses.replace(holder["settings"], favorites=list(favorites))
+
+    svc = PaletteService(lambda: holder["settings"], store, save_favorites=save)
+    assert svc.toggle_favorite("ai_summarize") == ["ai_fix", "ai_summarize"]
+    assert svc.toggle_favorite("ai_summarize") == ["ai_fix"]
+    assert saved == [["ai_fix", "ai_summarize"], ["ai_fix"]]
+
+
+def test_toggle_favorite_that_cannot_be_saved_changes_nothing(store, caplog):
+    def broken(favorites):
+        raise OSError("disk full")
+
+    svc = service(store, Settings(favorites=["ai_fix"]), save_favorites=broken)
+    assert svc.toggle_favorite("uppercase") == ["ai_fix"]
+    assert "favorites" in caplog.text
+
+
+def test_toggle_favorite_without_a_store_does_not_save(store):
+    svc = service(store, Settings(favorites=[]))
+    assert svc.toggle_favorite("uppercase") == []
+
+
+def test_actions_include_custom_actions_and_run_them(store):
+    from grifo.core.actions import CustomAction
+
+    custom = CustomAction("custom:ab12cd34", "Bullets", "As a list", "Turn into a list")
+    fake = FakeProvider()
+    svc = service(
+        store,
+        Settings(languages=["English"], custom_actions=[custom]),
+        provider_factory=lambda s, st: fake,
+    )
+    assert "custom:ab12cd34" in [a.key for a in svc.actions()]
+    assert svc.run("custom:ab12cd34", "hi") == TextResult("fixed text")
+    assert fake.prompts[0].user.startswith("Turn into a list")

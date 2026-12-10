@@ -63,6 +63,10 @@ if ($current) {
 }
 
 if (-not $NoStart) {
-    Start-Process $exe
+    # Start it through Explorer, not as a child of this shell: when this script runs from a
+    # packaged (MSIX) app's terminal, e.g. the Claude desktop app, its children inherit the
+    # package's file redirection, and Grifo would keep its settings in a private copy of
+    # %APPDATA%\Grifo that the Grifo you start from the Start menu never sees.
+    Start-Process explorer.exe -ArgumentList "`"$exe`""
     Write-Host "Grifo is running: look for its icon in the tray, then select text and press your shortcut (default Ctrl+Alt+Space)."
 }

@@ -11,15 +11,22 @@ import os
 import sys
 import tempfile
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
+
+from grifo.core.actions import CUSTOM_PREFIX, DEFAULT_CUSTOM_ICON, ICON_NAMES, CustomAction
+from grifo.core.shortcuts import THEN_OPTIONS, THEN_SHOW, ActionHotkey
 
 log = logging.getLogger(__name__)
 
 PROVIDERS = ("chatgpt", "compatible")
 DEFAULT_LANGUAGES = ("English", "Spanish", "Portuguese (Brazil)")
+MAX_NAME = 60
+MAX_DESCRIPTION = 120
+MAX_INSTRUCTIONS = 4000
+MAX_HOTKEY = 60
 
 
 @dataclass
@@ -42,6 +49,10 @@ class Settings:
         languages: Languages of the "Translate to…" actions.
         hotkey: Global shortcut that opens the palette (e.g. `ctrl+alt+space`).
         start_with_windows: Whether Grifo starts with Windows.
+        custom_actions: The user's AI actions, in creation order.
+        favorites: Keys of the actions the palette shows when the search is empty, in
+            display order; empty means every action.
+        action_hotkeys: Global shortcut of each action that has one, by action key.
     """
 
     ai_provider: str = "chatgpt"
@@ -55,6 +66,9 @@ class Settings:
     languages: list[str] = field(default_factory=lambda: list(DEFAULT_LANGUAGES))
     hotkey: str = "ctrl+alt+space"
     start_with_windows: bool = False
+    custom_actions: list[CustomAction] = field(default_factory=list)
+    favorites: list[str] = field(default_factory=list)
+    action_hotkeys: dict[str, ActionHotkey] = field(default_factory=dict)
 
 
 def config_path(environ: Mapping[str, str] = os.environ, platform: str = sys.platform) -> Path:
@@ -90,6 +104,124 @@ def _clean_languages(value: Any) -> list[str] | None:
     return [v.strip() for v in value if isinstance(v, str) and v.strip()]
 
 
+def _text(value: Any, limit: int) -> str | None:
+    """Read a trimmed string field, cut to a maximum length.
+
+    Args:
+        value: Value read from the JSON.
+        limit: Maximum number of characters kept.
+
+    Returns:
+        The trimmed text, cut to `limit`, or `None` if the value is not a string.
+    """
+    if not isinstance(value, str):
+        return None
+    return value.strip()[:limit]
+
+
+def _custom_action(item: Any) -> CustomAction | None:
+    """Read one custom action from the file.
+
+    Args:
+        item: One element of the `custom_actions` list.
+
+    Returns:
+        The action, or `None` if it has no usable id, name or instructions. A missing
+        description becomes empty and an unknown icon becomes the default one.
+    """
+    if not isinstance(item, dict):
+        return None
+    action_id = item.get("id")
+    if not isinstance(action_id, str) or not action_id.startswith(CUSTOM_PREFIX):
+        return None
+    if action_id == CUSTOM_PREFIX:
+        return None
+    name = _text(item.get("name"), MAX_NAME)
+    instructions = _text(item.get("instructions"), MAX_INSTRUCTIONS)
+    if not name or not instructions:
+        return None
+    icon = item.get("icon")
+    return CustomAction(
+        id=action_id,
+        name=name,
+        description=_text(item.get("description"), MAX_DESCRIPTION) or "",
+        instructions=instructions,
+        icon=icon if icon in ICON_NAMES else DEFAULT_CUSTOM_ICON,
+    )
+
+
+def _clean_custom_actions(value: Any) -> list[CustomAction] | None:
+    """Clean the custom action list read from the file.
+
+    Args:
+        value: Value read from the JSON.
+
+    Returns:
+        The usable actions in file order (the first of a repeated id wins), or `None` if
+        the value is not a list.
+    """
+    if not isinstance(value, list):
+        return None
+    actions: dict[str, CustomAction] = {}
+    for item in value:
+        action = _custom_action(item)
+        if action is not None and action.id not in actions:
+            actions[action.id] = action
+    return list(actions.values())
+
+
+def _clean_favorites(value: Any) -> list[str] | None:
+    """Clean the favorite list read from the file.
+
+    Keys of actions that no longer exist are kept here; saving the settings drops them.
+
+    Args:
+        value: Value read from the JSON.
+
+    Returns:
+        The non-empty keys, trimmed, without repeats, in order; or `None` if the value is
+        not a list.
+    """
+    if not isinstance(value, list):
+        return None
+    keys = [v.strip() for v in value if isinstance(v, str) and v.strip()]
+    return list(dict.fromkeys(keys))
+
+
+def _clean_action_hotkeys(value: Any) -> dict[str, ActionHotkey] | None:
+    """Clean the per-action shortcuts read from the file.
+
+    Whether a shortcut is valid is checked when saving, not here.
+
+    Args:
+        value: Value read from the JSON.
+
+    Returns:
+        The entries with a key and a non-empty shortcut (an unknown `then` becomes
+        `show`), or `None` if the value is not an object.
+    """
+    if not isinstance(value, dict):
+        return None
+    hotkeys: dict[str, ActionHotkey] = {}
+    for key, entry in value.items():
+        if not key.strip() or not isinstance(entry, dict):
+            continue
+        hotkey = _text(entry.get("hotkey"), MAX_HOTKEY)
+        if not hotkey:
+            continue
+        then = entry.get("then")
+        hotkeys[key.strip()] = ActionHotkey(hotkey, then if then in THEN_OPTIONS else THEN_SHOW)
+    return hotkeys
+
+
+_CLEANERS: dict[str, Callable[[Any], Any]] = {
+    "languages": _clean_languages,
+    "custom_actions": _clean_custom_actions,
+    "favorites": _clean_favorites,
+    "action_hotkeys": _clean_action_hotkeys,
+}
+
+
 def _from_dict(data: Mapping[str, Any]) -> Settings:
     """Turn the JSON read from disk into `Settings`, ignoring anything unusable.
 
@@ -106,10 +238,10 @@ def _from_dict(data: Mapping[str, Any]) -> Settings:
             continue
         value = data[f.name]
         default = getattr(s, f.name)
-        if f.name == "languages":
-            cleaned = _clean_languages(value)
+        if f.name in _CLEANERS:
+            cleaned = _CLEANERS[f.name](value)
             if cleaned is not None:
-                s.languages = cleaned
+                setattr(s, f.name, cleaned)
         elif isinstance(default, bool):
             if isinstance(value, bool):
                 setattr(s, f.name, value)

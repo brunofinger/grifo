@@ -45,6 +45,16 @@ def test_desktop_read_only_calls():
     d = Win32Desktop()
     assert isinstance(d.clipboard_sequence(), int)
     assert isinstance(d.modifiers_down(), bool)
+    caret = d.caret_position()  # whatever is focused while the tests run
+    assert caret is None or (len(caret) == 2 and all(isinstance(v, int) for v in caret))
+
+
+def test_gui_thread_info_struct_has_the_windows_size():
+    import ctypes
+
+    from grifo.adapters.windows.win32 import _GUIThreadInfo
+
+    assert ctypes.sizeof(_GUIThreadInfo) == (72 if ctypes.sizeof(ctypes.c_void_p) == 8 else 48)
 
 
 def test_input_struct_has_the_windows_size():
@@ -59,40 +69,97 @@ def test_input_struct_has_the_windows_size():
 _TEST_HOTKEY = "ctrl+alt+shift+f24"
 
 
-def test_hotkey_registers_and_stops():
-    from grifo.adapters.windows.win32 import HotkeyListener
+_OTHER_HOTKEY = "ctrl+alt+shift+f23"
+_THIRD_HOTKEY = "ctrl+alt+shift+f22"
 
-    failures = []
-    listener = HotkeyListener(on_triggered=lambda: None, on_failed=failures.append)
+
+def _post_hotkey(win32, listener, bid):
+    """Post the WM_HOTKEY Windows would send for a binding, instead of pressing keys."""
+    hotkey_id = next(i for i, b in listener._ids.items() if b == bid)
+    win32._user32.PostThreadMessageW(listener._thread_id, win32._WM_HOTKEY, hotkey_id, 0)
+
+
+def test_two_bindings_register_and_each_message_names_its_binding():
+    import queue
+
+    from grifo.adapters.windows import win32
+
+    fired = queue.Queue()
+    listener = win32.HotkeyListener(on_triggered=fired.put)
     try:
-        assert listener.start(_TEST_HOTKEY) is True
-        assert listener.start(_TEST_HOTKEY) is True  # restarting replaces the registration
+        assert listener.start({"palette": _TEST_HOTKEY, "action:ai_fix": _OTHER_HOTKEY}) == {}
+        _post_hotkey(win32, listener, "action:ai_fix")
+        assert fired.get(timeout=2) == "action:ai_fix"
+        _post_hotkey(win32, listener, "palette")
+        assert fired.get(timeout=2) == "palette"
     finally:
         listener.stop()
-    listener.stop()  # stopping twice is harmless
-    assert failures == []
 
 
-def test_hotkey_taken_calls_on_failed():
-    from grifo.adapters.windows.win32 import HotkeyListener
+def test_switching_keeps_unchanged_bindings_and_releases_removed_ones():
+    from grifo.adapters.windows import win32
 
-    first = HotkeyListener(on_triggered=lambda: None, on_failed=lambda m: None)
-    failures = []
-    second = HotkeyListener(on_triggered=lambda: None, on_failed=failures.append)
+    listener = win32.HotkeyListener(on_triggered=lambda bid: None)
+    probe = win32.HotkeyListener(on_triggered=lambda bid: None)
     try:
-        assert first.start(_TEST_HOTKEY)
-        assert second.start(_TEST_HOTKEY) is False
+        assert listener.start({"palette": _TEST_HOTKEY, "action:a": _OTHER_HOTKEY}) == {}
+        ids = dict(listener._ids)
+        assert listener.start({"palette": _TEST_HOTKEY, "action:a": _OTHER_HOTKEY}) == {}
+        assert listener._ids == ids  # nothing re-registered
+        assert listener.start({"palette": _TEST_HOTKEY}) == {}
+        assert probe.start({"x": _OTHER_HOTKEY}) == {}  # released by `listener`
+        assert probe.start({"x": _TEST_HOTKEY}) == {"x": win32.TAKEN}  # still held
     finally:
-        first.stop()
-        second.stop()
-    assert len(failures) == 1 and _TEST_HOTKEY in failures[0]
+        listener.stop()
+        probe.stop()
+    listener.stop()  # stopping twice is harmless
+
+
+def test_bug_taken_new_shortcut_keeps_the_old_one_and_the_others_still_switch():
+    # Switching used to unregister the working shortcut before trying the new one.
+    import queue
+
+    from grifo.adapters.windows import win32
+
+    fired = queue.Queue()
+    listener = win32.HotkeyListener(on_triggered=fired.put)
+    owner = win32.HotkeyListener(on_triggered=lambda bid: None)
+    try:
+        assert listener.start({"palette": _TEST_HOTKEY, "action:a": _THIRD_HOTKEY}) == {}
+        assert owner.start({"other program": _OTHER_HOTKEY}) == {}
+        failures = listener.start({"palette": _TEST_HOTKEY, "action:a": _OTHER_HOTKEY})
+        assert failures == {"action:a": win32.TAKEN}
+        _post_hotkey(win32, listener, "action:a")  # still on its old shortcut
+        assert fired.get(timeout=2) == "action:a"
+        _post_hotkey(win32, listener, "palette")  # the other binding still works
+        assert fired.get(timeout=2) == "palette"
+    finally:
+        listener.stop()
+        owner.stop()
+
+
+def test_stop_unregisters_everything():
+    from grifo.adapters.windows import win32
+
+    listener = win32.HotkeyListener(on_triggered=lambda bid: None)
+    probe = win32.HotkeyListener(on_triggered=lambda bid: None)
+    try:
+        assert listener.start({"palette": _TEST_HOTKEY, "action:a": _OTHER_HOTKEY}) == {}
+        listener.stop()
+        assert probe.start({"a": _TEST_HOTKEY, "b": _OTHER_HOTKEY}) == {}
+        assert listener.start({"palette": _THIRD_HOTKEY}) == {}  # can start again
+    finally:
+        listener.stop()
+        probe.stop()
 
 
 def test_hotkey_rejects_invalid_text():
     from grifo.adapters.windows.win32 import HotkeyListener
 
+    listener = HotkeyListener(lambda bid: None)
     with pytest.raises(ValueError):
-        HotkeyListener(lambda: None, lambda m: None).start("ctrl+")
+        listener.start({"palette": "ctrl+"})
+    listener.stop()
 
 
 def test_autostart_roundtrip():
@@ -107,19 +174,3 @@ def test_autostart_roundtrip():
         set_autostart(False, "", name=name)  # removing twice is harmless
     finally:
         set_autostart(False, "", name=name)
-
-
-def test_hotkey_message_calls_on_triggered():
-    import threading
-
-    from grifo.adapters.windows import win32
-
-    fired = threading.Event()
-    listener = win32.HotkeyListener(on_triggered=fired.set, on_failed=lambda m: None)
-    try:
-        assert listener.start(_TEST_HOTKEY)
-        # Post the message Windows would send, instead of pressing real keys.
-        win32._user32.PostThreadMessageW(listener._thread_id, win32._WM_HOTKEY, win32._HOTKEY_ID, 0)
-        assert fired.wait(2)
-    finally:
-        listener.stop()
