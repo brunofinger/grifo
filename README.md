@@ -8,6 +8,31 @@ pasted straight over the selection.
 > First version: complete (T1–T15), packaged, with a theme that follows the Windows
 > accent color and light/dark mode (see [`.design/system.md`](.design/system.md)). Planning in
 > [`docs/epics/first-version/`](docs/epics/first-version/).
+>
+> Actions and shortcuts: custom actions, favorites and a global shortcut per action
+> (T0–T11). Planning in [`docs/epics/actions-and-shortcuts/`](docs/epics/actions-and-shortcuts/).
+
+## Custom actions
+Settings → Actions → **New action**: give it a name, an icon and the instruction for the AI
+(for example "Turn the text below into a bulleted list"). It shows in the palette like the
+built-in ones and runs through the AI you chose in Settings → AI. Edit or delete it from its
+row.
+
+## Favorites
+Star the actions you use most (in Settings → Actions, or with **Ctrl+D** on a palette row).
+The palette then opens with only your favorites, in your order; type to search every
+action. Reorder them by dragging the grip, or with **Alt+Up/Down** on a star.
+
+## Action shortcuts
+Give any action its own global shortcut (Settings → Actions → **Set shortcut**) and choose
+what happens next:
+- **Replace selection** — the text is changed in place. Only a tiny progress bar shows above
+  the text cursor while it runs; nothing takes the focus. With nothing selected, the action
+  runs on the word just typed, so a "Fix text" shortcut fixes a misspelled word as you type.
+- **Show result** — the palette opens on the result, to copy or replace.
+
+A shortcut another program already uses is reported under its row (and in the tray when
+Grifo starts); Grifo keeps the previous one working.
 
 ## Inspirations
 - [Crow Translate](https://crow-translate.github.io) — translates the selected text with a shortcut.
@@ -89,11 +114,16 @@ src/grifo/
 ```
 Rules: Google-style docstrings on every function, unit tests for all new code and a
 regression test for every fixed bug. Details in
-[`docs/epics/first-version/plan.md`](docs/epics/first-version/plan.md).
+[`docs/epics/first-version/plan.md`](docs/epics/first-version/plan.md) and
+[`docs/epics/actions-and-shortcuts/plan.md`](docs/epics/actions-and-shortcuts/plan.md).
 
 ## Known limitations
 - Programs running as administrator don't receive Grifo's simulated Ctrl+C/Ctrl+V (the
   palette opens with no text).
+- With nothing selected, some editors (VS Code) copy the whole line, so an action shortcut
+  works on the line instead of the word just typed.
+- Browsers and Electron programs don't report their text cursor: the progress bar shows
+  above the mouse pointer instead.
 
 ## License
 GPL-3.0 — see [LICENSE](LICENSE).

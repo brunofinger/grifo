@@ -52,7 +52,9 @@ class FakeListener:
 
 @pytest.fixture(autouse=True)
 def isolated_config(tmp_path, monkeypatch):
+    # Both: Windows reads %APPDATA%, so XDG alone left the user's real settings in use.
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "cfg"))
     monkeypatch.delenv("GRIFO_AI_API_KEY", raising=False)
 
 
@@ -319,7 +321,7 @@ REOPEN_AND_QUIT = """
 import os, tempfile
 from pathlib import Path
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
-os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp()
+os.environ["XDG_CONFIG_HOME"] = os.environ["APPDATA"] = tempfile.mkdtemp()
 import httpx
 from PySide6.QtWidgets import QApplication
 from grifo.adapters.storage.vault import PlainCipher, SecretStore
@@ -606,7 +608,9 @@ def test_run_windows_starts_and_second_run_shows_settings(
 
     monkeypatch.setattr(app, "_exec", fake_exec)
     assert app.run_windows(fake_parts(listeners)) == 0
-    assert seen == {"second": False, "settings_shown": True}
+    # Inside one process Windows cannot deliver the message to the running Grifo; the real
+    # two-process case is tested in test_single_instance.py.
+    assert seen == {"second": False, "settings_shown": sys.platform != "win32"}
     assert listeners[0].started == [{"palette": "ctrl+alt+space"}]
     log_file = tmp_path / "cfg" / "grifo" / "grifo.log"
     for handler in logging.getLogger().handlers:
@@ -637,6 +641,8 @@ def test_windows_parts_uses_win32(monkeypatch):
         lambda enabled, command: calls.append((enabled, command)),
     )
     import grifo.adapters.windows as windows_pkg
+
+    monkeypatch.setattr("grifo.adapters.windows.effects.windows_build", lambda: 0)
 
     monkeypatch.setattr(windows_pkg, "win32", fake, raising=False)
     parts = app.windows_parts()
