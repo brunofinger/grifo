@@ -36,6 +36,8 @@ from PySide6.QtWidgets import (
 )
 
 from grifo.core.actions import (
+    ASK_KEY,
+    DEFAULT_CUSTOM_ICON,
     Action,
     ActionError,
     Kind,
@@ -43,6 +45,7 @@ from grifo.core.actions import (
     OpenUrlResult,
     Result,
     TextResult,
+    ask_action,
 )
 from grifo.core.request import Request
 from grifo.core.textfilter import keep_spacing, palette_actions
@@ -61,6 +64,10 @@ NO_TEXT = "No text selected — select some text and press the shortcut again."
 UNEXPECTED = "Something went wrong. Try again."
 GONE = "This action no longer exists. Check its shortcut in Settings."
 FAVORITES_HINT = "Favorites · type to search all actions"
+ASK_ROW_NAME = "Ask AI: “{typed}”"
+ASK_ROW_DESCRIPTION = "Send what you typed to the AI as the instruction · Ctrl+Enter"
+ASK_ROW_CHARS = 50
+ASK_PAGE_HELP = "Enter to run · Esc to go back"
 _KEY_ROLE = Qt.ItemDataRole.UserRole
 _CURSOR_OFFSET = 12
 
@@ -113,6 +120,21 @@ def place_within(anchor: QPoint, size: QSize, area: QRect) -> QPoint:
     x = min(max(x, area.left()), area.right() + 1 - size.width())
     y = min(max(y, area.top()), area.bottom() + 1 - size.height())
     return QPoint(x, y)
+
+
+def ask_row_action(typed: str) -> Action:
+    """Build what the Ask AI row shows for a typed instruction (not what it runs).
+
+    Args:
+        typed: The search text, stripped.
+
+    Returns:
+        An AI action named "Ask AI: “<typed>”", cut to `ASK_ROW_CHARS` characters.
+    """
+    flat = " ".join(typed.split())
+    shown = flat if len(flat) <= ASK_ROW_CHARS else flat[:ASK_ROW_CHARS] + "…"
+    name = ASK_ROW_NAME.format(typed=shown)
+    return Action(ASK_KEY, name, ASK_ROW_DESCRIPTION, Kind.AI, DEFAULT_CUSTOM_ICON)
 
 
 class ActionRow(QWidget):
@@ -187,6 +209,9 @@ class PaletteWindow(QWidget):
         result_view: The result screen being shown, or `None` on the list.
         running_row: The row of an action run from its shortcut, while it runs.
         busy_bar: The progress bar of a quiet run (`run_quietly`), while it runs.
+        ask_page: The page that asks for the `{ask}` answer, or `None`.
+        ask_field: Where the `{ask}` answer is typed, or `None` without the page.
+        ask_status: Says "Thinking…" once the answer is sent, or `None`.
     """
 
     def __init__(
@@ -202,6 +227,7 @@ class PaletteWindow(QWidget):
         backdrop: Backdrop | None = None,
         favorites: list[str] | None = None,
         toggle_favorite: Callable[[str], list[str]] | None = None,
+        clipboard: str | None = None,
     ):
         """Create the palette.
 
@@ -221,6 +247,8 @@ class PaletteWindow(QWidget):
                 empty; `None` or empty lists every action.
             toggle_favorite: Stars or unstars an action (Ctrl+D) and returns the new
                 favorites; `None` turns Ctrl+D off.
+            clipboard: The user's clipboard text for `{clipboard}` (read before the
+                selection was copied), or `None` if it held no text.
         """
         super().__init__(
             None,
@@ -234,6 +262,7 @@ class PaletteWindow(QWidget):
         self.resize(WIDTH, HEIGHT)
         self._actions = actions
         self._text = text
+        self._clipboard = clipboard
         self._run = run
         self._copy = copy
         self._replace = replace
@@ -248,6 +277,11 @@ class PaletteWindow(QWidget):
         self.running_row: ActionRow | None = None
         self.result_view: ResultView | None = None
         self._dropped_view: ResultView | None = None
+        self.ask_page: QWidget | None = None
+        self.ask_field: QLineEdit | None = None
+        self.ask_status: QLabel | None = None
+        self._dropped_ask: QWidget | None = None
+        self._asking: Action | None = None
         self._result_title = ""
 
         self.search = QLineEdit(placeholderText="Search actions…")
@@ -344,29 +378,44 @@ class PaletteWindow(QWidget):
     def _refresh(self, row: int = 0) -> None:
         """Fill the list: the favorites while the search is empty, otherwise the matches.
 
+        A non-blank search also gets the Ask AI row after the matches; it is selected
+        only when nothing matches, so Enter never runs a typed instruction by accident.
+
         Args:
-            row: The row to select (kept inside the list).
+            row: The row to select (kept inside the matches).
         """
         query = self.search.text()
+        typed = query.strip()
         matches = palette_actions(self._actions, self._favorites, query)
         favorites = set(self._favorites)
         self.list.clear()
         for action in matches:
-            item = QListWidgetItem()
-            item.setData(_KEY_ROLE, action.key)
-            widget = ActionRow(action, favorite=action.key in favorites)
-            item.setSizeHint(widget.sizeHint())
-            self.list.addItem(item)
-            self.list.setItemWidget(item, widget)
-        if matches:
-            selected = min(max(row, 0), len(matches) - 1)
+            self._add_row(action, favorite=action.key in favorites)
+        if typed:
+            self._add_row(ask_row_action(typed))
+        if self.list.count():
+            selected = min(max(row, 0), len(matches) - 1) if matches else 0
             self.list.setCurrentRow(selected)
             self._mark_selected(self.list.item(selected), None)
-        self.empty.setText(f"No actions found for “{query.strip()}”")
-        self.list.setVisible(bool(matches))
-        self.empty.setVisible(not matches)
+        self.empty.setText(f"No actions found for “{typed}”")
+        self.list.setVisible(bool(self.list.count()))
+        self.empty.setVisible(not self.list.count())
         showing_favorites = not query.strip() and any(a.key in favorites for a in matches)
         self.favorites_hint.setVisible(showing_favorites)
+
+    def _add_row(self, action: Action, favorite: bool = False) -> None:
+        """Add one action to the list.
+
+        Args:
+            action: The action shown.
+            favorite: Whether to show its favorite star.
+        """
+        item = QListWidgetItem()
+        item.setData(_KEY_ROLE, action.key)
+        widget = ActionRow(action, favorite=favorite)
+        item.setSizeHint(widget.sizeHint())
+        self.list.addItem(item)
+        self.list.setItemWidget(item, widget)
 
     def _search_changed(self, _text: str) -> None:
         """Refill the list for the new search, first row selected.
@@ -382,6 +431,8 @@ class PaletteWindow(QWidget):
         if self._toggle_favorite is None or item is None or self.list.isHidden():
             return
         key = item.data(_KEY_ROLE)
+        if key == ASK_KEY:  # a typed instruction is one-off: nothing to star
+            return
         row = self.list.currentRow()
         self._favorites = self._toggle_favorite(key)
         self._refresh(row)
@@ -431,20 +482,28 @@ class PaletteWindow(QWidget):
         return self._busy
 
     def _action(self, key: str) -> Action:
-        """Find an action by key.
+        """Find an action by key; the Ask AI row runs the typed instruction.
 
         Args:
-            key: The action key.
+            key: The action key (from a listed row).
 
         Returns:
-            The action.
+            The action; for `ASK_KEY`, `ask_action` of the search text, never looked up.
         """
+        if key == ASK_KEY:
+            return ask_action(self.search.text().strip())
         return next(a for a in self._actions if a.key == key)
+
+    def ask(self) -> None:
+        """Run the search text as an instruction (Ctrl+Enter); nothing when it is blank."""
+        if self.search.text().strip():  # a non-blank search always ends with the Ask AI row
+            self._activate(self.list.item(self.list.count() - 1))
 
     def _activate(self, item: QListWidgetItem | None = None) -> None:
         """Run the chosen action in the background, showing that it is running.
 
-        Does nothing without text, without a selection, or while another action runs.
+        Does nothing without text, without a selection, or while another action runs. An
+        action that uses `{ask}` first shows the page that asks for the answer.
 
         Args:
             item: The item picked; defaults to the current one.
@@ -453,15 +512,63 @@ class PaletteWindow(QWidget):
         if item is None or not self.has_text or self._busy:
             return
         action = self._action(item.data(_KEY_ROLE))
-        self._busy = True
+        if action.ask_hint:
+            self._show_ask_page(action)
+            return
         row = self.list.itemWidget(item)
         row.description.setText("Thinking…" if action.kind == Kind.AI else "Running…")
-        run_in_background(
-            self._run,
-            self._request(action),
-            on_done=lambda result: self._finished(action, result),
-            on_error=lambda exc: self._finished(action, exc),
-        )
+        self._start(action)
+
+    def _show_ask_page(self, action: Action) -> None:
+        """Ask for the `{ask}` answer before running the action.
+
+        Args:
+            action: The action (its `ask_hint` is the field's hint).
+        """
+        self._drop_ask_page()
+        self._asking = action
+        self.ask_page = QWidget(self.stack)
+        layout = QVBoxLayout(self.ask_page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        layout.addWidget(QLabel(action.name, objectName="resultTitle"))
+        self.ask_field = QLineEdit(placeholderText=action.ask_hint)
+        self.ask_field.installEventFilter(self)
+        layout.addWidget(self.ask_field)
+        self.ask_status = QLabel(ASK_PAGE_HELP, objectName="favoritesHint")
+        layout.addWidget(self.ask_status)
+        layout.addStretch(1)
+        self.stack.addWidget(self.ask_page)
+        self.stack.setCurrentWidget(self.ask_page)
+        self.ask_field.setFocus()
+
+    def _send_answer(self) -> None:
+        """Run the asked action with the typed answer (Enter); a blank answer does nothing."""
+        assert self.ask_field is not None and self.ask_status is not None
+        answer = self.ask_field.text().strip()
+        if not answer or self._busy or self._asking is None:
+            return
+        self.ask_field.setReadOnly(True)
+        self.ask_status.setText("Thinking…")
+        self._start(self._asking, ask=answer)
+
+    def _leave_ask_page(self) -> None:
+        """Go back to the list from the ask page (Esc), keeping the search."""
+        if self._busy:
+            return
+        self._drop_ask_page()
+        self.stack.setCurrentWidget(self.list_page)
+        self.search.setFocus()
+
+    def _drop_ask_page(self) -> None:
+        """Remove the ask page, if any (kept unparented, like a dropped result view)."""
+        if self.ask_page is not None:
+            self.stack.removeWidget(self.ask_page)
+            self.ask_page.hide()
+            self.ask_page.setParent(None)
+            self._dropped_ask = self.ask_page
+            self.ask_page = self.ask_field = self.ask_status = None
+        self._asking = None
 
     def run_now(self, key: str) -> None:
         """Run one action straight away, without the list (an action's own shortcut).
@@ -506,16 +613,18 @@ class PaletteWindow(QWidget):
         self.busy_bar.show_at(anchor)
         self._start(action)
 
-    def _request(self, action: Action) -> Request:
+    def _request(self, action: Action, ask: str = "") -> Request:
         """Build the request that runs an action on the palette's text.
 
         Args:
             action: The action.
+            ask: The `{ask}` answer, if the action asked for one.
 
         Returns:
             The request.
         """
-        return Request(action.key, self._text)
+        typed = action.name if action.key == ASK_KEY else ""
+        return Request(action.key, self._text, clipboard=self._clipboard, ask=ask, typed=typed)
 
     def _startable(self, key: str) -> Action | None:
         """Find an action to run now, or show why it cannot run.
@@ -537,16 +646,17 @@ class PaletteWindow(QWidget):
             return None
         return action
 
-    def _start(self, action: Action) -> None:
+    def _start(self, action: Action, ask: str = "") -> None:
         """Run an action in the background.
 
         Args:
             action: The action.
+            ask: The `{ask}` answer, if the action asked for one.
         """
         self._busy = True
         run_in_background(
             self._run,
-            self._request(action),
+            self._request(action, ask),
             on_done=lambda result: self._finished(action, result),
             on_error=lambda exc: self._finished(action, exc),
         )
@@ -634,6 +744,7 @@ class PaletteWindow(QWidget):
     def back(self) -> None:
         """Go back to the action list with an empty search."""
         self._drop_result_view()
+        self._drop_ask_page()
         self.stack.setCurrentWidget(self.list_page)
         self.search.clear()
         self._refresh()
@@ -676,7 +787,10 @@ class PaletteWindow(QWidget):
         self.close()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
-        """Let the search field drive the list: arrow keys, Enter, Esc and Ctrl+D.
+        """Drive the list from the search field, and the ask page from its field.
+
+        Search: arrows, Enter, Ctrl+Enter, Esc and Ctrl+D. Ask page: Enter sends the
+        answer, Esc goes back to the list.
 
         Args:
             watched: The object that received the event.
@@ -685,6 +799,13 @@ class PaletteWindow(QWidget):
         Returns:
             `True` if the event was handled here.
         """
+        if watched is self.ask_field and event.type() == QEvent.Type.KeyPress:
+            if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self._send_answer()
+                return True
+            if event.key() == Qt.Key.Key_Escape:
+                self._leave_ask_page()
+                return True
         if watched is self.search and event.type() == QEvent.Type.KeyPress:
             key = event.key()
             if key == Qt.Key.Key_Down:
@@ -694,7 +815,10 @@ class PaletteWindow(QWidget):
                 self._move(-1)
                 return True
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                self._activate()
+                if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                    self.ask()
+                else:
+                    self._activate()
                 return True
             if key == Qt.Key.Key_Escape:
                 self.close()

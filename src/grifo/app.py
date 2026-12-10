@@ -17,7 +17,7 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QApplication
 
 from grifo import __version__
-from grifo.adapters.selection import capture_selection, capture_selection_or_word
+from grifo.adapters.selection import Capture, capture_selection, capture_selection_or_word
 from grifo.adapters.storage import config
 from grifo.adapters.storage.config import Settings
 from grifo.adapters.storage.vault import SecretStore
@@ -296,44 +296,48 @@ class GrifoApp(QObject):
         """
         key = binding.removeprefix(ACTION_PREFIX)
         if binding == PALETTE or key == binding:
-            self.open_palette(self._capture(capture_selection))
+            captured = self._capture(capture_selection)
+            self.open_palette(captured.text, clipboard=captured.clipboard)
             return
         shortcut = self.settings.settings.action_hotkeys.get(key)
-        text = self._capture(capture_selection_or_word)
+        captured = self._capture(capture_selection_or_word)
+        text, clipboard = captured.text, captured.clipboard
         if shortcut is not None and shortcut.then == THEN_REPLACE:
             caret = self._desktop.caret_position() if self._desktop is not None else None
-            self.open_palette(text, show=False).run_quietly(key, anchor_for(caret))
+            palette = self.open_palette(text, show=False, clipboard=clipboard)
+            palette.run_quietly(key, anchor_for(caret))
         else:
-            self.open_palette(text).run_now(key)
+            self.open_palette(text, clipboard=clipboard).run_now(key)
 
-    def _capture(self, capture: Callable[[Desktop], str]) -> str:
+    def _capture(self, capture: Callable[[Desktop], Capture]) -> Capture:
         """Copy the selection of the focused program.
 
         Args:
             capture: How (the selection only, or the word just typed when nothing is).
 
         Returns:
-            The text, or `""` outside Windows or when it could not be read.
+            The text and the user's clipboard; empty outside Windows or when the
+            selection could not be read.
         """
         if self._desktop is None:
-            return ""
+            return Capture("")
         try:
             return capture(self._desktop)
         except OSError as exc:
             log.warning("Could not read the selection: %s", type(exc).__name__)
-            return ""
+            return Capture("")
 
     def open_palette_from_tray(self) -> None:
-        """Open the palette from the tray, with the clipboard text (nothing is selected)."""
-        text = ""
-        if self._desktop is not None:
-            try:
-                text = self._desktop.get_clipboard() or ""
-            except OSError:
-                text = ""
-        self.open_palette(text)
+        """Open the palette from the tray, with the clipboard text (nothing is selected).
 
-    def open_palette(self, text: str, show: bool = True) -> PaletteWindow:
+        The clipboard is both the text and what `{clipboard}` uses.
+        """
+        clipboard = self.palette_service.clipboard_now()
+        self.open_palette(clipboard or "", clipboard=clipboard)
+
+    def open_palette(
+        self, text: str, show: bool = True, clipboard: str | None = None
+    ) -> PaletteWindow:
         """Open a new palette for the text (closing any open one).
 
         Args:
@@ -341,6 +345,8 @@ class GrifoApp(QObject):
             show: Whether to show it now; an action shortcut that replaces the text keeps
                 it hidden, with only a progress bar, so the focus stays in the user's
                 program.
+            clipboard: The user's clipboard text for `{clipboard}`, or `None` if it held
+                no text.
 
         Returns:
             The palette.
@@ -361,6 +367,7 @@ class GrifoApp(QObject):
             backdrop=self._effects.popup if self._effects is not None else None,
             favorites=service.favorites(),
             toggle_favorite=service.toggle_favorite,
+            clipboard=clipboard,
         )
         if show:
             self.palette.show_near_cursor()

@@ -29,3 +29,11 @@ def test_known_keys():
     actions = all_actions(LANGS, [C1])
     assert known_keys(actions) == {a.key for a in actions}
     assert C1.id in known_keys(actions) and "ai_translate:English" in known_keys(actions)
+
+
+def test_custom_actions_using_ask_carry_their_instruction():
+    asks = CustomAction("custom:0000a5c0", "Rewrite", "", "Rewrite this {ask}")
+    plain = CustomAction("custom:0000b0b0", "Plain", "", "Make it {clipboard}")
+    actions = {a.key: a for a in all_actions([], [asks, plain])}
+    assert actions[asks.id].ask_hint == "Rewrite this {ask}"
+    assert actions[plain.id].ask_hint == ""

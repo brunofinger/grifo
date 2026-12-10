@@ -26,6 +26,8 @@ class Action:
         description: Short text under the name; also used by the search.
         kind: Type of the action.
         icon: Icon file name without `.svg`; empty means the interface picks one by key.
+        ask_hint: The instruction of a custom action that uses `{ask}` (the palette asks
+            for the answer before running, showing this as the hint); `""` otherwise.
     """
 
     key: str
@@ -33,6 +35,7 @@ class Action:
     description: str
     kind: Kind
     icon: str = ""
+    ask_hint: str = ""
 
 
 CUSTOM_PREFIX = "custom:"

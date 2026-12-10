@@ -10,6 +10,53 @@ in tests. Always run `uv run pytest`, `uv run ruff check .` and
 Delivery (see `plan.md`): **PR 1 Speed and models** T1–T4, T10 (T9 dropped) · **PR 2 Ask AI and placeholders**
 T5–T8 · **PR 3 Ask box and docs** T11–T12.
 
+## Status (handoff, 2026-12-10)
+
+Merged into `master`:
+- [brunofinger/grifo#1](https://github.com/brunofinger/grifo/pull/1): T1–T4 and T10.
+- [brunofinger/grifo#2](https://github.com/brunofinger/grifo/pull/2): T5, T6 and T7.
+  PR 2 went in without T8, at the user's request.
+
+What is still missing, in this order (start each from `master` on a new branch, e.g.
+`ask-faster-last-result`):
+1. **T8 — in-memory last result** (spec below): `services/last_result.py`, a "Last result"
+   row at the top while the search is empty, and Ctrl+Z when the search has nothing to
+   undo. It is never written to disk.
+2. **T11 — the {ask} box for shortcut runs** (spec below). Until it lands, an action's
+   own shortcut runs `{ask}` actions with an empty answer; T11 should also stop that.
+   Because it touches `adapters/windows/`, run `scripts/test-windows.ps1`.
+3. **T12 — docs and the end-to-end check on Windows** (spec below). Update README and
+   CLAUDE.md (the current epic, what is done), then run the full check on Windows.
+4. Then mark the epic done: every task `[x]`, and CLAUDE.md no longer calls it the
+   current epic.
+
+Optional cleanup, only if the user asks:
+- Delete the merged branches `ask-faster-speed` and `ask-faster-ask`, local and on GitHub.
+- Delete the old local branch `actions-and-shortcuts`, whose remote is gone.
+
+Workflow the user wants:
+- One task at a time: implement it, stage it, and let the user review before
+  committing.
+- Commit, push, open a PR or merge only when the user asks.
+- Install every testable version on Windows; see "Delivering a testable version" in
+  `CLAUDE.md`.
+- Start the Claude session in the repo folder (`~/projects/grifo`), so the app can track
+  the PR. There is no CI, so the local checks are the only checks.
+
+Things learned along the way:
+- Testing end to end in `tests/test_app.py`:
+  - set `grifo.palette_service._factory` to return a fake provider (see
+    `RecordingProvider`); the fake needs `check_ready()`.
+  - pick a row by key (`palette.visible_keys().index(key)`): built-in actions also match
+    words like "rewrite". `QTest.keyClicks(None, …)` aborts Qt and crashes the whole run.
+- Under offscreen Qt, `hasFocus()` is unreliable in the full run; use
+  `window.focusWidget() is field`.
+- `busy_bar.py` lines 161–164 randomly miss coverage in about 1 run in 4. This is known
+  and does not fail the build.
+- The Plane project GRF from the abandoned autodev setup still exists. Delete it only if
+  the user asks.
+- Leave the untracked `bruno-finger-infos.json` alone.
+
 ## T1 — Request, CallOptions and placeholders in the core (`core/request.py, core/actions.py, core/prompts.py, core/executor.py, core/ports.py`)  ·  [x]
 Depends on: —
 
@@ -136,7 +183,7 @@ Depends on: T2, T3
   the clipboard, the `{ask}` answer and the typed text. `clipboard_now()` logs only the
   error type when the clipboard cannot be read.
 
-## T5 — Capture keeps the user's clipboard for {clipboard} (`adapters/selection.py, app.py`)  ·  [ ]
+## T5 — Capture keeps the user's clipboard for {clipboard} (`adapters/selection.py, app.py`)  ·  [x]
 Depends on: T4
 
 In `adapters/selection.py` add frozen `Capture(text, clipboard)`; `capture_selection` and
@@ -156,8 +203,12 @@ every `Request`.
   - a clipboard with no text (`None`) gives `Capture(text, None)` and the action shows
     `CLIPBOARD_EMPTY` without calling the provider
   - the clipboard text never appears in log records
+- Done: `PaletteWindow` takes `clipboard=` and puts it into every `Request`;
+  `GrifoApp.open_palette` passes it from the capture (both shortcuts) or, from the tray,
+  from `PaletteService.clipboard_now()`. A failed capture gives `Capture("")`, so
+  `{clipboard}` actions then say "Copy something first".
 
-## T6 — Ask AI row and Ctrl+Enter in the palette (`ui/palette/window.py`)  ·  [ ]
+## T6 — Ask AI row and Ctrl+Enter in the palette (`ui/palette/window.py`)  ·  [x]
 Depends on: T5
 
 While the search has non-blank text, `_refresh` appends an "Ask AI: “<typed>”" row after the
@@ -180,8 +231,12 @@ title is the typed text. Ctrl+D does nothing on that row. A typed instruction ma
     provider receive "reply covering Monday" followed by the selected text
   - a typed instruction using `{clipboard}` with no clipboard text shows `CLIPBOARD_EMPTY`
     and the provider is not called
+- Done: the row reads "Ask AI: “<typed>”" (cut to 50 characters) with "Send what you
+  typed to the AI as the instruction · Ctrl+Enter". `_action(ASK_KEY)` returns
+  `ask_action(search text)`, so the result title is the typed text. A non-blank search
+  always has the row, so "No actions found" now shows only when there are no actions.
 
-## T7 — {ask} input page in the palette (`ui/palette/window.py`)  ·  [ ]
+## T7 — {ask} input page in the palette (`ui/palette/window.py`)  ·  [x]
 Depends on: T6
 
 Before starting a custom action picked in the palette whose instruction uses `{ask}`, the
@@ -195,6 +250,10 @@ goes back to the list with the search kept. Shortcut runs are T11.
   - Enter with a blank answer does nothing
   - Esc returns to the list with the search kept; `run` is never called
   - an action without `{ask}` runs exactly as before (no input page)
+- Done: `Action` gained `ask_hint` (the instruction, set by `catalog.all_actions` when
+  it uses `{ask}`), so the palette knows without the custom action list. The page shows
+  the action name, the field and "Enter to run · Esc to go back"; after Enter it says
+  "Thinking…" and ignores Esc and a second Enter until the result shows.
 
 ## T8 — In-memory last result (`services/last_result.py, ui/palette/window.py, app.py`)  ·  [ ]
 Depends on: T4

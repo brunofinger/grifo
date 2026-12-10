@@ -10,6 +10,8 @@ Ask AI, `{clipboard}`/`{ask}` placeholders, last result). It builds on
 `docs/epics/first-version/` and `docs/epics/actions-and-shortcuts/` (both done).
 Follow the epic's `plan.md` (layers, module names, functions and messages) and mark the task
 `[x]` in its `tasks.md` when done.
+**Start a new session by reading the "Status" section of that `tasks.md`.** It says
+where the work stopped, what is next and how the user wants to work. Keep it up to date.
 
 ## Architecture (checked by `tests/test_architecture.py`)
 - `core/` pure rules · `adapters/` disk, AI and Windows · `services/` what the UI calls ·
