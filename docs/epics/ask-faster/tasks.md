@@ -1,0 +1,287 @@
+# Tasks — ask, faster
+
+Same rules as [`../first-version/tasks.md`](../first-version/tasks.md): Google docstrings
+everywhere, unit tests for all new code, a `test_bug_<short_description>` regression test
+for every bug (in the same commit as the fix), no network / real keyboard / real clipboard
+in tests. Always run `uv run pytest`, `uv run ruff check .` and
+`uv run ruff format --check .`; tasks that touch `adapters/windows/` also run
+`scripts/test-windows.ps1` on Windows. All earlier tests keep passing.
+
+Delivery (see `plan.md`): **PR 1 Speed** T1–T4, T9, T10 · **PR 2 Ask AI and placeholders**
+T5–T8 · **PR 3 Ask box and docs** T11–T12.
+
+## T1 — Request, CallOptions and placeholders in the core (`core/request.py, core/actions.py, core/prompts.py, core/executor.py, core/ports.py`)  ·  [ ]
+Depends on: —
+
+Add `core/request.py` with frozen `Request(key, text, clipboard=None, ask="", typed="")`,
+`CallOptions(model=None, effort=None)`, `SPEEDS`, `effort_for(speed)` and `MAX_CLIPBOARD =
+20_000`. In `core/actions.py` add `ASK_KEY = "ai_ask"`, `ask_action(typed)` and
+`CLIPBOARD_EMPTY`. In `core/prompts.py` add `PLACEHOLDERS`, `placeholders_in`,
+`fill_placeholders` (one regex pass over the instruction only, never `str.format`) and
+change `prompt_for` to take a `Request`. Change `core/executor.py` `execute` to take a
+`Request` and an optional options argument (a `CallOptions`, or a mapping of action key to
+`CallOptions`) and pass it to `provider.complete(prompt, options)`; add the optional
+`options` parameter to `Provider.complete` in `core/ports.py`. Update the existing callers
+and tests so behavior is unchanged.
+- Acceptance:
+  - `effort_for("fast") == "low"`, `"balanced"` → `"medium"`, `"thorough"` → `"high"`,
+    `"default"` → `None`, `"xyz"` → `"low"`
+  - `fill_placeholders("Reply covering: {clipboard}", {"clipboard": "Monday"}) == "Reply
+    covering: Monday"`
+  - `fill_placeholders('Return {"name": 1} and {date}', {"clipboard": "x"})` returns the
+    input unchanged
+  - `placeholders_in("Rewrite this {ask} using {clipboard}") == {"ask", "clipboard"}`
+  - `prompt_for(Request("custom:ab12cd34", "hi {clipboard}", clipboard="SECRET"), {c.id:
+    c})` for an instruction without placeholders keeps `hi {clipboard}` literally in the
+    user message and never contains `SECRET`
+    (test_bug_selection_placeholder_is_not_expanded)
+  - a custom instruction using `{clipboard}` with `clipboard=None` or `"  "` raises
+    `ActionError(CLIPBOARD_EMPTY)`
+  - a clipboard of 30,000 characters is cut to `MAX_CLIPBOARD` characters in the prompt
+  - `prompt_for(Request(ASK_KEY, "Hello", typed="make it shout"))` → user message `'make it
+    shout\n"""\nHello\n"""'` with the shared `INSTRUCTIONS`
+  - `prompt_for(Request(ASK_KEY, "Hello", typed="  "))` → `None`
+  - `execute(Request("ai_fix", "hi"), [], fake, options=CallOptions("m", "low"))` calls
+    `fake.complete` once with that `CallOptions`
+  - `execute` with an options mapping uses `options["ai_translate_all"]` for every call of
+    Translate to all languages
+  - all existing tests pass; `uv run pytest`, `uv run ruff check .` and `uv run ruff format
+    --check .` pass
+
+## T2 — Speed, compatible effort and per-action models in config.json (`adapters/storage/config.py`)  ·  [ ]
+Depends on: T1
+
+Add to `Settings` in `adapters/storage/config.py`: `speed: str = "fast"`,
+`compatible_effort: bool = False` and `action_models: dict[str, dict[str, str]]` (`{action
+key: {"chatgpt" | "compatible": model}}`), with load cleaning and save.
+`SettingsService.settings` copies `action_models` like the other collections.
+- Acceptance:
+  - a `config.json` from the previous epic (no new keys) loads with `speed == "fast"`,
+    `compatible_effort is False`, `action_models == {}` and every old value unchanged
+  - `save()` + `load()` round-trips `speed`, `compatible_effort` and `action_models`
+  - `speed: "turbo"` loads as `"fast"`; `compatible_effort: "yes"` loads as `False`
+  - `action_models` entries with an unknown provider, an empty or non-string model, or a
+    non-object value are dropped without an exception; models are cut to 120 characters
+  - changing `SettingsService.settings.action_models` on the returned copy does not change
+    the saved settings
+
+## T3 — Providers send the model and reasoning effort, with fallback (`adapters/ai/`)  ·  [ ]
+Depends on: T1
+
+`ChatGPTProvider.complete(prompt, options)` and `CompatibleProvider.complete(prompt,
+options)` use `options.model or self.model`. ChatGPT `build_body(model, prompt,
+effort=None)` adds `"reasoning": {"effort": effort}` only when set. Compatible
+`build_body(model, prompt, effort=None)` adds `"reasoning_effort": effort` only when set,
+and the provider sends effort only when built with `send_effort=True` (factory passes
+`settings.compatible_effort`). On HTTP 400 (or ChatGPT code
+`subscription_sharing_unsupported_capability`) whose `param` starts with `reasoning` or
+whose message mentions `reasoning`, retry once without effort and remember the model in a
+module-level set (`reset_effort_memory()` for tests). Update every fake provider in `tests/`
+in this same task.
+- Acceptance:
+  - `chatgpt.build_body("m", p)` has no `reasoning` key; `build_body("m", p,
+    "low")["reasoning"] == {"effort": "low"}`
+  - `compatible.build_body("m", p)` has no `reasoning_effort`; with `"high"` it has
+    `"reasoning_effort": "high"`
+  - ChatGPT `complete(p, CallOptions("gpt-fast", "low"))` sends model `gpt-fast`
+    (MockTransport)
+  - CompatibleProvider with `send_effort=False` never sends `reasoning_effort`, whatever the
+    options say
+  - test_bug_effort_rejected_retries_without_it: a MockTransport answering 400 with `param:
+    "reasoning.effort"` to a body with `reasoning`, and 200 without it, returns the text
+    after exactly 2 requests; a second `complete` with the same model makes 1 request
+    without `reasoning`
+  - a 400 unrelated to reasoning is not retried and shows the same error as before
+  - `reset_effort_memory()` makes the next call send effort again
+  - no token, key or prompt text appears in log records during these tests
+
+## T4 — PaletteService builds call options; palette runs a Request (`services/palette_service.py, ui/palette/window.py, app.py`)  ·  [ ]
+Depends on: T2, T3
+
+`PaletteService.run(request)` builds `CallOptions` from `effort_for(settings.speed)` and
+`settings.action_models.get(key, {}).get(settings.ai_provider)`, and calls `execute`. Add
+`PaletteService.clipboard_now()` (desktop clipboard, `None` without a desktop).
+`PaletteWindow` takes `run: Callable[[Request], Result]` and builds the `Request` itself
+(only `key` and `text` for now). `app.py` wiring updated; behavior unchanged.
+- Acceptance:
+  - with `speed="balanced"`, `ai_provider="chatgpt"` and `action_models={"ai_fix":
+    {"chatgpt": "gpt-fast"}}`, running `ai_fix` passes `CallOptions("gpt-fast", "medium")`
+    to the fake provider
+  - running `ai_improve` with the same settings passes `CallOptions(None, "medium")`
+  - an override saved only for `compatible` is ignored while `ai_provider == "chatgpt"`
+  - `speed="default"` passes `effort=None`
+  - `clipboard_now()` returns the `FakeDesktop` clipboard text, and `None` when the service
+    has no desktop
+  - existing palette, app and action-shortcut tests pass with the new `run` signature
+
+## T5 — Capture keeps the user's clipboard for {clipboard} (`adapters/selection.py, app.py`)  ·  [ ]
+Depends on: T4
+
+In `adapters/selection.py` add frozen `Capture(text, clipboard)`; `capture_selection` and
+`capture_selection_or_word` return it, with `clipboard` = the text read before `send_copy`
+(the first capture's for `_or_word`). `app.py` passes it to the palette; a palette opened
+from the tray uses `PaletteService.clipboard_now()`. The palette puts the clipboard into
+every `Request`.
+- Acceptance:
+  - with a `FakeDesktop` whose clipboard is "notes" and becomes "selected" on copy,
+    `capture_selection` returns `Capture("selected", "notes")` and the clipboard holds
+    "notes" afterwards
+  - test_bug_clipboard_placeholder_is_not_the_selection: running a custom action "Reply
+    covering: {clipboard}" through `on_hotkey` with that desktop sends "Reply covering:
+    notes" to the fake provider
+  - `capture_selection_or_word` with nothing selected returns the word and the clipboard
+    read before the first copy
+  - a clipboard with no text (`None`) gives `Capture(text, None)` and the action shows
+    `CLIPBOARD_EMPTY` without calling the provider
+  - the clipboard text never appears in log records
+
+## T6 — Ask AI row and Ctrl+Enter in the palette (`ui/palette/window.py`)  ·  [ ]
+Depends on: T5
+
+While the search has non-blank text, `_refresh` appends an "Ask AI: “<typed>”" row after the
+matches (key `ASK_KEY`). It is selected only when there are no matches. Enter on it, a
+click, or Ctrl+Enter anywhere in the search field runs `Request(ASK_KEY, text, typed=<search
+text>)` using `ask_action(typed)`; it never looks the key up in the action list. The result
+title is the typed text. Ctrl+D does nothing on that row. A typed instruction may use
+`{clipboard}` (filled from the captured clipboard); `{ask}` in typed text is sent literally.
+- Acceptance:
+  - search "fix" + Enter runs `ai_fix` (the fake `run` receives key `ai_fix`)
+  - search "zzqx": the list has exactly one row, Ask AI, selected; Enter sends
+    `Request(ASK_KEY, text, typed="zzqx")`
+  - search "fix" + Ctrl+Enter sends `Request(ASK_KEY, …, typed="fix")`
+  - an empty or blank search has no Ask AI row and Ctrl+Enter does nothing
+  - test_bug_ask_row_does_not_show_gone: running Ask AI never shows the "GONE" error and the
+    result view title is the typed text
+  - Ctrl+D on the Ask AI row does not call `toggle_favorite`
+  - with no selected text, Ask AI does not call `run`
+  - with clipboard "Monday" and search "reply covering {clipboard}", Ctrl+Enter makes the
+    provider receive "reply covering Monday" followed by the selected text
+  - a typed instruction using `{clipboard}` with no clipboard text shows `CLIPBOARD_EMPTY`
+    and the provider is not called
+
+## T7 — {ask} input page in the palette (`ui/palette/window.py`)  ·  [ ]
+Depends on: T6
+
+Before starting a custom action picked in the palette whose instruction uses `{ask}`, the
+palette shows an input page: the action name and one `QLineEdit` with the instruction as
+placeholder text. Enter (non-blank) starts the run with `Request(..., ask=<answer>)`; Esc
+goes back to the list with the search kept. Shortcut runs are T11.
+- Acceptance:
+  - picking "Rewrite this {ask}" shows the input page and does not call `run`
+  - typing "shorter" + Enter calls `run` once with `ask == "shorter"`; the provider receives
+    "Rewrite this shorter"
+  - Enter with a blank answer does nothing
+  - Esc returns to the list with the search kept; `run` is never called
+  - an action without `{ask}` runs exactly as before (no input page)
+
+## T8 — In-memory last result (`services/last_result.py, ui/palette/window.py, app.py`)  ·  [ ]
+Depends on: T4
+
+Add `services/last_result.py` with `LastResult` (`remember(title, result)`, `get()`,
+`clear()`), holding only `TextResult` / `MultiResult`, in memory. `GrifoApp` owns one and
+passes `last_result` and `remember` to every palette. `_finished` remembers every text
+result, quiet runs included. While the search is empty and there is a last result, a "Last
+result" row is the first row (the selection still starts on it only if there are no other
+rows; otherwise on the first action). Picking it, or Ctrl+Z in the search field when
+`isUndoAvailable()` is false, shows the stored result with Copy / Replace / Back.
+- Acceptance:
+  - `LastResult().get()` is `None`; after `remember("Fix text", TextResult("ok"))` it
+    returns that pair; `remember` with an `ActionError` or `OpenUrlResult` is ignored
+  - after a palette run returns `TextResult("ok")`, a new palette with an empty search lists
+    "Last result" first; picking it shows "ok" with Copy, Replace and Back without calling
+    `run`
+  - a quiet (Replace selection) run's result is remembered too
+  - Ctrl+Z with an empty search and no undo history opens the last result; after typing
+    "ab", Ctrl+Z undoes the text and does not open it
+  - with a non-empty search the Last result row is not listed
+  - a new `GrifoApp` (restart) has no last result; nothing about it is written under the
+    config directory
+  - a `MultiResult` is shown again with one Copy per item
+
+## T9 — Speed and compatible effort in Settings → AI (`ui/settings/`)  ·  [ ]
+Depends on: T2
+
+Settings → AI gets a "Speed" combo (Fast, Balanced, Thorough, Model default) with the help
+text "How long the AI may think. Fast suits fixing and short rewrites; Thorough uses more
+plan usage." For the compatible provider, a checkbox "Send reasoning effort (only for
+servers that support it)". Both go through the draft / Save flow like the other fields.
+- Acceptance:
+  - opening Settings with `speed="balanced"` selects Balanced; choosing Thorough and Save
+    stores `speed="thorough"`
+  - closing with the X after changing Speed asks about unsaved changes, as the other fields
+    do
+  - the effort checkbox is visible only while the compatible provider is selected; checking
+    it and Save stores `compatible_effort=True`
+  - the combo items are exactly Fast, Balanced, Thorough, Model default, in that order
+
+## T10 — Per-action Options dialog (model, shortcut, Then) and placeholder help (`ui/settings/options_dialog.py, ui/settings/actions_tab.py, services/settings_service.py`)  ·  [ ]
+Depends on: T2, T4
+
+Replace `ShortcutDialog` with `ActionOptionsDialog` in `ui/settings/options_dialog.py`:
+Model ("Default" + the current provider's models, loaded once in the background through
+`list_models`; a free-text field for the compatible provider, which has no model list),
+Shortcut and Then, with the existing conflict / unsupported-shortcut checks. Each Actions
+row gets an **Options…** link; the shortcut chip opens the same dialog; the row shows the
+model name when one is set. Choosing a model stores it in `action_models[key][provider]`;
+"Default" removes it. On save, entries for keys no longer in `known_keys` are dropped. The
+New/Edit action dialog shows: "Placeholders: {clipboard} — what you had copied; {ask} —
+Grifo asks you when the action runs."
+- Acceptance:
+  - clicking Options… on Fix text opens the dialog with Model, Shortcut and Then; the
+    shortcut chip opens the same dialog
+  - with a fake `list_models` returning two models, Model lists Default and those two after
+    the background load; before it finishes it shows Default (or the saved model)
+  - a `list_models` failure leaves Model usable with Default and the saved model, and no
+    error dialog
+  - choosing "gpt-fast" and Save stores `action_models == {"ai_fix": {"chatgpt": "gpt-
+    fast"}}` and the row shows "gpt-fast"; choosing Default and Save removes it
+  - with the compatible provider, typing a model name and Save stores it under `compatible`
+  - every existing shortcut test (conflict, "Already used by", unsupported key, Remove
+    shortcut, Then) passes against the new dialog
+  - deleting a custom action, or removing a language, drops its `action_models` entry on
+    save
+  - the action dialog shows the placeholder help text
+
+## T11 — Tiny {ask} box at the text cursor for shortcut runs (`ui/palette/ask_box.py, adapters/windows/win32.py, core/ports.py, app.py`)  ·  [ ]
+Depends on: T7
+
+Add `AskBox` in `ui/palette/ask_box.py`: a small frameless, always-on-top window with one
+`QLineEdit` (~320 px, the action name as placeholder), placed above `anchor_for(caret)` and
+kept on screen with `place_within`. Add `foreground_window()` and `activate_window(handle)`
+to the `Desktop` Protocol, `FakeDesktop` and `adapters/windows/win32.py`. When an action
+whose instruction uses `{ask}` runs from its own shortcut (either Then), `on_hotkey`
+captures the selection, remembers the foreground window, shows the box and gives it the
+focus. Enter (non-blank) closes the box, calls `activate_window(previous)` and continues the
+normal flow with the answer (`run_quietly` with the busy bar, or `run_now` in the palette).
+Esc or losing the focus closes it without running. If `activate_window` fails, the palette
+shows "Click your text and try again" instead of pasting.
+- Acceptance:
+  - an `{ask}` action shortcut with Then = Replace selection shows `AskBox` and no palette;
+    `run` is not called yet
+  - typing "shorter" + Enter closes the box, calls `activate_window` with the handle
+    `foreground_window` returned before, then shows the busy bar and calls `replace` with
+    the result
+  - with Then = Show result, Enter opens the palette on the running action with `ask ==
+    "shorter"`
+  - Esc, or the box losing the focus, closes it; `run`, `replace` and `activate_window` are
+    not called
+  - Enter with a blank answer does nothing
+  - anchors at the four screen edges keep the whole box on screen
+  - test_bug_paste_does_not_go_to_grifo: when `activate_window` reports failure, `replace`
+    is not called and the palette shows "Click your text and try again"
+  - actions without `{ask}` run from their shortcut exactly as before (no box)
+  - `scripts/test-windows.ps1` covers `foreground_window` / `activate_window` on Windows
+
+## T12 — Docs and end-to-end check on Windows (`README.md, CLAUDE.md`)  ·  [ ]
+Depends on: T8, T9, T10, T11
+
+Update `README.md` (Speed, per-action Options, Ask AI, placeholders incl. the ask box, last
+result) and `CLAUDE.md` (current epic = `docs/epics/ask-faster/`). Build and install on
+Windows, run `scripts/test-windows.ps1`, and follow "How to test at the end" in `brief.md`,
+writing the outcome of each step in this task's notes.
+- Acceptance:
+  - README has sections for Speed, Options, Ask AI, Placeholders and Last result
+  - `CLAUDE.md` points to `docs/epics/ask-faster/` as the current epic
+  - `uv run pytest`, `uv run ruff check .` and `uv run ruff format --check .` pass
+  - `scripts/test-windows.ps1` passes on Windows
+  - every step of brief.md "How to test at the end" is recorded as passed

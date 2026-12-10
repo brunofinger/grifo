@@ -1,8 +1,0 @@
-repository: brunofinger/grifo
-plane_project_id: 8a0d302e-0966-4f76-8547-ddf5dbdf1895
-base_branch: master
-checks:
-- uv run pytest
-- uv run ruff check .
-- uv run ruff format --check .
-notify: telegram

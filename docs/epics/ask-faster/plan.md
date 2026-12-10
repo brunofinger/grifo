@@ -23,16 +23,19 @@ regression-test rules are unchanged (see `CLAUDE.md`).
   - `fill_placeholders(instruction, values: Mapping[str, str]) -> str`: one `re.sub` with
     `\{(clipboard|ask)\}` over the **instruction only**; unknown `{...}` untouched; never
     `str.format`.
-  - `prompt_for(request, custom)`: for `ASK_KEY` the task is `request.typed`; for a custom
+  - `prompt_for(request, custom)`: for `ASK_KEY` the task is `request.typed` filled with
+    `{clipboard}` only (`{ask}` stays literal); for a custom
     action the task is its instruction filled from `request` (`clipboard` cut to
     `MAX_CLIPBOARD`). The selected text is appended afterwards, as today. Raises
-    `ActionError(CLIPBOARD_EMPTY)` when the instruction uses `{clipboard}` and
-    `request.clipboard` is `None` or blank.
+    `ActionError(CLIPBOARD_EMPTY)` when the instruction (or the typed text) uses
+    `{clipboard}` and `request.clipboard` is `None` or blank.
 - `core/executor.py`: `execute(request, languages, provider, custom, options:
   Mapping[str, CallOptions] | CallOptions | None)`; passes the options to
   `provider.complete(prompt, options)`. "Translate to all languages" uses the
   `ai_translate_all` options for every parallel call.
-- `core/ports.py`: `Provider.complete(prompt, options: CallOptions | None = None) -> str`.
+- `core/ports.py`: `Provider.complete(prompt, options: CallOptions | None = None) -> str`;
+  `Desktop` gains `foreground_window() -> int` and `activate_window(handle: int) -> None`
+  (used by the `{ask}` box to give the focus back).
 
 ### Adapters
 - `adapters/ai/chatgpt.py`: `build_body(model, prompt, effort=None)` adds
@@ -50,6 +53,9 @@ regression-test rules are unchanged (see `CLAUDE.md`).
   - `compatible_effort: bool = False`,
   - `action_models: dict[str, dict[str, str]]` = `{action key: {"chatgpt" | "compatible":
     model}}`; empty models and unknown providers dropped on load; models cut to 120 chars.
+- `adapters/windows/win32.py`: `foreground_window` (`GetForegroundWindow`) and
+  `activate_window` (`SetForegroundWindow`, falling back to `AllowSetForegroundWindow` +
+  retry); Grifo holds the foreground right while answering its own hotkey.
 - `adapters/selection.py`: `Capture(text: str, clipboard: str | None)`;
   `capture_selection` and `capture_selection_or_word` return it. `clipboard` is the value read
   **before** `send_copy` (the first capture's, for `_or_word`).
@@ -72,16 +78,24 @@ regression-test rules are unchanged (see `CLAUDE.md`).
   - Ask row: appended after the matches whenever the search is non-blank; selected only when
     there are no matches. Ctrl+Enter in the search field runs it. It uses `ask_action(typed)`
     directly — never a lookup in `self._actions` (that `next(...)` raises `StopIteration`).
-  - `{ask}`: before starting a custom action whose instruction uses `{ask}`, show an input
-    page (one `QLineEdit`, hint = the instruction). Enter starts the run with the answer; Esc
-    goes back (palette) or closes (shortcut). From `run_quietly`, the palette is revealed for
-    the input, then hidden again and the busy bar shown before the run starts.
+  - `{ask}` picked in the palette: before starting, show an input page (one `QLineEdit`,
+    hint = the instruction). Enter starts the run with the answer; Esc goes back to the list.
+- `ui/palette/ask_box.py` (new): `AskBox`, a small frameless, always-on-top input (one
+  `QLineEdit`, ~320 px wide, the action name as placeholder) placed with `anchor_for(caret)`
+  and kept on screen with `place_within`. `app.on_hotkey` shows it before an `{ask}` action
+  runs from its shortcut (both Then options): it remembers `desktop.foreground_window()`,
+  takes the focus, and on Enter closes, calls `activate_window(previous)` and continues the
+  normal flow (`run_quietly` with the busy bar, or `run_now` in the palette) with the answer.
+  Esc or losing the focus closes it without running.
   - Last result: row at the top while the search is empty and `last_result()` is not `None`;
     Ctrl+Z opens it when `search.isUndoAvailable()` is false. `_finished` calls
     `remember(title, outcome)` for every `TextResult` / `MultiResult`, quiet runs included.
 - `ui/settings/`: AI tab gets the Speed combo and, for the compatible provider, "Send
-  reasoning effort"; Actions tab rows get a Model combo ("Default" + the provider's models);
-  the action dialog shows placeholder help.
+  reasoning effort". `shortcut_dialog.py` becomes `options_dialog.py` with
+  `ActionOptionsDialog`: Model ("Default" + the provider's models loaded in the background;
+  a free-text field for the compatible provider), Shortcut, Then. Each Actions row gets an
+  **Options…** link; the shortcut chip opens the same dialog, and the row shows the model
+  name when one is set. The action dialog shows placeholder help.
 - `app.py`: passes the `Capture` clipboard and `LastResult` into the palette.
 
 ## Decisions
@@ -98,6 +112,10 @@ regression-test rules are unchanged (see `CLAUDE.md`).
 | Last result in memory only | History file (encrypted) | Win+V already keeps selections and Ctrl+Z undoes a Replace; a file of selected text on disk is a privacy cost with little use |
 | Ctrl+Z opens Last result only when the search has no undo | Ctrl+R | Ctrl+Z means "get back what I lost"; checking `isUndoAvailable()` keeps text undo working |
 | Typed instruction is one-off | Save as custom action | Smaller scope; can be added later |
+| Typed instruction accepts `{clipboard}` | No placeholders in typed text | Same code path as custom actions; "reply covering {clipboard}" is a common one-off |
+| Model lives in a per-action Options dialog with shortcut and Then | A Model combo on every row | The Actions row already has star, name, shortcut and Then; one dialog keeps per-action settings together |
+| `{ask}` from a shortcut uses a tiny box at the text cursor | Reveal the palette for the input | Feels like part of the program you are typing in; the palette version is kept for actions picked in the palette |
+| Effort-rejecting models remembered only until Grifo quits | Save them in `config.json` | Models change; the cost is one extra request per model per session |
 
 ## Risks
 - **Effort rejected (HTTP 400)** for non-reasoning models → retry once without it and
@@ -110,8 +128,17 @@ regression-test rules are unchanged (see `CLAUDE.md`).
 - **Clipboard holds an image or files** (`get_clipboard()` → `None`) → `CLIPBOARD_EMPTY`,
   AI not called.
 - **Large clipboard** spends plan usage → cut to `MAX_CLIPBOARD`.
-- **`{ask}` with Replace selection steals focus** → the palette is hidden before the run and
-  `replace_with` hides it again before pasting; manual check on Windows in T11.
+- **The `{ask}` box steals the focus** and the paste lands in Grifo or the wrong window →
+  the box remembers the foreground window and calls `activate_window` before the run;
+  `replace_with` still hides Grifo before pasting. Manual check on Windows (Notepad, a
+  browser, VS Code) in the last task.
+- **Windows refuses `SetForegroundWindow`** (foreground lock) → Grifo has the right while
+  handling its own hotkey; if it still fails, the box shows "Click your text and try again"
+  instead of pasting blindly; `test-windows.ps1` covers the call.
+- **The box opens off screen** near the screen edge or with mixed DPI → `place_within` on the
+  screen that holds the anchor; test with anchors at the four edges.
+- **No caret in browsers / Electron** → the box goes above the mouse pointer, as the busy bar
+  does.
 - **Enter runs Ask AI by accident** → the Ask row is selected only with no matches; test
   "fix" + Enter runs `ai_fix`.
 - **`StopIteration` for the synthetic action** in `_action` / `_startable` → pass the
@@ -129,5 +156,11 @@ regression-test rules are unchanged (see `CLAUDE.md`).
 - **Clipboard, typed text or the last result in logs** → logs keep only keys and error
   types; test that `grifo.log` content never contains the test strings.
 
+## Delivery
+Three pull requests, each with all checks green and its own Windows check:
+1. **Speed:** T1, T2, T3, T4, T9, T10.
+2. **Ask AI and placeholders:** T5, T6, T7, T8.
+3. **Ask box from shortcuts and docs:** T11, T12.
+
 ## Task order
-T1 → T2 → T3 → T4 → (T5, T6, T8, T9) ; T5 → T7 ; T6 → T7 ; T4 → T10 ; all → T11
+T1 → T2 → T3 → T4 → (T9, T10) ‖ T4 → T5 → T6 → T7 → T8 ‖ T7 → T11 → T12
