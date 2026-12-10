@@ -816,3 +816,23 @@ def test_a_typed_clipboard_instruction_with_no_clipboard_says_so(make, qtbot):
     qtbot.waitUntil(lambda: grifo.palette.result_view is not None)
     assert grifo.palette.result_view.message.text() == CLIPBOARD_EMPTY
     assert provider.prompts == []
+
+
+def test_the_ask_answer_reaches_the_provider(make, tmp_path, qtbot):
+    from PySide6.QtCore import Qt
+
+    from grifo.core.actions import CustomAction
+
+    rewrite = CustomAction("custom:0000a5c0", "Rewrite", "", "Rewrite this {ask}", "")
+    config.save(Settings(custom_actions=[rewrite]), tmp_path / "settings.json")
+    grifo = make(desktop=FakeDesktop(copied="selected"))
+    provider = _recording(grifo)
+    grifo.on_hotkey()
+    palette = grifo.palette
+    palette.list.setCurrentRow(palette.visible_keys().index(rewrite.id))
+    QTest.keyClick(palette.search, Qt.Key.Key_Return)
+    assert palette.ask_field is not None
+    QTest.keyClicks(grifo.palette.ask_field, "shorter")
+    QTest.keyClick(grifo.palette.ask_field, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: bool(provider.prompts))
+    assert "Rewrite this shorter" in str(provider.prompts[0])

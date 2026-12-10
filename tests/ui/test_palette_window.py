@@ -973,3 +973,87 @@ def test_arrows_on_an_empty_list_do_nothing(make, qtbot):
     w = make(actions=[])
     qtbot.keyClick(w.search, Qt.Key.Key_Down)
     assert w.list.currentRow() == -1
+
+
+# --- {ask} input page ----------------------------------------------------------------
+
+REWRITE = Action("custom:0000a5c0", "Rewrite", "", Kind.AI, "wand", ask_hint="Rewrite this {ask}")
+
+
+def pick_rewrite(make, qtbot):
+    w = make(actions=[REWRITE, *ACTIONS])
+    qtbot.keyClick(w.search, Qt.Key.Key_Return)  # Rewrite is the first row
+    return w
+
+
+def test_picking_an_ask_action_shows_the_input_page_and_does_not_run(make, qtbot, calls):
+    w = pick_rewrite(make, qtbot)
+    assert w.stack.currentWidget() is w.ask_page
+    assert w.ask_field.placeholderText() == "Rewrite this {ask}"
+    assert w.focusWidget() is w.ask_field
+    qtbot.wait(20)
+    assert calls.requests == []
+
+
+def test_the_answer_runs_the_action_once(make, qtbot, calls):
+    w = pick_rewrite(make, qtbot)
+    qtbot.keyClicks(w.ask_field, " shorter ")
+    qtbot.keyClick(w.ask_field, Qt.Key.Key_Return)
+    assert w.ask_status.text() == "Thinking…" and w.ask_field.isReadOnly()
+    qtbot.keyClick(w.ask_field, Qt.Key.Key_Return)  # a second Enter while it runs: ignored
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    assert calls.requests == [Request(REWRITE.key, "some text", ask="shorter")]
+
+
+def test_a_blank_answer_does_nothing(make, qtbot, calls):
+    w = pick_rewrite(make, qtbot)
+    qtbot.keyClicks(w.ask_field, "   ")
+    qtbot.keyClick(w.ask_field, Qt.Key.Key_Enter)
+    qtbot.wait(20)
+    assert calls.requests == [] and w.stack.currentWidget() is w.ask_page
+
+
+def test_esc_goes_back_to_the_list_with_the_search_kept(make, qtbot, calls):
+    w = make(actions=[REWRITE, *ACTIONS])
+    qtbot.keyClicks(w.search, "rewr")
+    qtbot.keyClick(w.search, Qt.Key.Key_Return)
+    qtbot.keyClick(w.ask_field, Qt.Key.Key_Escape)
+    assert w.stack.currentWidget() is w.list_page and w.ask_page is None
+    assert w.search.text() == "rewr" and w.isVisible()
+    assert calls.requests == []
+
+
+def test_esc_while_the_answer_runs_stays_on_the_page(make, qtbot, calls):
+    calls.gate = threading.Event()
+    w = pick_rewrite(make, qtbot)
+    qtbot.keyClicks(w.ask_field, "shorter")
+    qtbot.keyClick(w.ask_field, Qt.Key.Key_Return)
+    field = w.ask_field
+    qtbot.keyClick(field, Qt.Key.Key_Escape)
+    assert w.stack.currentWidget() is w.ask_page
+    calls.gate.set()
+    qtbot.waitUntil(lambda: w.result_view is not None)
+
+
+def test_back_from_the_result_drops_the_ask_page(make, qtbot, calls):
+    w = pick_rewrite(make, qtbot)
+    qtbot.keyClicks(w.ask_field, "shorter")
+    qtbot.keyClick(w.ask_field, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    w.back()
+    assert w.ask_page is None and w.stack.currentWidget() is w.list_page
+
+
+def test_other_keys_reach_the_ask_field(make, qtbot):
+    w = pick_rewrite(make, qtbot)
+    qtbot.keyClicks(w.ask_field, "ab")
+    qtbot.keyClick(w.ask_field, Qt.Key.Key_Backspace)
+    assert w.ask_field.text() == "a"
+
+
+def test_an_action_without_ask_runs_as_before(make, qtbot, calls):
+    w = make(actions=[REWRITE, *ACTIONS])
+    qtbot.keyClick(w.search, Qt.Key.Key_Down)
+    qtbot.keyClick(w.search, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    assert w.ask_page is None and calls.requests[0].ask == ""

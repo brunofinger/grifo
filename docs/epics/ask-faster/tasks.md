@@ -189,7 +189,7 @@ title is the typed text. Ctrl+D does nothing on that row. A typed instruction ma
   `ask_action(search text)`, so the result title is the typed text. A non-blank search
   always has the row, so "No actions found" now shows only when there are no actions.
 
-## T7 — {ask} input page in the palette (`ui/palette/window.py`)  ·  [ ]
+## T7 — {ask} input page in the palette (`ui/palette/window.py`)  ·  [x]
 Depends on: T6
 
 Before starting a custom action picked in the palette whose instruction uses `{ask}`, the
@@ -203,6 +203,10 @@ goes back to the list with the search kept. Shortcut runs are T11.
   - Enter with a blank answer does nothing
   - Esc returns to the list with the search kept; `run` is never called
   - an action without `{ask}` runs exactly as before (no input page)
+- Done: `Action` gained `ask_hint` (the instruction, set by `catalog.all_actions` when
+  it uses `{ask}`), so the palette knows without the custom action list. The page shows
+  the action name, the field and "Enter to run · Esc to go back"; after Enter it says
+  "Thinking…" and ignores Esc and a second Enter until the result shows.
 
 ## T8 — In-memory last result (`services/last_result.py, ui/palette/window.py, app.py`)  ·  [ ]
 Depends on: T4
