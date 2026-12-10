@@ -118,3 +118,20 @@ def test_bug_tests_never_monkeypatch_qt_classes():
 )
 def test_qt_class_patch_pattern(line, bad):
     assert bool(_QT_CLASS_PATCH.search(line)) is bad
+
+
+def test_bug_root_conftest_imports_only_the_standard_library_and_pytest():
+    """`scripts/test-windows.ps1` runs pytest without Grifo's dependencies (no httpx, no Qt),
+    so the root conftest must not import them, directly or through `grifo`."""
+    import ast
+    import sys
+    from pathlib import Path
+
+    tree = ast.parse((Path(__file__).parent / "conftest.py").read_text(encoding="utf-8"))
+    modules = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules |= {a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            modules.add(node.module.split(".")[0])
+    assert modules <= set(sys.stdlib_module_names) | {"pytest"}, modules

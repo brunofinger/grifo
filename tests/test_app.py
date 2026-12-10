@@ -21,6 +21,7 @@ from grifo.app import GrifoApp, WindowsParts, autostart_command, main
 from grifo.core.shortcuts import THEN_REPLACE, THEN_SHOW, ActionHotkey
 from grifo.services.single_instance import SingleInstance
 from grifo.ui.palette.busy_bar import MARGIN
+from grifo.ui.settings.options_dialog import ActionOptions
 from tests.fakes import FakeDesktop
 
 
@@ -481,8 +482,10 @@ def test_saving_a_taken_action_shortcut_keeps_settings_open(make, tmp_path):
     grifo = make(taken={"ctrl+shift+k"})
     grifo.start()
     window = grifo.open_settings()
-    window.actions_tab._ask_shortcut = lambda *args: ActionHotkey("ctrl+shift+k")
-    window.actions_tab.edit_shortcut("ai_fix")
+    window.actions_tab._ask_options = lambda *args, **kwargs: ActionOptions(
+        ActionHotkey("ctrl+shift+k")
+    )
+    window.actions_tab.edit_options("ai_fix")
     window.save_button.click()
     assert window.isVisible()
     assert window.tabs.currentWidget() is window.actions_tab

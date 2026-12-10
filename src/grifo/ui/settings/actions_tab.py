@@ -13,7 +13,7 @@ from collections.abc import Callable
 from typing import Protocol
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt
-from PySide6.QtGui import QIcon, QMouseEvent
+from PySide6.QtGui import QIcon, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from grifo.core.actions import CUSTOM_PREFIX, Action, ActionError, CustomAction, Kind
-from grifo.core.shortcuts import THEN_REPLACE, ActionHotkey
+from grifo.core.shortcuts import ActionHotkey
 from grifo.ui import theme
 from grifo.ui.icon import (
     GRIP,
@@ -38,8 +38,7 @@ from grifo.ui.icon import (
     icon_pixmap,
 )
 from grifo.ui.settings.action_dialog import ActionFields, ask_for_action
-from grifo.ui.settings.shortcut_dialog import HELP as SHORTCUT_HELP
-from grifo.ui.settings.shortcut_dialog import ask_for_shortcut
+from grifo.ui.settings.options_dialog import ActionOptions, ModelList, ask_for_options
 
 log = logging.getLogger(__name__)
 
@@ -52,16 +51,24 @@ ADD_FAVORITE = "Add to favorites"
 REMOVE_FAVORITE = "Remove from favorites"
 DRAG_HINT = "Drag to reorder"
 DELETE_QUESTION = "Delete “{name}”?"
-NO_SHORTCUT = "Set shortcut"
-SHORTCUT_TIP = "Global shortcut that runs this action from any program"
-SHORTCUT_WIDTH = 170
-REPLACE_SUFFIX = " · Replace"
+CLICK_HELP = "Click an action to choose its model, global shortcut and what happens next."
+OPTIONS_TIP = "Click for options: model, global shortcut and what happens next"
+MODEL_TIP = "Model this action uses"
+OPEN_KEYS = (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space)
 
 AskFields = Callable[[CustomAction | None, QWidget], ActionFields | None]
-AskShortcut = Callable[
-    [str, ActionHotkey | None, Callable[[str], bool], QWidget], ActionHotkey | None
-]
+# `(action name, current options, shortcut check, parent, **dialog options) -> answer`.
+AskOptions = Callable[..., ActionOptions | None]
 ConfirmDelete = Callable[[str, QWidget], bool]
+
+
+def _chatgpt() -> str:
+    """Name the default provider, for a tab built without one.
+
+    Returns:
+        `chatgpt`.
+    """
+    return "chatgpt"
 
 
 def _nothing() -> None:
@@ -69,7 +76,7 @@ def _nothing() -> None:
 
 
 class ShortcutRules(Protocol):
-    """Checks and writes shortcut texts (the settings service)."""
+    """Checks shortcut texts (the settings service)."""
 
     def valid_hotkey(self, text: str) -> bool:
         """Tell whether Grifo can register a shortcut text.
@@ -79,16 +86,6 @@ class ShortcutRules(Protocol):
 
         Returns:
             Whether it is valid.
-        """
-
-    def display_hotkey(self, text: str) -> str:
-        """Write a shortcut the way Windows shows it.
-
-        Args:
-            text: E.g. `shift+ctrl+k`.
-
-        Returns:
-            E.g. `Ctrl+Shift+K`.
         """
 
 
@@ -142,22 +139,23 @@ class CustomActionStore(Protocol):
 
 
 class ActionItem(QWidget):
-    """One action in the tab: star, icon, name, description, "AI" tag and drag grip.
+    """One action in the tab: star, icon, name, description and drag grip.
 
-    A favorite is reordered by pressing anywhere on it (but the star) and dragging, or
-    with Alt+Up and Alt+Down while its star has the focus.
+    Clicking the row (or Enter/Space while it has the focus) opens its Options dialog
+    (model, shortcut, Then), when the tab has shortcut rules. A favorite is reordered by
+    pressing anywhere on it (but the star) and dragging, or with Alt+Up and Alt+Down while
+    its star has the focus; a press that does not move is a click.
 
     Attributes:
         key: The action key.
         star: Toggles the favorite.
         favorite: Whether the star is filled.
         icon: Shows the action's icon.
-        tag: The "AI" tag, or `None` for local actions.
         grip: The drag handle, shown only on favorites.
         action: The action shown (a changed action gets a new row).
         edit_button: Opens the editor, on custom actions only (else `None`).
         delete_button: Deletes the action, on custom actions only (else `None`).
-        shortcut_button: Shows the action's global shortcut and opens its dialog.
+        model_label: Shows the action's own model, when it has one.
         problem: Says, under the row, why its shortcut cannot be saved.
     """
 
@@ -174,7 +172,15 @@ class ActionItem(QWidget):
         self.action = action
         self.key = action.key
         self._tab = tab
+        self._clickable = tab.shortcuts_enabled
+        self._pressed = False  # a left press started on this row
         self.favorite = False
+        if self._clickable:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            self.setToolTip(OPTIONS_TIP)
+            self.setAccessibleName(f"{action.name} options")
+        self.setProperty("clickable", self._clickable)  # hover highlight in the theme
         self.star = QToolButton(objectName="favoriteToggle")
         self.star.setIconSize(QSize(STAR_SIZE, STAR_SIZE))
         self.star.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -201,14 +207,13 @@ class ActionItem(QWidget):
             icon_pixmap(GRIP, theme.current().muted, ICON_SIZE, self.devicePixelRatioF())
         )
         self.grip.setToolTip(DRAG_HINT)
+        self.grip.setCursor(Qt.CursorShape.OpenHandCursor)
         policy = self.grip.sizePolicy()
         policy.setRetainSizeWhenHidden(True)  # rows keep their columns lined up
         self.grip.setSizePolicy(policy)
-        self.shortcut_button = QPushButton(objectName="shortcutChip")
-        self.shortcut_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.shortcut_button.setFixedWidth(SHORTCUT_WIDTH)
-        self.shortcut_button.clicked.connect(self._edit_shortcut)
-        self.shortcut_button.setVisible(tab.shortcuts_enabled)
+        self.model_label = QLabel(objectName="modelTag")
+        self.model_label.setToolTip(MODEL_TIP)
+        self.model_label.hide()
         self.problem = QLabel(objectName="hotkeyError")
         self.problem.setWordWrap(True)
         self.problem.setContentsMargins(STAR_SIZE + ICON_SIZE + 26, 0, 0, 0)
@@ -230,33 +235,31 @@ class ActionItem(QWidget):
             self.delete_button = self._link("Delete", self._delete)
             layout.addWidget(self.edit_button, 0, Qt.AlignmentFlag.AlignVCenter)
             layout.addWidget(self.delete_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.tag: QLabel | None = None
-        if action.kind == Kind.AI:
-            self.tag = QLabel("AI", objectName="aiTag")
-            layout.addWidget(self.tag, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(self.shortcut_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(self.model_label, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self.grip, 0, Qt.AlignmentFlag.AlignVCenter)
         self.set_favorite(False)
-        self.set_shortcut("", None)
 
-    def set_shortcut(self, shown: str, problem: str | None) -> None:
-        """Show the action's shortcut on its chip and, under the row, its problem.
+    def set_problem(self, problem: str | None) -> None:
+        """Show, under the row, why its shortcut cannot be saved.
 
         Args:
-            shown: The display text (e.g. "Ctrl+Shift+K · Replace"), or "" for none.
-            problem: Why the shortcut cannot be saved, or `None`.
+            problem: The message, or `None` to hide it.
         """
-        self.shortcut_button.setText(shown or NO_SHORTCUT)
-        self.shortcut_button.setProperty("empty", not shown)
-        self.shortcut_button.setToolTip(SHORTCUT_TIP)
-        self.shortcut_button.style().unpolish(self.shortcut_button)
-        self.shortcut_button.style().polish(self.shortcut_button)
         self.problem.setText(problem or "")
         self.problem.setVisible(bool(problem))
 
-    def _edit_shortcut(self) -> None:
-        """Open the shortcut dialog for this action."""
-        self._tab.edit_shortcut(self.key)
+    def set_model(self, model: str) -> None:
+        """Show the action's own model next to its name, or hide the tag.
+
+        Args:
+            model: The model, or `""` when the action follows the AI tab.
+        """
+        self.model_label.setText(model)
+        self.model_label.setVisible(bool(model))
+
+    def _edit_options(self) -> None:
+        """Open the Options dialog for this action."""
+        self._tab.edit_options(self.key)
 
     @staticmethod
     def _link(text: str, slot: Callable[[], None]) -> QPushButton:
@@ -297,10 +300,6 @@ class ActionItem(QWidget):
         self.star.setAccessibleName(label)
         self.star.setToolTip(label if not favorite else f"{label} (Alt+Up/Down to move)")
         self.grip.setVisible(favorite)
-        if favorite:
-            self.setCursor(Qt.CursorShape.OpenHandCursor)
-        else:
-            self.unsetCursor()
 
     def set_dragging(self, dragging: bool) -> None:
         """Highlight the row while it is being dragged.
@@ -311,8 +310,12 @@ class ActionItem(QWidget):
         self.setProperty("dragging", dragging)
         self.style().unpolish(self)
         self.style().polish(self)
-        closed = Qt.CursorShape.ClosedHandCursor  # only favorites are dragged
-        self.setCursor(closed if dragging else Qt.CursorShape.OpenHandCursor)
+        if dragging:
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        elif self._clickable:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        else:
+            self.unsetCursor()
 
     def _toggle(self) -> None:
         """Star or unstar the action."""
@@ -330,16 +333,18 @@ class ActionItem(QWidget):
         return self.mapTo(self._tab.body, event.position().toPoint()).y()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 (Qt name)
-        """Start a possible drag of a favorite with the left button.
+        """Start a click, or a possible drag of a favorite, with the left button.
 
         Args:
             event: The mouse event.
         """
-        if self.favorite and event.button() == Qt.MouseButton.LeftButton:
-            self._tab.press(self.key, self._y_in_list(event))
-            event.accept()
+        if event.button() != Qt.MouseButton.LeftButton:
+            super().mousePressEvent(event)
             return
-        super().mousePressEvent(event)
+        self._pressed = True
+        if self.favorite:
+            self._tab.press(self.key, self._y_in_list(event))
+        event.accept()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802 (Qt name)
         """Drag the pressed favorite to where the mouse is.
@@ -350,12 +355,27 @@ class ActionItem(QWidget):
         self._tab.drag_to(self._y_in_list(event))
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802 (Qt name)
-        """Drop the dragged favorite and save the new order.
+        """Drop the dragged favorite, or open the Options when the press did not move.
 
         Args:
             event: The mouse event.
         """
-        self._tab.release()
+        pressed, self._pressed = self._pressed, False
+        dragged = self._tab.release()
+        inside = self.rect().contains(event.position().toPoint())
+        if pressed and not dragged and inside and self._clickable:
+            self._edit_options()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 (Qt name)
+        """Open the Options with Enter or Space while the row has the focus.
+
+        Args:
+            event: The key event.
+        """
+        if self._clickable and event.key() in OPEN_KEYS and not event.modifiers():
+            self._edit_options()
+            return
+        super().keyPressEvent(event)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
         """Move a favorite with Alt+Up and Alt+Down on its star (the keyboard way to reorder).
@@ -412,7 +432,10 @@ class ActionsTab(QWidget):
         shortcuts: ShortcutRules | None = None,
         hotkeys: dict[str, ActionHotkey] | None = None,
         on_hotkeys_changed: Callable[[], None] | None = None,
-        ask_shortcut: AskShortcut | None = None,
+        ask_options: AskOptions | None = None,
+        models: dict[str, dict[str, str]] | None = None,
+        provider: Callable[[], str] | None = None,
+        list_models: Callable[[], ModelList] | None = None,
     ):
         """Create the tab and show the current actions.
 
@@ -430,8 +453,13 @@ class ActionsTab(QWidget):
             shortcuts: Checks and writes shortcuts; without it rows have no shortcut.
             hotkeys: The action shortcuts to start from (they are part of the window's
                 draft, saved with its Save button).
-            on_hotkeys_changed: Called after a shortcut is set or removed.
-            ask_shortcut: Shows the shortcut dialog; defaults to the real one.
+            on_hotkeys_changed: Called after an action's options change.
+            ask_options: Shows the Options dialog; defaults to the real one.
+            models: The per-action models to start from, by action key and provider
+                (part of the window's draft, saved with its Save button).
+            provider: Returns the provider chosen in the window (`chatgpt` or
+                `compatible`); defaults to `chatgpt`.
+            list_models: Lists the ChatGPT models (blocking), for the Options dialog.
         """
         super().__init__(parent)
         self._actions = actions
@@ -445,7 +473,11 @@ class ActionsTab(QWidget):
         self._hotkeys = dict(hotkeys or {})
         self._problems: dict[str, str] = {}
         self._on_hotkeys_changed = on_hotkeys_changed or _nothing
-        self._ask_shortcut = ask_shortcut or ask_for_shortcut
+        self._ask_options = ask_options or ask_for_options
+        self._models = {key: dict(value) for key, value in (models or {}).items()}
+        self._provider = provider or _chatgpt
+        self._list_models = list_models
+        self._model_list: ModelList | None = None
         self._favorites: list[str] = []
         self.items: dict[str, ActionItem] = {}
         self._pressed: str | None = None
@@ -468,7 +500,7 @@ class ActionsTab(QWidget):
         self.error = QLabel(objectName="saveError")
         self.error.setWordWrap(True)
         self.error.hide()
-        self.help = QLabel(SHORTCUT_HELP, objectName="apiHelp")
+        self.help = QLabel(CLICK_HELP, objectName="apiHelp")
         self.help.setWordWrap(True)
         self.help.setVisible(self.shortcuts_enabled)
         top = QHBoxLayout()
@@ -530,25 +562,63 @@ class ActionsTab(QWidget):
         """
         return {key: value for key, value in self._hotkeys.items() if key in self.items}
 
-    def edit_shortcut(self, key: str) -> None:
-        """Open the shortcut dialog for an action and keep the answer in the draft.
+    def action_models(self) -> dict[str, dict[str, str]]:
+        """Return the per-action models as set in the tab (not saved yet).
+
+        Returns:
+            Action key → {provider: model}, for the actions currently listed (a deleted
+            action or a removed language loses its model).
+        """
+        return {key: dict(value) for key, value in self._models.items() if key in self.items}
+
+    def edit_options(self, key: str) -> None:
+        """Open an action's Options dialog and keep the answer in the draft.
 
         Args:
             key: The action key.
         """
         assert self._shortcuts is not None
-        name = self.items[key].action.name
-        answer = self._ask_shortcut(
-            name, self._hotkeys.get(key), self._shortcuts.valid_hotkey, self.window()
+        action = self.items[key].action
+        provider = self._provider()
+        current = ActionOptions(self._hotkeys.get(key), self._models.get(key, {}).get(provider, ""))
+        answer = self._ask_options(
+            action.name,
+            current,
+            self._shortcuts.valid_hotkey,
+            self.window(),
+            provider=provider,
+            uses_ai=action.kind == Kind.AI,
+            models=self._model_list,
+            load_models=self._list_models,
+            on_models=self._remember_models,
         )
         if answer is None:
             return
-        if answer.hotkey:
-            self._hotkeys[key] = answer
+        if answer.hotkey is not None and answer.hotkey.hotkey:
+            self._hotkeys[key] = answer.hotkey
         else:
             self._hotkeys.pop(key, None)
+        by_provider = self._models.setdefault(key, {})
+        if answer.model:
+            by_provider[provider] = answer.model
+        else:
+            by_provider.pop(provider, None)
+        if not by_provider:
+            del self._models[key]
         self._show_shortcuts()
         self._on_hotkeys_changed()
+
+    def _remember_models(self, models: ModelList) -> None:
+        """Keep the loaded ChatGPT models for the next Options dialog.
+
+        Args:
+            models: `(slug, display name)` pairs.
+        """
+        self._model_list = list(models)
+
+    def show_options(self) -> None:
+        """Rewrite the rows' chips and model tags (e.g. after the provider changed)."""
+        self._show_shortcuts()
 
     def show_problems(self, problems: dict[str, str]) -> None:
         """Show shortcut problems under their rows.
@@ -560,17 +630,13 @@ class ActionsTab(QWidget):
         self._show_shortcuts()
 
     def _show_shortcuts(self) -> None:
-        """Write every row's shortcut chip and problem."""
+        """Write every row's shortcut problem and model tag."""
         if self._shortcuts is None:
             return
+        provider = self._provider()
         for key, item in self.items.items():
-            value = self._hotkeys.get(key)
-            shown = ""
-            if value is not None:
-                shown = self._shortcuts.display_hotkey(value.hotkey)
-                if value.then == THEN_REPLACE:
-                    shown += REPLACE_SUFFIX
-            item.set_shortcut(shown, self._problems.get(key))
+            item.set_model(self._models.get(key, {}).get(provider, ""))
+            item.set_problem(self._problems.get(key))
 
     def new_action(self) -> None:
         """Ask for a new custom action and save it."""
@@ -690,15 +756,20 @@ class ActionsTab(QWidget):
             self._lay_out()
             self.body.layout().activate()  # place the rows now, for the next move
 
-    def release(self) -> None:
-        """End a drag: save the new order, or do nothing when it did not change."""
+    def release(self) -> bool:
+        """End a drag: save the new order, or do nothing when it did not change.
+
+        Returns:
+            Whether a drag ended (so the release was not a click).
+        """
         key, dragging = self._pressed, self._dragging
         self._pressed, self._dragging = None, False
         if key is None or not dragging:
-            return
+            return False
         self.items[key].set_dragging(False)
         if self._favorites != list(self._load_favorites()):
             self._store(list(self._favorites))
+        return True
 
     def _shown_favorites(self) -> list[str]:
         """List the favorites that have a row, in the order shown.

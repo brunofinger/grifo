@@ -28,6 +28,9 @@ NEW_TITLE = "New action"
 EDIT_TITLE = "Edit action"
 INSTRUCTION_PLACEHOLDER = "e.g. Rewrite the text below as a short, polite email reply."
 INSTRUCTION_HELP = "The AI gets this instruction followed by the selected text."
+PLACEHOLDER_HELP = (
+    "Placeholders: {clipboard} — what you had copied; {ask} — Grifo asks you when the action runs."
+)
 ICON_SIZE = 18
 
 
@@ -89,7 +92,7 @@ class ActionDialog(QDialog):
         self.instructions = QPlainTextEdit(action.instructions if action else "")
         self.instructions.setPlaceholderText(INSTRUCTION_PLACEHOLDER)
         self.instructions.setMinimumHeight(120)
-        help_text = QLabel(INSTRUCTION_HELP, objectName="apiHelp")
+        help_text = QLabel(f"{INSTRUCTION_HELP}\n{PLACEHOLDER_HELP}", objectName="apiHelp")
         help_text.setWordWrap(True)
 
         self.save_button = QPushButton("Save")

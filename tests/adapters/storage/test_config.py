@@ -323,3 +323,91 @@ def test_bad_action_hotkeys_are_dropped(path):
 def test_action_hotkeys_not_an_object(path):
     write(path, {"action_hotkeys": ["ctrl+shift+k"]})
     assert config.load(path).action_hotkeys == {}
+
+
+# --- speed, compatible effort and per-action models (ask-faster T2) ----------------------
+
+ACTIONS_EPIC_JSON = {
+    **FIRST_VERSION_JSON,
+    "custom_actions": [{"id": "custom:ab12cd34", "name": "Bullets", "instructions": "List"}],
+    "favorites": ["ai_fix"],
+    "action_hotkeys": {"ai_fix": {"hotkey": "ctrl+shift+k", "then": "replace"}},
+}
+
+
+def test_previous_epic_config_loads_with_new_defaults(path):
+    write(path, ACTIONS_EPIC_JSON)
+    s = config.load(path)
+    assert s.speed == "fast"
+    assert s.compatible_effort is False
+    assert s.action_models == {}
+    for key, value in FIRST_VERSION_JSON.items():
+        assert getattr(s, key) == value
+    assert s.favorites == ["ai_fix"]
+    assert s.action_hotkeys == {"ai_fix": ActionHotkey("ctrl+shift+k", "replace")}
+    assert [c.id for c in s.custom_actions] == ["custom:ab12cd34"]
+
+
+def test_speed_effort_and_models_roundtrip(path):
+    s = Settings(
+        speed="thorough",
+        compatible_effort=True,
+        action_models={
+            "ai_fix": {"chatgpt": "gpt-fast", "compatible": "llama3"},
+            "custom:ab12cd34": {"compatible": "qwen"},
+        },
+    )
+    config.save(s, path)
+    loaded = config.load(path)
+    assert loaded.speed == "thorough"
+    assert loaded.compatible_effort is True
+    assert loaded.action_models == s.action_models
+
+
+@pytest.mark.parametrize("speed", ["fast", "balanced", "thorough", "default"])
+def test_every_speed_loads(path, speed):
+    write(path, {"speed": speed})
+    assert config.load(path).speed == speed
+
+
+@pytest.mark.parametrize("speed", ["turbo", "", "FAST", 3, None, ["fast"]])
+def test_unknown_speed_loads_as_fast(path, speed):
+    write(path, {"speed": speed})
+    assert config.load(path).speed == "fast"
+
+
+@pytest.mark.parametrize("value", ["yes", 1, None, "true"])
+def test_compatible_effort_must_be_a_bool(path, value):
+    write(path, {"compatible_effort": value})
+    assert config.load(path).compatible_effort is False
+
+
+def test_bad_action_models_are_dropped(path):
+    write(
+        path,
+        {
+            "action_models": {
+                "ai_fix": {"chatgpt": " gpt-fast ", "gemini": "x", "compatible": ""},
+                "ai_improve": {"chatgpt": 5},
+                "ai_formal": "gpt-5",
+                "ai_casual": {"compatible": "   "},
+                "  ": {"chatgpt": "m"},
+                " uppercase ": {"compatible": "m" * 200},
+            }
+        },
+    )
+    assert config.load(path).action_models == {
+        "ai_fix": {"chatgpt": "gpt-fast"},
+        "uppercase": {"compatible": "m" * config.MAX_MODEL},
+    }
+
+
+@pytest.mark.parametrize("value", [[], "x", 3, None])
+def test_action_models_not_an_object(path, value):
+    write(path, {"action_models": value})
+    assert config.load(path).action_models == {}
+
+
+def test_action_models_for_unknown_keys_are_kept_on_load(path):
+    write(path, {"action_models": {"custom:gone0000": {"chatgpt": "m"}}})
+    assert config.load(path).action_models == {"custom:gone0000": {"chatgpt": "m"}}

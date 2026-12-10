@@ -33,6 +33,7 @@ def get_provider(
             model=settings.ai_model,
             api_key=store.get_api_key,
             client=client,
+            send_effort=settings.compatible_effort,
         )
     http = client or httpx.Client()
     return ChatGPTProvider(model=settings.chatgpt_model, session=Session(store, http), client=http)

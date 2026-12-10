@@ -43,3 +43,14 @@ uv run ruff check .  # lint + docstrings
 uv run ruff format --check .
 ```
 If you touch `adapters/windows/`, also run `scripts/test-windows.ps1` on Windows.
+
+## Delivering a testable version
+Whenever a task leaves something the user can try, install it on Windows before handing
+over (from WSL, via `powershell.exe` with the repo's `\\wsl.localhost\…` path):
+1. `scripts/test-windows.ps1` passes.
+2. `scripts/install-windows.ps1 -Build` builds, installs and starts Grifo through Explorer.
+3. Check the installed `Grifo.exe` is running and that the **real** `%APPDATA%\Grifo\grifo.log`
+   shows the new start. A shell inside the Claude desktop app sees a private copy of
+   `%APPDATA%` (`%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Grifo`), so read the
+   real log through a script started by `explorer.exe` from a folder outside AppData.
+4. Tell the user what to try and how.

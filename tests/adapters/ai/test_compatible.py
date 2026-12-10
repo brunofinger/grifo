@@ -202,3 +202,120 @@ def test_without_client_creates_and_closes_one(monkeypatch):
     p = CompatibleProvider("https://x/v1", "m", api_key=lambda: "k")
     assert p.complete(PROMPT) == "ok"
     assert len(created) == 1 and created[0].is_closed
+
+
+# --- model and reasoning effort (ask-faster T3) -----------------------------------------
+
+from grifo.adapters.ai import compatible  # noqa: E402
+from grifo.core.request import CallOptions  # noqa: E402
+
+
+class Queue:
+    """Fake transport that answers from a list of responses, in order."""
+
+    def __init__(self, *responses: httpx.Response):
+        self.responses = list(responses)
+        self.requests: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        return self.responses.pop(0)
+
+    def bodies(self):
+        return [json.loads(r.content) for r in self.requests]
+
+
+def make_effort(transport, *, send_effort=True, model="m", client=True):
+    http = httpx.Client(transport=httpx.MockTransport(transport)) if client else None
+    return CompatibleProvider(
+        base_url="https://x/v1",
+        model=model,
+        api_key=lambda: "k",
+        client=http,
+        send_effort=send_effort,
+    )
+
+
+def rejected(param="reasoning_effort", message="Unrecognized request argument"):
+    return httpx.Response(400, json={"error": {"message": message, "param": param}})
+
+
+def test_body_effort():
+    assert "reasoning_effort" not in build_body("m", PROMPT)
+    assert build_body("m", PROMPT, "high")["reasoning_effort"] == "high"
+
+
+def test_options_model_and_effort_are_sent():
+    q = Queue(httpx.Response(200, json=ok_body("ok")))
+    assert make_effort(q).complete(PROMPT, CallOptions("qwen", "low")) == "ok"
+    assert q.bodies() == [build_body("qwen", PROMPT, "low")]
+
+
+def test_effort_is_not_sent_without_send_effort():
+    q = Queue(httpx.Response(200, json=ok_body("ok")))
+    make_effort(q, send_effort=False).complete(PROMPT, CallOptions("qwen", "high"))
+    assert q.bodies() == [build_body("qwen", PROMPT)]
+
+
+def test_no_options_use_the_configured_model_without_effort():
+    q = Queue(httpx.Response(200, json=ok_body("ok")))
+    make_effort(q).complete(PROMPT)
+    assert q.bodies() == [build_body("m", PROMPT)]
+
+
+def test_bug_compatible_effort_rejected_retries_without_it():
+    q = Queue(
+        rejected(), httpx.Response(200, json=ok_body("ok")), httpx.Response(200, json=ok_body("b"))
+    )
+    provider = make_effort(q)
+    assert provider.complete(PROMPT, CallOptions(None, "low")) == "ok"
+    assert provider.complete(PROMPT, CallOptions(None, "low")) == "b"
+    assert [("reasoning_effort" in b) for b in q.bodies()] == [True, False, False]
+
+
+def test_effort_retry_without_a_shared_client(monkeypatch):
+    q = Queue(rejected(), httpx.Response(200, json=ok_body("ok")))
+    real = httpx.Client
+    monkeypatch.setattr(compatible.httpx, "Client", lambda: real(transport=httpx.MockTransport(q)))
+    assert make_effort(None, client=False).complete(PROMPT, CallOptions(None, "low")) == "ok"
+    assert len(q.requests) == 2
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(400, json={"error": "reasoning_effort is not supported"}),
+        httpx.Response(400, text="unknown field reasoning_effort"),
+        httpx.Response(
+            400, json={"error": {"code": "x", "message": "", "param": "reasoning_effort"}}
+        ),
+    ],
+)
+def test_effort_rejection_shapes(response):
+    q = Queue(response, httpx.Response(200, json=ok_body("ok")))
+    assert make_effort(q).complete(PROMPT, CallOptions(None, "low")) == "ok"
+
+
+def test_other_400_is_not_retried_by_compatible():
+    q = Queue(httpx.Response(400, json={"error": {"message": "model not found", "param": "model"}}))
+    with pytest.raises(ActionError, match="error 400: model not found"):
+        make_effort(q).complete(PROMPT, CallOptions(None, "low"))
+    assert len(q.requests) == 1
+
+
+def test_500_is_not_an_effort_rejection():
+    q = Queue(httpx.Response(500, json={"error": {"message": "reasoning crashed"}}))
+    with pytest.raises(ActionError, match="error 500"):
+        make_effort(q).complete(PROMPT, CallOptions(None, "low"))
+    assert len(q.requests) == 1
+
+
+def test_compatible_reset_effort_memory():
+    q = Queue(
+        rejected(), httpx.Response(200, json=ok_body("ok")), httpx.Response(200, json=ok_body("ok"))
+    )
+    provider = make_effort(q)
+    provider.complete(PROMPT, CallOptions(None, "low"))
+    compatible.reset_effort_memory()
+    provider.complete(PROMPT, CallOptions(None, "low"))
+    assert "reasoning_effort" in q.bodies()[-1]

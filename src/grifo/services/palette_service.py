@@ -16,6 +16,7 @@ from grifo.core.actions import Action, ActionError, Result
 from grifo.core.catalog import all_actions
 from grifo.core.executor import execute
 from grifo.core.ports import Desktop, Provider
+from grifo.core.request import CallOptions, Request, effort_for
 
 __all__ = ["CHATGPT_FOOTER", "USAGE_URL", "PaletteService"]
 
@@ -106,12 +107,27 @@ class PaletteService:
             return current
         return updated
 
-    def run(self, key: str, text: str) -> Result:
+    @staticmethod
+    def call_options(settings: Settings, key: str) -> CallOptions:
+        """Work out how to call the AI for one action.
+
+        Args:
+            settings: Current settings.
+            key: Action key.
+
+        Returns:
+            The action's model override for the current provider (`None` without one) and
+            the reasoning effort of the Speed setting.
+        """
+        model = settings.action_models.get(key, {}).get(settings.ai_provider)
+        return CallOptions(model=model or None, effort=effort_for(settings.speed))
+
+    def run(self, request: Request) -> Result:
         """Run an action on the selected text (blocking; call it off the UI thread).
 
         Args:
-            key: Action key.
-            text: Selected text.
+            request: The run: action key, selected text, clipboard, `{ask}` answer and
+                typed instruction.
 
         Returns:
             The action result.
@@ -122,7 +138,23 @@ class PaletteService:
         settings = self._settings()
         provider = self._factory(settings, self._store)
         custom = {c.id: c for c in settings.custom_actions}
-        return execute(key, text, settings.languages, provider, custom)
+        options = self.call_options(settings, request.key)
+        return execute(request, settings.languages, provider, custom, options)
+
+    def clipboard_now(self) -> str | None:
+        """Read the clipboard as it is now (for a palette opened without a capture).
+
+        Returns:
+            The clipboard text, or `None` without a desktop, with no text on the
+            clipboard, or when it cannot be read.
+        """
+        if self._desktop is None:
+            return None
+        try:
+            return self._desktop.get_clipboard()
+        except OSError as exc:
+            log.warning("Could not read the clipboard: %s", type(exc).__name__)
+            return None
 
     def replace(self, text: str, hide: Callable[[], None]) -> None:
         """Paste `text` over the selection in the previous program.

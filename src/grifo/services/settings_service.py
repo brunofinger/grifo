@@ -112,6 +112,7 @@ class SettingsService:
                 custom_actions=list(current.custom_actions),
                 favorites=list(current.favorites),
                 action_hotkeys=dict(current.action_hotkeys),
+                action_models={k: dict(v) for k, v in current.action_models.items()},
             )
 
     def _commit(self, **changes: Any) -> Settings:
@@ -207,7 +208,7 @@ class SettingsService:
         return edited
 
     def delete_custom_action(self, action_id: str) -> None:
-        """Delete a custom action with its star and its shortcut, at once.
+        """Delete a custom action with its star, its shortcut and its model, at once.
 
         Args:
             action_id: The action's id; an unknown id does nothing.
@@ -222,6 +223,7 @@ class SettingsService:
             custom_actions=[a for a in current.custom_actions if a.id != action_id],
             favorites=[key for key in current.favorites if key != action_id],
             action_hotkeys={k: v for k, v in current.action_hotkeys.items() if k != action_id},
+            action_models={k: v for k, v in current.action_models.items() if k != action_id},
         )
         if action_id in current.action_hotkeys:
             self._register(bindings(saved))  # release its shortcut
@@ -294,8 +296,9 @@ class SettingsService:
         """Save the settings and, unless it comes from the variable, the API key.
 
         The account fields (email, client ID, welcome, host ID) and the favorites are not
-        taken from `new`: only sign-in, sign-out and `set_favorites` change them. Favorites
-        of actions that no longer exist (e.g. a removed language) are dropped.
+        taken from `new`: only sign-in, sign-out and `set_favorites` change them. Favorites,
+        shortcuts and model overrides of actions that no longer exist (e.g. a removed
+        language) are dropped.
 
         Args:
             new: The settings from the window.
@@ -322,6 +325,11 @@ class SettingsService:
             for key, value in new.action_hotkeys.items()
             if key in known and value.hotkey.strip()
         }
+        action_models = {
+            key: models
+            for key, value in new.action_models.items()
+            if key in known and (models := {p: m.strip() for p, m in value.items() if m.strip()})
+        }
         names = {binding_id(a.key): a.name for a in actions}
         problems = {b: p for b, p in self.hotkey_problems(new).items() if b != PALETTE}
         if problems:  # the window blocks Save first; this is the safety net
@@ -343,6 +351,7 @@ class SettingsService:
                 start_with_windows=new.start_with_windows,
                 favorites=[key for key in current.favorites if key in known],
                 action_hotkeys=action_hotkeys,
+                action_models=action_models,
             )
         except OSError:
             self._register(bindings(current))

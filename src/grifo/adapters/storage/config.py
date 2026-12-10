@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from grifo.core.actions import CUSTOM_PREFIX, DEFAULT_CUSTOM_ICON, ICON_NAMES, CustomAction
+from grifo.core.request import DEFAULT_SPEED, SPEEDS
 from grifo.core.shortcuts import THEN_OPTIONS, THEN_SHOW, ActionHotkey
 
 log = logging.getLogger(__name__)
@@ -27,6 +28,7 @@ MAX_NAME = 60
 MAX_DESCRIPTION = 120
 MAX_INSTRUCTIONS = 4000
 MAX_HOTKEY = 60
+MAX_MODEL = 120
 
 
 @dataclass
@@ -53,6 +55,12 @@ class Settings:
         favorites: Keys of the actions the palette shows when the search is empty, in
             display order; empty means every action.
         action_hotkeys: Global shortcut of each action that has one, by action key.
+        speed: How long the AI may think: a `SPEEDS` key (`fast`, `balanced`,
+            `thorough` or `default`, which sends no reasoning effort).
+        compatible_effort: Whether the OpenAI-compatible provider sends the reasoning
+            effort (only some servers accept it).
+        action_models: Model override of each action that has one, by action key and
+            then by provider (`chatgpt` or `compatible`).
     """
 
     ai_provider: str = "chatgpt"
@@ -69,6 +77,9 @@ class Settings:
     custom_actions: list[CustomAction] = field(default_factory=list)
     favorites: list[str] = field(default_factory=list)
     action_hotkeys: dict[str, ActionHotkey] = field(default_factory=dict)
+    speed: str = DEFAULT_SPEED
+    compatible_effort: bool = False
+    action_models: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 def config_path(environ: Mapping[str, str] = os.environ, platform: str = sys.platform) -> Path:
@@ -214,11 +225,54 @@ def _clean_action_hotkeys(value: Any) -> dict[str, ActionHotkey] | None:
     return hotkeys
 
 
+def _clean_speed(value: Any) -> str:
+    """Read the Speed setting.
+
+    Args:
+        value: Value read from the JSON.
+
+    Returns:
+        The value when it is a `SPEEDS` key, otherwise `DEFAULT_SPEED`.
+    """
+    return value if isinstance(value, str) and value in SPEEDS else DEFAULT_SPEED
+
+
+def _clean_action_models(value: Any) -> dict[str, dict[str, str]] | None:
+    """Clean the per-action model overrides read from the file.
+
+    Keys of actions that no longer exist are kept here; saving the settings drops them.
+
+    Args:
+        value: Value read from the JSON.
+
+    Returns:
+        The entries with a known provider and a non-empty model (trimmed, cut to
+        `MAX_MODEL`); actions left with no model are dropped. `None` if the value is not
+        an object.
+    """
+    if not isinstance(value, dict):
+        return None
+    models: dict[str, dict[str, str]] = {}
+    for key, entry in value.items():
+        if not key.strip() or not isinstance(entry, dict):
+            continue
+        by_provider = {
+            provider: model
+            for provider, raw in entry.items()
+            if provider in PROVIDERS and (model := _text(raw, MAX_MODEL))
+        }
+        if by_provider:
+            models[key.strip()] = by_provider
+    return models
+
+
 _CLEANERS: dict[str, Callable[[Any], Any]] = {
     "languages": _clean_languages,
     "custom_actions": _clean_custom_actions,
     "favorites": _clean_favorites,
     "action_hotkeys": _clean_action_hotkeys,
+    "speed": _clean_speed,
+    "action_models": _clean_action_models,
 }
 
 

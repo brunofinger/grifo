@@ -7,10 +7,10 @@ in tests. Always run `uv run pytest`, `uv run ruff check .` and
 `uv run ruff format --check .`; tasks that touch `adapters/windows/` also run
 `scripts/test-windows.ps1` on Windows. All earlier tests keep passing.
 
-Delivery (see `plan.md`): **PR 1 Speed** T1–T4, T9, T10 · **PR 2 Ask AI and placeholders**
+Delivery (see `plan.md`): **PR 1 Speed and models** T1–T4, T10 (T9 dropped) · **PR 2 Ask AI and placeholders**
 T5–T8 · **PR 3 Ask box and docs** T11–T12.
 
-## T1 — Request, CallOptions and placeholders in the core (`core/request.py, core/actions.py, core/prompts.py, core/executor.py, core/ports.py`)  ·  [ ]
+## T1 — Request, CallOptions and placeholders in the core (`core/request.py, core/actions.py, core/prompts.py, core/executor.py, core/ports.py`)  ·  [x]
 Depends on: —
 
 Add `core/request.py` with frozen `Request(key, text, clipboard=None, ask="", typed="")`,
@@ -48,7 +48,12 @@ and tests so behavior is unchanged.
   - all existing tests pass; `uv run pytest`, `uv run ruff check .` and `uv run ruff format
     --check .` pass
 
-## T2 — Speed, compatible effort and per-action models in config.json (`adapters/storage/config.py`)  ·  [ ]
+- Done: `ChatGPTProvider.complete` and `CompatibleProvider.complete` already take the
+  optional `options` argument so the app keeps working, but ignore it until T3.
+  `PaletteService.run` builds `Request(key, text)` (T4 adds the options). The typed
+  instruction is trimmed before use.
+
+## T2 — Speed, compatible effort and per-action models in config.json (`adapters/storage/config.py`)  ·  [x]
 Depends on: T1
 
 Add to `Settings` in `adapters/storage/config.py`: `speed: str = "fast"`,
@@ -65,7 +70,11 @@ key: {"chatgpt" | "compatible": model}}`), with load cleaning and save.
   - changing `SettingsService.settings.action_models` on the returned copy does not change
     the saved settings
 
-## T3 — Providers send the model and reasoning effort, with fallback (`adapters/ai/`)  ·  [ ]
+- Done: `SPEEDS` and `DEFAULT_SPEED` come from `core/request.py`, so the config adapter
+  checks Speed without its own copy. An action whose entries are all invalid is dropped.
+  Overrides for unknown keys are kept on load; T10 drops them on save.
+
+## T3 — Providers send the model and reasoning effort, with fallback (`adapters/ai/`)  ·  [x]
 Depends on: T1
 
 `ChatGPTProvider.complete(prompt, options)` and `CompatibleProvider.complete(prompt,
@@ -95,7 +104,14 @@ in this same task.
   - `reset_effort_memory()` makes the next call send effort again
   - no token, key or prompt text appears in log records during these tests
 
-## T4 — PaletteService builds call options; palette runs a Request (`services/palette_service.py, ui/palette/window.py, app.py`)  ·  [ ]
+- Done: the rejection check and the session memory live in the new `adapters/ai/effort.py`
+  (`is_effort_rejection`, `EffortMemory`, thread-safe for Translate to all languages), with
+  one memory per provider module so a model name shared by both never mixes them up.
+  `tests/conftest.py` clears both memories around every test. The test fakes already took
+  `options` since T1. `check_ready` still requires the provider's own model, even when an
+  action has an override.
+
+## T4 — PaletteService builds call options; palette runs a Request (`services/palette_service.py, ui/palette/window.py, app.py`)  ·  [x]
 Depends on: T2, T3
 
 `PaletteService.run(request)` builds `CallOptions` from `effort_for(settings.speed)` and
@@ -113,6 +129,12 @@ Depends on: T2, T3
   - `clipboard_now()` returns the `FakeDesktop` clipboard text, and `None` when the service
     has no desktop
   - existing palette, app and action-shortcut tests pass with the new `run` signature
+
+- Done: `PaletteService.call_options(settings, key)` is a static method so the Settings UI
+  can reuse it later. `app.py` needed no change: it already passes `service.run`, which now
+  takes a `Request`. The palette builds requests in one place (`_request`), where T5–T7 add
+  the clipboard, the `{ask}` answer and the typed text. `clipboard_now()` logs only the
+  error type when the clipboard cannot be read.
 
 ## T5 — Capture keeps the user's clipboard for {clipboard} (`adapters/selection.py, app.py`)  ·  [ ]
 Depends on: T4
@@ -198,23 +220,14 @@ rows; otherwise on the first action). Picking it, or Ctrl+Z in the search field 
     config directory
   - a `MultiResult` is shown again with one Copy per item
 
-## T9 — Speed and compatible effort in Settings → AI (`ui/settings/`)  ·  [ ]
-Depends on: T2
+## T9 — Speed and compatible effort in Settings → AI  ·  dropped
+Dropped on 2026-12-10 after measuring it. `scripts/bench_effort.py` timed 40 real calls on
+`gpt-6.2-sol` (5 per effort level and task, shuffled, after a warm-up): Fix text took a median
+of 1.39–1.73 s and Summarize 2.80–3.46 s at every level, with no level consistently faster.
+A Settings control that changes nothing would only add noise. `speed` and
+`compatible_effort` stay in `config.json` (T2) and keep working when edited by hand.
 
-Settings → AI gets a "Speed" combo (Fast, Balanced, Thorough, Model default) with the help
-text "How long the AI may think. Fast suits fixing and short rewrites; Thorough uses more
-plan usage." For the compatible provider, a checkbox "Send reasoning effort (only for
-servers that support it)". Both go through the draft / Save flow like the other fields.
-- Acceptance:
-  - opening Settings with `speed="balanced"` selects Balanced; choosing Thorough and Save
-    stores `speed="thorough"`
-  - closing with the X after changing Speed asks about unsaved changes, as the other fields
-    do
-  - the effort checkbox is visible only while the compatible provider is selected; checking
-    it and Save stores `compatible_effort=True`
-  - the combo items are exactly Fast, Balanced, Thorough, Model default, in that order
-
-## T10 — Per-action Options dialog (model, shortcut, Then) and placeholder help (`ui/settings/options_dialog.py, ui/settings/actions_tab.py, services/settings_service.py`)  ·  [ ]
+## T10 — Per-action Options dialog (model, shortcut, Then) and placeholder help (`ui/settings/options_dialog.py, ui/settings/actions_tab.py, services/settings_service.py`)  ·  [x]
 Depends on: T2, T4
 
 Replace `ShortcutDialog` with `ActionOptionsDialog` in `ui/settings/options_dialog.py`:
@@ -241,6 +254,15 @@ Grifo asks you when the action runs."
   - deleting a custom action, or removing a language, drops its `action_models` entry on
     save
   - the action dialog shows the placeholder help text
+- Done: `shortcut_dialog.py` was renamed to `options_dialog.py`; `ask_for_options` returns
+  `ActionOptions(hotkey, model)` or None. The loaded ChatGPT model list is cached by the
+  Actions tab for the next dialog, and a list arriving after the dialog closed is ignored
+  (only the exception type is logged). Model overrides are kept per provider and the row
+  tag shows the current provider's one; switching provider in the AI tab rewrites the tags.
+- Changed after review: no Options… link, shortcut chip or "AI" tag on the rows. Clicking
+  a row (or Enter/Space on it) opens the dialog; a press that drags a favorite is not a
+  click. The dialog's first line says "AI" or "Local", and the row only shows the model
+  tag (when set) and a shortcut problem.
 
 ## T11 — Tiny {ask} box at the text cursor for shortcut runs (`ui/palette/ask_box.py, adapters/windows/win32.py, core/ports.py, app.py`)  ·  [ ]
 Depends on: T7
@@ -273,14 +295,14 @@ shows "Click your text and try again" instead of pasting.
   - `scripts/test-windows.ps1` covers `foreground_window` / `activate_window` on Windows
 
 ## T12 — Docs and end-to-end check on Windows (`README.md, CLAUDE.md`)  ·  [ ]
-Depends on: T8, T9, T10, T11
+Depends on: T8, T10, T11
 
-Update `README.md` (Speed, per-action Options, Ask AI, placeholders incl. the ask box, last
+Update `README.md` (per-action Options, Ask AI, placeholders incl. the ask box, last
 result) and `CLAUDE.md` (current epic = `docs/epics/ask-faster/`). Build and install on
 Windows, run `scripts/test-windows.ps1`, and follow "How to test at the end" in `brief.md`,
 writing the outcome of each step in this task's notes.
 - Acceptance:
-  - README has sections for Speed, Options, Ask AI, Placeholders and Last result
+  - README has sections for Options, Ask AI, Placeholders and Last result
   - `CLAUDE.md` points to `docs/epics/ask-faster/` as the current epic
   - `uv run pytest`, `uv run ruff check .` and `uv run ruff format --check .` pass
   - `scripts/test-windows.ps1` passes on Windows

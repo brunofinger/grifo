@@ -12,6 +12,7 @@ from grifo.ui.settings.actions_tab import (
     REMOVE_FAVORITE,
     ActionsTab,
 )
+from grifo.ui.settings.options_dialog import ActionOptions
 
 
 class Saved:
@@ -56,15 +57,13 @@ def order(tab):
     return [w.key for w in widgets if w is not None and hasattr(w, "key") and w.isVisible()]
 
 
-def test_lists_every_action_with_icon_name_and_ai_tag(make, languages):
+def test_lists_every_action_with_icon_and_name(make, languages):
     tab, _ = make()
     actions = all_actions(languages, [])
     assert order(tab) == [a.key for a in actions]
     for action in actions:
         item = tab.items[action.key]
         assert not item.icon.pixmap.isNull()
-        assert (item.tag is not None) == (action.kind.value == "ai")
-    assert tab.items["ai_fix"].tag.text() == "AI" and tab.items["uppercase"].tag is None
 
 
 def test_without_favorites_says_the_palette_shows_everything(make):
@@ -175,7 +174,7 @@ def test_dropping_where_it_started_saves_nothing(make, qtbot):
 def test_only_favorites_drag_and_show_the_grip(make, qtbot):
     tab, saved = make(["ai_fix"])
     assert tab.items["ai_fix"].grip.isVisible() and not tab.items["uppercase"].grip.isVisible()
-    assert tab.items["ai_fix"].cursor().shape() == Qt.CursorShape.OpenHandCursor
+    assert tab.items["ai_fix"].grip.cursor().shape() == Qt.CursorShape.OpenHandCursor
     item = tab.items["uppercase"]
     qtbot.mousePress(item, Qt.MouseButton.LeftButton, pos=QPoint(40, 10))
     qtbot.mouseMove(item, QPoint(40, -200))
@@ -315,7 +314,7 @@ def test_new_action_adds_a_row_saved_at_once(custom, qtbot):
     key = add(tab, asked)
     assert re.fullmatch(r"custom:[0-9a-f]{8}", key)
     item = tab.items[key]
-    assert item.isVisible() and item.tag is not None
+    assert item.isVisible()
     assert item.edit_button.isVisible() and item.delete_button.isVisible()
     assert config.load(path).custom_actions == [
         CustomAction(key, "Bullets", "As a list", "Make bullets", "list-details")
@@ -424,7 +423,7 @@ def test_default_delete_question_is_a_message_box(qtbot):
 # --- action shortcuts --------------------------------------------------------------------
 
 from grifo.core.shortcuts import ActionHotkey  # noqa: E402
-from grifo.ui.settings.actions_tab import NO_SHORTCUT  # noqa: E402
+from grifo.ui.settings.actions_tab import CLICK_HELP  # noqa: E402
 
 
 class Rules:
@@ -432,18 +431,17 @@ class Rules:
     def valid_hotkey(text):
         return SettingsService.valid_hotkey(text)
 
-    @staticmethod
-    def display_hotkey(text):
-        return SettingsService.display_hotkey(text)
-
 
 @pytest.fixture
 def shortcuts(qtbot):
     answers, changes = [], []
 
-    def ask(name, current, valid, parent):
-        answers.append((name, current))
-        return answers_queue.pop(0)
+    def ask(name, current, valid, parent, **kwargs):
+        answers.append((name, current.hotkey))
+        answer = answers_queue.pop(0)
+        if answer is None:
+            return None
+        return ActionOptions(answer if answer.hotkey else None, "")
 
     answers_queue = []
     tab = ActionsTab(
@@ -453,41 +451,39 @@ def shortcuts(qtbot):
         shortcuts=Rules(),
         hotkeys={"ai_fix": ActionHotkey("shift+ctrl+k"), "gone": ActionHotkey("alt+g")},
         on_hotkeys_changed=lambda: changes.append(1),
-        ask_shortcut=ask,
+        ask_options=ask,
     )
     qtbot.addWidget(tab)
     tab.show()
     return tab, answers, answers_queue, changes
 
 
-def test_rows_show_their_shortcut_chip(shortcuts):
+def test_rows_are_clickable_and_say_so(shortcuts):
     tab, *_ = shortcuts
-    assert tab.items["ai_fix"].shortcut_button.text() == "Ctrl+Shift+K"
-    assert tab.items["uppercase"].shortcut_button.text() == NO_SHORTCUT
-    assert tab.items["uppercase"].shortcut_button.property("empty") is True
-    assert tab.help.isVisible()
+    item = tab.items["uppercase"]
+    assert item.cursor().shape() == Qt.CursorShape.PointingHandCursor
+    assert item.property("clickable") is True and item.toolTip().startswith("Click for options")
+    assert tab.help.isVisible() and tab.help.text() == CLICK_HELP
     assert tab.hotkeys() == {"ai_fix": ActionHotkey("shift+ctrl+k")}  # "gone" is not listed
 
 
 def test_setting_a_shortcut_keeps_it_in_the_draft_and_tells_the_window(shortcuts, qtbot):
     tab, answers, queue, changes = shortcuts
     queue.append(ActionHotkey("alt+u", "replace"))
-    qtbot.mouseClick(tab.items["uppercase"].shortcut_button, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(tab.items["uppercase"], Qt.MouseButton.LeftButton, pos=QPoint(60, 10))
     assert answers == [("Uppercase", None)]
     assert tab.hotkeys()["uppercase"] == ActionHotkey("alt+u", "replace")
-    assert tab.items["uppercase"].shortcut_button.text() == "Alt+U · Replace"
     assert changes == [1]
 
 
 def test_removing_and_cancelling(shortcuts):
     tab, answers, queue, changes = shortcuts
     queue.append(None)  # cancel
-    tab.edit_shortcut("ai_fix")
+    tab.edit_options("ai_fix")
     assert answers == [("Fix text", ActionHotkey("shift+ctrl+k"))] and changes == []
     queue.append(ActionHotkey(""))  # removed
-    tab.edit_shortcut("ai_fix")
+    tab.edit_options("ai_fix")
     assert "ai_fix" not in tab.hotkeys() and changes == [1]
-    assert tab.items["ai_fix"].shortcut_button.text() == NO_SHORTCUT
 
 
 def test_problems_show_under_their_rows(shortcuts):
@@ -502,6 +498,108 @@ def test_problems_show_under_their_rows(shortcuts):
 
 def test_without_rules_rows_have_no_shortcut(make):
     tab, _ = make()
-    assert not tab.items["ai_fix"].shortcut_button.isVisible() and not tab.help.isVisible()
+    item = tab.items["ai_fix"]
+    assert item.property("clickable") is False and not tab.help.isVisible()
+    assert item.cursor().shape() != Qt.CursorShape.PointingHandCursor
     tab.show_problems({"ai_fix": "x"})  # nothing to show it on
     assert not tab.items["ai_fix"].problem.isVisible()
+
+
+def make_models_tab(qtbot, answers, provider="chatgpt", seen=None):
+    def ask(name, current, valid, parent, **kwargs):
+        if seen is not None:
+            seen.append((current.model, kwargs))
+        return answers.pop(0)
+
+    tab = ActionsTab(
+        lambda: all_actions(["English"], []),
+        lambda: [],
+        lambda favorites: None,
+        shortcuts=Rules(),
+        ask_options=ask,
+        models={"ai_fix": {"chatgpt": "gpt-6-luna", "compatible": "llama"}, "gone": {"x": "y"}},
+        provider=lambda: provider,
+        list_models=lambda: [("gpt-6-luna", "Luna")],
+    )
+    qtbot.addWidget(tab)
+    tab.show()
+    return tab
+
+
+def test_rows_show_the_model_of_the_current_provider(qtbot):
+    tab = make_models_tab(qtbot, [])
+    assert tab.items["ai_fix"].model_label.text() == "gpt-6-luna"
+    assert tab.items["ai_fix"].model_label.isVisible()
+    assert not tab.items["uppercase"].model_label.isVisible()
+    assert "gone" not in tab.action_models()
+
+
+def test_options_store_the_model_per_provider(qtbot):
+    seen = []
+    tab = make_models_tab(qtbot, [ActionOptions(None, "gpt-6.1-terra")], seen=seen)
+    tab.edit_options("ai_fix")
+    assert seen[0][0] == "gpt-6-luna" and seen[0][1]["uses_ai"] is True
+    assert tab.action_models()["ai_fix"] == {"chatgpt": "gpt-6.1-terra", "compatible": "llama"}
+    assert tab.items["ai_fix"].model_label.text() == "gpt-6.1-terra"
+
+
+def test_clearing_the_model_keeps_the_other_provider(qtbot):
+    tab = make_models_tab(qtbot, [ActionOptions(None, "")])
+    tab.edit_options("ai_fix")
+    assert tab.action_models()["ai_fix"] == {"compatible": "llama"}
+    assert not tab.items["ai_fix"].model_label.isVisible()
+
+
+def test_clearing_the_last_model_drops_the_action(qtbot):
+    tab = make_models_tab(qtbot, [ActionOptions(None, ""), ActionOptions(None, "")])
+    tab.edit_options("ai_fix")  # clears chatgpt, compatible is left
+    tab._provider = lambda: "compatible"
+    tab.edit_options("ai_fix")  # clears compatible: nothing is left
+    assert "ai_fix" not in tab.action_models()
+
+
+def test_loaded_models_are_reused_by_the_next_dialog(qtbot):
+    seen = []
+    tab = make_models_tab(qtbot, [ActionOptions(None, "x"), ActionOptions(None, "x")], seen=seen)
+    tab.edit_options("ai_fix")
+    assert seen[0][1]["models"] is None
+    seen[0][1]["on_models"]([("gpt-6-luna", "Luna")])
+    tab.edit_options("ai_fix")
+    assert seen[1][1]["models"] == [("gpt-6-luna", "Luna")]
+
+
+def test_enter_or_space_on_a_focused_row_opens_the_options(qtbot):
+    seen = []
+    tab = make_models_tab(qtbot, [None, None], seen=seen)
+    item = tab.items["ai_fix"]
+    assert item.focusPolicy() == Qt.FocusPolicy.TabFocus
+    qtbot.keyClick(item, Qt.Key.Key_Return)
+    qtbot.keyClick(item, Qt.Key.Key_Space)
+    qtbot.keyClick(item, Qt.Key.Key_A)  # other keys do nothing
+    assert len(seen) == 2
+
+
+def test_a_click_on_a_favorite_opens_the_options_but_a_drag_does_not(qtbot):
+    seen = []
+    tab = make_models_tab(qtbot, [None], seen=seen)
+    tab._favorites = ["ai_fix", "uppercase"]
+    tab._lay_out()
+    item = tab.items["ai_fix"]
+    item.set_favorite(True)
+    tab.items["uppercase"].set_favorite(True)
+    qtbot.mouseClick(item, Qt.MouseButton.LeftButton, pos=QPoint(60, 10))
+    assert len(seen) == 1
+    qtbot.mousePress(item, Qt.MouseButton.LeftButton, pos=QPoint(60, 10))
+    qtbot.mouseMove(item, QPoint(60, 200))
+    qtbot.mouseRelease(item, Qt.MouseButton.LeftButton, pos=QPoint(60, 200))
+    assert len(seen) == 1 and item.cursor().shape() == Qt.CursorShape.PointingHandCursor
+
+
+def test_a_release_outside_the_row_or_a_right_click_does_nothing(qtbot):
+    seen = []
+    tab = make_models_tab(qtbot, [], seen=seen)
+    item = tab.items["uppercase"]
+    qtbot.mousePress(item, Qt.MouseButton.LeftButton, pos=QPoint(60, 10))
+    qtbot.mouseRelease(item, Qt.MouseButton.LeftButton, pos=QPoint(60, 500))
+    qtbot.mouseClick(item, Qt.MouseButton.RightButton, pos=QPoint(60, 10))
+    assert seen == []

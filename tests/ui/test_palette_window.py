@@ -37,12 +37,14 @@ ACTIONS = default_actions(["English", "Spanish"])
 class Calls:
     def __init__(self):
         self.run, self.copy, self.replace, self.urls, self.settings = [], [], [], [], 0
+        self.requests = []
         self.toggles, self.favorites = [], []
         self.outcome = TextResult("done")
         self.gate = None  # a threading.Event that run waits on, if set
 
-    def do_run(self, key, text):
-        self.run.append((key, text))
+    def do_run(self, request):
+        self.requests.append(request)
+        self.run.append((request.key, request.text))
         if self.gate is not None:
             self.gate.wait(5)
         if isinstance(self.outcome, Exception):
@@ -862,3 +864,25 @@ def test_manual_replace_also_keeps_the_spacing(make, calls, qtbot):
     qtbot.waitUntil(lambda: w.result_view is not None)
     w._replace_result("hello")
     assert calls.replace == ["  hello\n"]
+
+
+# --- the palette runs a Request (ask-faster T4) -----------------------------------------
+
+
+def test_palette_sends_a_request_with_the_key_and_text(qtbot, calls, make):
+    from grifo.core.request import Request
+
+    w = make(text="ação")
+    w.search.setText("upper")
+    QTest.keyClick(w.search, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: bool(calls.requests))
+    assert calls.requests == [Request("uppercase", "ação")]
+
+
+def test_run_now_sends_a_request(qtbot, calls, make):
+    from grifo.core.request import Request
+
+    w = make(text="hi")
+    w.run_now("ai_fix")
+    qtbot.waitUntil(lambda: bool(calls.requests))
+    assert calls.requests == [Request("ai_fix", "hi")]

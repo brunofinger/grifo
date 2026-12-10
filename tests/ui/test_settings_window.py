@@ -3,7 +3,7 @@ import types
 
 import httpx
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QLabel, QLineEdit
 
 from grifo.adapters.ai.chatgpt_auth import AuthError, SignInResult
@@ -662,8 +662,15 @@ def test_custom_actions_save_at_once_and_are_not_unsaved_changes(make, path, ask
 
 
 def _answer_shortcut(w, *answers):
+    from grifo.ui.settings.options_dialog import ActionOptions
+
     queue = list(answers)
-    w.actions_tab._ask_shortcut = lambda name, current, valid, parent: queue.pop(0)
+
+    def ask(name, current, valid, parent, **kwargs):
+        answer = queue.pop(0)
+        return ActionOptions(answer if answer.hotkey else None, current.model)
+
+    w.actions_tab._ask_options = ask
 
 
 def test_setting_an_action_shortcut_is_saved_with_save(make, qtbot, path):
@@ -672,7 +679,7 @@ def test_setting_an_action_shortcut_is_saved_with_save(make, qtbot, path):
     w = make()
     _answer_shortcut(w, ActionHotkey("ctrl+shift+k", "replace"))
     w.tabs.setCurrentWidget(w.actions_tab)
-    qtbot.mouseClick(w.actions_tab.items["ai_fix"].shortcut_button, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(w.actions_tab.items["ai_fix"], Qt.MouseButton.LeftButton, pos=QPoint(60, 10))
     assert w.draft().action_hotkeys == {"ai_fix": ActionHotkey("ctrl+shift+k", "replace")}
     assert w.has_unsaved_changes() and config.load(path).action_hotkeys == {}
     qtbot.mouseClick(w.save_button, Qt.MouseButton.LeftButton)
@@ -684,9 +691,9 @@ def test_clashing_shortcuts_show_on_both_sides_and_block_save(make, qtbot):
 
     w = make()
     _answer_shortcut(w, ActionHotkey("shift+ctrl+k"), ActionHotkey("ctrl+shift+k"))
-    w.actions_tab.edit_shortcut("ai_fix")
+    w.actions_tab.edit_options("ai_fix")
     assert w.save_button.isEnabled()
-    w.actions_tab.edit_shortcut("uppercase")
+    w.actions_tab.edit_options("uppercase")
     tab = w.actions_tab
     assert tab.items["ai_fix"].problem.text() == "Already used by Uppercase"
     assert tab.items["uppercase"].problem.text() == "Already used by Fix text"
@@ -695,7 +702,7 @@ def test_clashing_shortcuts_show_on_both_sides_and_block_save(make, qtbot):
     assert w.hotkey_error.text() == "Already used by Fix text"
     w.hotkey.setText("ctrl+alt+space")
     _answer_shortcut(w, ActionHotkey(""))
-    tab.edit_shortcut("uppercase")  # fixing one side re-enables Save
+    tab.edit_options("uppercase")  # fixing one side re-enables Save
     assert w.save_button.isEnabled() and not tab.items["ai_fix"].problem.isVisible()
 
 
