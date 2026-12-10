@@ -34,10 +34,12 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
 from grifo.core.actions import (
     ASK_KEY,
     DEFAULT_CUSTOM_ICON,
+    LAST_KEY,
     Action,
     ActionError,
     Kind,
@@ -49,6 +51,7 @@ from grifo.core.actions import (
 )
 from grifo.core.request import Request
 from grifo.core.textfilter import keep_spacing, palette_actions
+from grifo.services.last_result import Remembered
 from grifo.services.palette_service import CHATGPT_FOOTER, USAGE_URL
 from grifo.services.worker import run_in_background
 from grifo.ui import theme
@@ -66,7 +69,9 @@ GONE = "This action no longer exists. Check its shortcut in Settings."
 FAVORITES_HINT = "Favorites · type to search all actions"
 ASK_ROW_NAME = "Ask AI: “{typed}”"
 ASK_ROW_DESCRIPTION = "Send what you typed to the AI as the instruction · Ctrl+Enter"
-ASK_ROW_CHARS = 50
+LAST_ROW_NAME = "Last result"
+LAST_ROW_DESCRIPTION = "{title} · Ctrl+Z"
+ROW_CHARS = 50
 ASK_PAGE_HELP = "Enter to run · Esc to go back"
 _KEY_ROLE = Qt.ItemDataRole.UserRole
 _CURSOR_OFFSET = 12
@@ -93,8 +98,7 @@ def strip_text(text: str) -> str:
     """
     if not text.strip():
         return NO_TEXT
-    flat = " ".join(text.split())
-    preview = flat if len(flat) <= STRIP_CHARS else flat[:STRIP_CHARS] + "…"
+    preview = _shorten(text, STRIP_CHARS)
     count = len(text)
     unit = "character" if count == 1 else "characters"
     return f"{preview}  · {count} {unit}"
@@ -122,6 +126,20 @@ def place_within(anchor: QPoint, size: QSize, area: QRect) -> QPoint:
     return QPoint(x, y)
 
 
+def _shorten(text: str, limit: int) -> str:
+    """Put a text on one line and cut it.
+
+    Args:
+        text: The text.
+        limit: The most characters to keep.
+
+    Returns:
+        The text with single spaces, with "…" at the end if it was longer.
+    """
+    flat = " ".join(text.split())
+    return flat if len(flat) <= limit else flat[:limit] + "…"
+
+
 def ask_row_action(typed: str) -> Action:
     """Build what the Ask AI row shows for a typed instruction (not what it runs).
 
@@ -129,12 +147,23 @@ def ask_row_action(typed: str) -> Action:
         typed: The search text, stripped.
 
     Returns:
-        An AI action named "Ask AI: “<typed>”", cut to `ASK_ROW_CHARS` characters.
+        An AI action named "Ask AI: “<typed>”", cut to `ROW_CHARS` characters.
     """
-    flat = " ".join(typed.split())
-    shown = flat if len(flat) <= ASK_ROW_CHARS else flat[:ASK_ROW_CHARS] + "…"
-    name = ASK_ROW_NAME.format(typed=shown)
+    name = ASK_ROW_NAME.format(typed=_shorten(typed, ROW_CHARS))
     return Action(ASK_KEY, name, ASK_ROW_DESCRIPTION, Kind.AI, DEFAULT_CUSTOM_ICON)
+
+
+def last_row_action(title: str) -> Action:
+    """Build what the Last result row shows (picking it runs nothing).
+
+    Args:
+        title: The name of the action that returned the result.
+
+    Returns:
+        A "Last result" action described by that name, cut to `ROW_CHARS` characters.
+    """
+    description = LAST_ROW_DESCRIPTION.format(title=_shorten(title, ROW_CHARS))
+    return Action(LAST_KEY, LAST_ROW_NAME, description, Kind.LOCAL)
 
 
 class ActionRow(QWidget):
@@ -228,6 +257,8 @@ class PaletteWindow(QWidget):
         favorites: list[str] | None = None,
         toggle_favorite: Callable[[str], list[str]] | None = None,
         clipboard: str | None = None,
+        last_result: Callable[[], Remembered | None] | None = None,
+        remember: Callable[[str, Result | Exception], None] | None = None,
     ):
         """Create the palette.
 
@@ -249,6 +280,10 @@ class PaletteWindow(QWidget):
                 favorites; `None` turns Ctrl+D off.
             clipboard: The user's clipboard text for `{clipboard}` (read before the
                 selection was copied), or `None` if it held no text.
+            last_result: Returns the last text result and its action name, if any; `None`
+                turns the Last result row and Ctrl+Z off.
+            remember: `(action name, outcome)`: keeps the outcome of every run as the last
+                result (it ignores errors and addresses); `None` keeps nothing.
         """
         super().__init__(
             None,
@@ -270,6 +305,8 @@ class PaletteWindow(QWidget):
         self._open_settings = open_settings
         self._favorites = list(favorites or [])
         self._toggle_favorite = toggle_favorite
+        self._last_result = last_result or (lambda: None)
+        self._remember = remember or (lambda title, outcome: None)
         self._busy = False
         self._quiet = False
         self._placed = False
@@ -375,26 +412,32 @@ class PaletteWindow(QWidget):
         self.footer.setVisible(bool(footer_text))
         self.usage_button.setVisible(is_chatgpt)
 
-    def _refresh(self, row: int = 0) -> None:
+    def _refresh(self, match: int = 0) -> None:
         """Fill the list: the favorites while the search is empty, otherwise the matches.
 
         A non-blank search also gets the Ask AI row after the matches; it is selected
         only when nothing matches, so Enter never runs a typed instruction by accident.
+        A blank search gets the Last result row before the actions, if there is one; it
+        too is selected only when there are no actions.
 
         Args:
-            row: The row to select (kept inside the matches).
+            match: Which of the matches to select (kept inside them).
         """
         query = self.search.text()
         typed = query.strip()
         matches = palette_actions(self._actions, self._favorites, query)
         favorites = set(self._favorites)
+        last = None if typed else self._last_result()
         self.list.clear()
+        if last is not None:
+            self._add_row(last_row_action(last[0]))
+        first = self.list.count()
         for action in matches:
             self._add_row(action, favorite=action.key in favorites)
         if typed:
             self._add_row(ask_row_action(typed))
         if self.list.count():
-            selected = min(max(row, 0), len(matches) - 1) if matches else 0
+            selected = first + min(max(match, 0), len(matches) - 1) if matches else 0
             self.list.setCurrentRow(selected)
             self._mark_selected(self.list.item(selected), None)
         self.empty.setText(f"No actions found for “{typed}”")
@@ -431,11 +474,11 @@ class PaletteWindow(QWidget):
         if self._toggle_favorite is None or item is None or self.list.isHidden():
             return
         key = item.data(_KEY_ROLE)
-        if key == ASK_KEY:  # a typed instruction is one-off: nothing to star
+        if key in (ASK_KEY, LAST_KEY):  # not actions of the list: nothing to star
             return
-        row = self.list.currentRow()
+        match = self.list.currentRow() - self.visible_keys().count(LAST_KEY)
         self._favorites = self._toggle_favorite(key)
-        self._refresh(row)
+        self._refresh(match)
         keys = self.visible_keys()
         if key in keys:
             self.list.setCurrentRow(keys.index(key))
@@ -499,16 +542,30 @@ class PaletteWindow(QWidget):
         if self.search.text().strip():  # a non-blank search always ends with the Ask AI row
             self._activate(self.list.item(self.list.count() - 1))
 
+    def show_last_result(self) -> None:
+        """Show the last result again (its row, or Ctrl+Z), without running anything.
+
+        Works without selected text. Does nothing while an action runs, or when a result
+        is already on screen (a double click activates the row twice).
+        """
+        last = self._last_result()
+        if last is not None and not self._busy and self.result_view is None:
+            self.show_result(*last)
+
     def _activate(self, item: QListWidgetItem | None = None) -> None:
         """Run the chosen action in the background, showing that it is running.
 
         Does nothing without text, without a selection, or while another action runs. An
-        action that uses `{ask}` first shows the page that asks for the answer.
+        action that uses `{ask}` first shows the page that asks for the answer. The Last
+        result row only shows the stored result.
 
         Args:
             item: The item picked; defaults to the current one.
         """
         item = item or self.list.currentItem()
+        if item is not None and item.data(_KEY_ROLE) == LAST_KEY:
+            self.show_last_result()
+            return
         if item is None or not self.has_text or self._busy:
             return
         action = self._action(item.data(_KEY_ROLE))
@@ -677,13 +734,16 @@ class PaletteWindow(QWidget):
             self.busy_bar = None
 
     def _finished(self, action: Action, outcome: Result | Exception) -> None:
-        """Show what the action returned (ignored if the palette was closed meanwhile).
+        """Show what the action returned (only remembered if the palette was closed meanwhile).
 
         Args:
             action: The action that ran.
             outcome: Its result, or the exception it raised.
         """
         self._busy = False
+        self._remember(action.name, outcome)
+        if not isValid(self):  # replaced by a new palette and already deleted by Qt
+            return
         quiet, self._quiet = self._quiet, False
         self._stop_busy_bar()
         if not quiet and not self.isVisible():
@@ -789,8 +849,9 @@ class PaletteWindow(QWidget):
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
         """Drive the list from the search field, and the ask page from its field.
 
-        Search: arrows, Enter, Ctrl+Enter, Esc and Ctrl+D. Ask page: Enter sends the
-        answer, Esc goes back to the list.
+        Search: arrows, Enter, Ctrl+Enter, Esc, Ctrl+D and, when there is no typing to
+        undo, Ctrl+Z (last result). Ask page: Enter sends the answer, Esc goes back to the
+        list.
 
         Args:
             watched: The object that received the event.
@@ -825,6 +886,12 @@ class PaletteWindow(QWidget):
                 return True
             if key == Qt.Key.Key_D and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
                 self.toggle_current_favorite()
+                return True
+            ctrl_z = (
+                key == Qt.Key.Key_Z and event.modifiers() == Qt.KeyboardModifier.ControlModifier
+            )
+            if ctrl_z and not self.search.isUndoAvailable():
+                self.show_last_result()
                 return True
         return super().eventFilter(watched, event)
 

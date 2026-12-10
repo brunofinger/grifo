@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QLabel
 
 from grifo.core.actions import (
     ASK_KEY,
+    LAST_KEY,
     Action,
     ActionError,
     Kind,
@@ -19,6 +20,7 @@ from grifo.core.actions import (
     default_actions,
 )
 from grifo.core.request import Request
+from grifo.services.last_result import LastResult
 from grifo.services.palette_service import CHATGPT_FOOTER
 from grifo.ui.palette import result_view
 from grifo.ui.palette.window import (
@@ -43,6 +45,7 @@ class Calls:
         self.requests = []
         self.toggles, self.favorites = [], []
         self.outcome = TextResult("done")
+        self.last = LastResult()
         self.gate = None  # a threading.Event that run waits on, if set
 
     def do_run(self, request):
@@ -92,6 +95,8 @@ def make(qtbot, calls):
             favorites=list(calls.favorites),
             toggle_favorite=toggle_favorite if toggle else None,
             clipboard=clipboard,
+            last_result=calls.last.get,
+            remember=calls.last.remember,
         )
         qtbot.addWidget(w)
         w.show()
@@ -421,8 +426,8 @@ def test_back_returns_to_list_with_empty_search(make, qtbot, calls):
     assert w.result_view is None
     assert w.stack.currentWidget() is w.list_page
     assert w.search.text() == ""
-    assert len(w.visible_keys()) == len(ACTIONS)
-    row = w.list.itemWidget(w.list.item(0))
+    assert w.visible_keys() == [LAST_KEY, *(a.key for a in ACTIONS)]
+    row = w.list.itemWidget(w.list.item(1))
     assert row.description.text() == ACTIONS[0].description
 
 
@@ -776,6 +781,8 @@ def hidden(qtbot, calls):
             replace=replace or (lambda text, hide: (calls.replace.append(text), hide())),
             open_url=calls.urls.append,
             open_settings=lambda: None,
+            last_result=calls.last.get,
+            remember=calls.last.remember,
         )
         qtbot.addWidget(w)
         return w
@@ -1057,3 +1064,157 @@ def test_an_action_without_ask_runs_as_before(make, qtbot, calls):
     qtbot.keyClick(w.search, Qt.Key.Key_Return)
     qtbot.waitUntil(lambda: w.result_view is not None)
     assert w.ask_page is None and calls.requests[0].ask == ""
+
+
+# --- last result ------------------------------------------------------------------
+
+
+def ctrl_z(w, qtbot):
+    qtbot.keyClick(w.search, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+
+
+def current_key(w):
+    return w.list.currentItem().data(Qt.ItemDataRole.UserRole)
+
+
+def test_a_new_palette_lists_the_last_result_first(make, qtbot, calls):
+    calls.outcome = TextResult("ok")
+    run_action(make(), qtbot, "Fix text")
+    qtbot.waitUntil(lambda: calls.last.get() is not None)
+    w = make()
+    assert w.visible_keys() == [LAST_KEY, *(a.key for a in ACTIONS)]
+    assert current_key(w) == ACTIONS[0].key  # Enter still runs the first action
+    row = w.list.itemWidget(w.list.item(0))
+    assert row.description.text() == "Fix text · Ctrl+Z" and row.icon_name == "history"
+    qtbot.keyClick(w.search, Qt.Key.Key_Up)
+    qtbot.keyClick(w.search, Qt.Key.Key_Return)
+    assert w.result_view.text.toPlainText() == "ok"
+    assert w.result_view.title.text() == "Fix text"
+    assert button_texts(w.result_view) == ["Copy", "Replace", "Back"]
+    assert len(calls.run) == 1  # only the first palette ran something
+
+
+def test_the_last_result_can_replace_the_selection(make, calls):
+    calls.last.remember("Fix text", TextResult("ok"))
+    w = make()
+    w.show_last_result()
+    w.result_view.buttons[1].click()
+    assert calls.replace == ["ok"] and not w.isVisible()
+
+
+def test_back_lists_the_result_just_shown(make, qtbot):
+    w = make()
+    assert LAST_KEY not in w.visible_keys()
+    run_action(w, qtbot, "Fix text")
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    w.back()
+    assert w.visible_keys()[0] == LAST_KEY and w.list.currentRow() == 1
+
+
+def test_a_quiet_run_is_remembered(hidden, calls, qtbot):
+    calls.outcome = TextResult("hello")
+    hidden().run_quietly("ai_fix", ANCHOR)
+    qtbot.waitUntil(lambda: bool(calls.replace))
+    assert calls.last.get() == ("Fix text", TextResult("hello"))
+
+
+def test_a_result_that_arrives_after_closing_is_remembered(make, qtbot, calls):
+    calls.gate = threading.Event()
+    w = make()
+    qtbot.keyClick(w.search, Qt.Key.Key_Return)
+    w.close()
+    calls.gate.set()
+    qtbot.waitUntil(lambda: not w.busy)
+    assert calls.last.get() == ("Fix text", TextResult("done")) and w.result_view is None
+
+
+def test_errors_keep_the_result_before(make, qtbot, calls):
+    calls.last.remember("Fix text", TextResult("ok"))
+    calls.outcome = ActionError("no")
+    w = make()
+    run_action(w, qtbot, "Summarize")
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    assert calls.last.get() == ("Fix text", TextResult("ok"))
+
+
+def test_ctrl_z_opens_the_last_result_only_with_nothing_to_undo(make, qtbot, calls):
+    calls.last.remember("Fix text", TextResult("ok"))
+    w = make()
+    qtbot.keyClicks(w.search, "ab")
+    ctrl_z(w, qtbot)
+    assert w.search.text() == "" and w.result_view is None
+    ctrl_z(w, qtbot)
+    assert w.result_view.text.toPlainText() == "ok" and calls.run == []
+
+
+def test_ctrl_z_without_a_last_result_does_nothing(make, qtbot):
+    w = make()
+    ctrl_z(w, qtbot)
+    assert w.result_view is None
+
+
+def test_ctrl_z_while_an_action_runs_does_nothing(make, qtbot, calls):
+    calls.last.remember("Fix text", TextResult("ok"))
+    calls.gate = threading.Event()
+    w = make()
+    qtbot.keyClick(w.search, Qt.Key.Key_Return)
+    ctrl_z(w, qtbot)
+    assert w.busy and w.result_view is None
+    calls.gate.set()
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    assert w.result_view.text.toPlainText() == "done"
+
+
+def test_a_search_hides_the_last_result(make, calls):
+    calls.last.remember("Fix text", TextResult("ok"))
+    w = make()
+    w.search.setText("upper")
+    assert w.visible_keys() == ["uppercase", ASK_KEY] and w.list.currentRow() == 0
+    w.search.clear()
+    assert w.visible_keys()[0] == LAST_KEY
+
+
+def test_the_last_result_is_selected_when_it_is_the_only_row(make, qtbot, calls):
+    calls.last.remember("Fix text", TextResult("ok"))
+    w = make(text="", actions=[])  # no selected text either: it can still be shown
+    assert w.visible_keys() == [LAST_KEY] and w.list.currentRow() == 0
+    qtbot.keyClick(w.search, Qt.Key.Key_Return)
+    assert w.result_view.text.toPlainText() == "ok"
+
+
+def test_activating_the_last_result_twice_shows_it_once(make, calls):
+    calls.last.remember("Fix text", TextResult("ok"))
+    w = make()
+    w.list.itemActivated.emit(w.list.item(0))
+    view = w.result_view
+    w.list.itemDoubleClicked.emit(w.list.item(0))  # a double click sends both signals
+    assert view is not None and w.result_view is view
+
+
+def test_a_multi_result_is_shown_again_with_one_copy_per_item(make, calls):
+    items = [LabeledText("English", "Hello"), LabeledText("Spanish", "Hola")]
+    calls.last.remember("Translate to all languages", MultiResult(items))
+    w = make()
+    w.show_last_result()
+    for button in w.result_view.copy_buttons:
+        button.click()
+    assert calls.copy == ["Hello", "Hola"]
+
+
+def test_ctrl_d_with_a_last_result(make, qtbot, calls):
+    calls.last.remember("Fix text", TextResult("ok"))
+    w = make(favorites=["ai_fix", "uppercase", "lowercase"])
+    w.list.setCurrentRow(2)  # uppercase
+    ctrl_d(w, qtbot)
+    assert calls.toggles == ["uppercase"]
+    assert current_key(w) == "lowercase"  # the one that took its place
+    w.list.setCurrentRow(0)
+    ctrl_d(w, qtbot)
+    assert calls.toggles == ["uppercase"]  # the Last result row has no star
+
+
+def test_a_long_title_is_cut_in_the_last_result_row(make, calls):
+    calls.last.remember("make it\n" + "x" * 80, TextResult("ok"))
+    w = make()
+    shown = w.list.itemWidget(w.list.item(0)).description.text()
+    assert shown == "make it " + "x" * 42 + "… · Ctrl+Z"

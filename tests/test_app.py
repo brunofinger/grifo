@@ -836,3 +836,52 @@ def test_the_ask_answer_reaches_the_provider(make, tmp_path, qtbot):
     QTest.keyClick(grifo.palette.ask_field, Qt.Key.Key_Return)
     qtbot.waitUntil(lambda: bool(provider.prompts))
     assert "Rewrite this shorter" in str(provider.prompts[0])
+
+
+# --- last result ------------------------------------------------------------------
+
+
+def test_the_last_result_lives_in_memory_until_grifo_quits(make, tmp_path, qtbot, caplog):
+    from grifo.core.actions import LAST_KEY, TextResult
+
+    caplog.set_level(logging.DEBUG)
+    _with_action_shortcut(tmp_path, THEN_REPLACE)
+    grifo = make(desktop=FakeDesktop(copied="zebra crossing"))
+    grifo.on_hotkey("action:uppercase")
+    qtbot.waitUntil(lambda: grifo.last_result.get() is not None)
+    assert grifo.last_result.get() == ("Uppercase", TextResult("ZEBRA CROSSING"))
+    grifo.on_hotkey()
+    assert grifo.palette.visible_keys()[0] == LAST_KEY
+    grifo.palette.show_last_result()
+    assert grifo.palette.result_view.text.toPlainText() == "ZEBRA CROSSING"
+    grifo.quit()
+
+    assert "ZEBRA" not in caplog.text
+    written = [p for p in tmp_path.rglob("*") if p.is_file()]
+    assert written and all(b"ZEBRA" not in p.read_bytes() for p in written)
+    restarted = make(desktop=FakeDesktop(copied="text"))
+    restarted.on_hotkey()
+    assert restarted.last_result.get() is None
+    assert LAST_KEY not in restarted.palette.visible_keys()
+
+
+def test_bug_late_result_of_a_deleted_palette_does_not_raise(make, qtbot):
+    from grifo.core.actions import TextResult
+
+    gate = threading.Event()
+    grifo = make(desktop=FakeDesktop(copied="text"))
+
+    def run(request):
+        gate.wait(5)
+        return TextResult("late")
+
+    grifo.palette_service.run = run
+    old = grifo.open_palette("text")
+    old._activate()
+    grifo.open_palette("other")
+    _run_deferred_deletes()
+    assert not shiboken6.isValid(old)
+    gate.set()
+    qtbot.waitUntil(lambda: grifo.last_result.get() is not None)
+    assert grifo.last_result.get()[1] == TextResult("late")
+    assert grifo.palette.result_view is None
