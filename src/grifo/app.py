@@ -27,6 +27,7 @@ from grifo.services.palette_service import PaletteService
 from grifo.services.settings_service import SettingsService
 from grifo.services.single_instance import SingleInstance
 from grifo.ui.icon import app_icon
+from grifo.ui.palette.busy_bar import anchor_for
 from grifo.ui.palette.window import PaletteWindow
 from grifo.ui.settings.window import SettingsWindow
 from grifo.ui.theme import Theme
@@ -298,9 +299,12 @@ class GrifoApp(QObject):
             self.open_palette(self._capture(capture_selection))
             return
         shortcut = self.settings.settings.action_hotkeys.get(key)
-        replace = shortcut is not None and shortcut.then == THEN_REPLACE
-        palette = self.open_palette(self._capture(capture_selection_or_word), activate=not replace)
-        palette.run_now(key, auto_replace=replace)
+        text = self._capture(capture_selection_or_word)
+        if shortcut is not None and shortcut.then == THEN_REPLACE:
+            caret = self._desktop.caret_position() if self._desktop is not None else None
+            self.open_palette(text, show=False).run_quietly(key, anchor_for(caret))
+        else:
+            self.open_palette(text).run_now(key)
 
     def _capture(self, capture: Callable[[Desktop], str]) -> str:
         """Copy the selection of the focused program.
@@ -329,13 +333,14 @@ class GrifoApp(QObject):
                 text = ""
         self.open_palette(text)
 
-    def open_palette(self, text: str, activate: bool = True) -> PaletteWindow:
+    def open_palette(self, text: str, show: bool = True) -> PaletteWindow:
         """Open a new palette for the text (closing any open one).
 
         Args:
             text: The selected text.
-            activate: Whether it takes the focus (an action shortcut that replaces the text
-                leaves it in the user's program).
+            show: Whether to show it now; an action shortcut that replaces the text keeps
+                it hidden, with only a progress bar, so the focus stays in the user's
+                program.
 
         Returns:
             The palette.
@@ -357,7 +362,8 @@ class GrifoApp(QObject):
             favorites=service.favorites(),
             toggle_favorite=service.toggle_favorite,
         )
-        self.palette.show_near_cursor(activate)
+        if show:
+            self.palette.show_near_cursor()
         return self.palette
 
     def open_settings(self) -> SettingsWindow:

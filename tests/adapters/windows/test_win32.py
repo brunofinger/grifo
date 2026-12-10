@@ -45,6 +45,16 @@ def test_desktop_read_only_calls():
     d = Win32Desktop()
     assert isinstance(d.clipboard_sequence(), int)
     assert isinstance(d.modifiers_down(), bool)
+    caret = d.caret_position()  # whatever is focused while the tests run
+    assert caret is None or (len(caret) == 2 and all(isinstance(v, int) for v in caret))
+
+
+def test_gui_thread_info_struct_has_the_windows_size():
+    import ctypes
+
+    from grifo.adapters.windows.win32 import _GUIThreadInfo
+
+    assert ctypes.sizeof(_GUIThreadInfo) == (72 if ctypes.sizeof(ctypes.c_void_p) == 8 else 48)
 
 
 def test_input_struct_has_the_windows_size():

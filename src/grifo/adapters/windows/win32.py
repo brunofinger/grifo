@@ -184,6 +184,26 @@ class _Input(ctypes.Structure):
     _fields_ = [("type", wintypes.DWORD), ("u", _InputUnion)]
 
 
+class _GUIThreadInfo(ctypes.Structure):
+    """`GUITHREADINFO`: focus and caret of a thread."""
+
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("hwndActive", wintypes.HWND),
+        ("hwndFocus", wintypes.HWND),
+        ("hwndCapture", wintypes.HWND),
+        ("hwndMenuOwner", wintypes.HWND),
+        ("hwndMoveSize", wintypes.HWND),
+        ("hwndCaret", wintypes.HWND),
+        ("rcCaret", wintypes.RECT),
+    ]
+
+
+_user32.GetGUIThreadInfo.argtypes = [wintypes.DWORD, ctypes.POINTER(_GUIThreadInfo)]
+_user32.GetGUIThreadInfo.restype = wintypes.BOOL
+_user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+_user32.ClientToScreen.restype = wintypes.BOOL
 _user32.OpenClipboard.argtypes = [wintypes.HWND]
 _user32.OpenClipboard.restype = wintypes.BOOL
 _user32.CloseClipboard.restype = wintypes.BOOL
@@ -414,6 +434,23 @@ class Win32Desktop:
     def send_paste(self) -> None:
         """Simulate Ctrl+V in the focused program."""
         _send_ctrl(_VK_V)
+
+    def caret_position(self) -> tuple[int, int] | None:
+        """Find the top-left corner of the text cursor in the focused program.
+
+        Classic Windows programs (Notepad, Word) report it; most browsers and Electron
+        programs do not.
+
+        Returns:
+            The point in physical screen pixels, or `None` when no caret is reported.
+        """
+        info = _GUIThreadInfo(cbSize=ctypes.sizeof(_GUIThreadInfo))
+        if not _user32.GetGUIThreadInfo(0, ctypes.byref(info)) or not info.hwndCaret:
+            return None
+        point = wintypes.POINT(info.rcCaret.left, info.rcCaret.top)
+        if not _user32.ClientToScreen(info.hwndCaret, ctypes.byref(point)):
+            return None
+        return point.x, point.y
 
     def send_select_word_left(self) -> None:
         """Simulate Ctrl+Shift+Left: select the word before the cursor."""

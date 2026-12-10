@@ -20,6 +20,7 @@ from grifo.adapters.storage.vault import PlainCipher, SecretStore
 from grifo.app import GrifoApp, WindowsParts, autostart_command, main
 from grifo.core.shortcuts import THEN_REPLACE, THEN_SHOW, ActionHotkey
 from grifo.services.single_instance import SingleInstance
+from grifo.ui.palette.busy_bar import MARGIN
 from tests.fakes import FakeDesktop
 
 
@@ -412,14 +413,39 @@ def test_start_registers_the_action_shortcuts(make, tmp_path):
 
 def test_action_shortcut_with_replace_fixes_the_word_just_typed(make, tmp_path, qtbot):
     _with_action_shortcut(tmp_path, THEN_REPLACE)
-    desktop = FakeDesktop(clipboard="old", word="helo ")
+    desktop = FakeDesktop(clipboard="old", word="helo ", caret=(400, 300))
     grifo = make(desktop=desktop)
     grifo.start()
     threading.Thread(target=grifo.listener.on_triggered, args=("action:uppercase",)).start()
-    qtbot.waitUntil(lambda: any(c[0] == "send_paste" for c in desktop.calls))
-    assert "send_select_word_left" in desktop.calls
+    qtbot.waitUntil(lambda: grifo.palette is not None)
+    seen = {"palette": False}
+
+    def check():
+        seen["palette"] |= grifo.palette.isVisible()
+        return any(c[0] == "send_paste" for c in desktop.calls)
+
+    qtbot.waitUntil(check)
+    assert not seen["palette"]  # only the tiny bar shows, never the palette
+    assert "send_select_word_left" in desktop.calls and "caret_position" in desktop.calls
     assert ("set_clipboard", "HELO ") in desktop.calls
-    qtbot.waitUntil(lambda: not grifo.palette.isVisible())
+
+
+def test_quiet_run_puts_the_bar_above_the_caret(make, tmp_path, qtbot):
+    _with_action_shortcut(tmp_path, THEN_REPLACE)
+    grifo = make(desktop=FakeDesktop(copied="text", caret=(400, 300)))
+    grifo.on_hotkey("action:uppercase")
+    bar = grifo.palette.busy_bar
+    assert bar.isVisible() and bar.x() == 400 - MARGIN and bar.geometry().bottom() < 300
+    assert not grifo.palette.isVisible()
+    qtbot.waitUntil(lambda: not grifo.palette._busy)
+
+
+def test_quiet_run_without_a_desktop_says_nothing_is_selected(make, tmp_path):
+    _with_action_shortcut(tmp_path, THEN_REPLACE)
+    grifo = make()
+    grifo.on_hotkey("action:uppercase")
+    assert grifo.palette.isVisible() and grifo.palette.result_view is not None
+    assert grifo.palette.busy_bar is None
 
 
 def test_action_shortcut_with_show_opens_the_result(make, tmp_path, qtbot):

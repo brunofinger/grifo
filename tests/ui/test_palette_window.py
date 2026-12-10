@@ -736,41 +736,76 @@ def test_run_now_shows_only_the_running_action_then_the_result(make, calls, qtbo
     assert calls.replace == []
 
 
-def test_run_now_with_auto_replace_pastes_once_and_closes(make, calls, qtbot):
+@pytest.fixture
+def hidden(qtbot, calls):
+    """A palette as an action shortcut set to "Replace selection" makes it: never shown."""
+
+    def _hidden(text="helo ", replace=None):
+        w = PaletteWindow(
+            actions=ACTIONS,
+            text=text,
+            run=calls.do_run,
+            copy=calls.copy.append,
+            replace=replace or (lambda text, hide: (calls.replace.append(text), hide())),
+            open_url=calls.urls.append,
+            open_settings=lambda: None,
+        )
+        qtbot.addWidget(w)
+        return w
+
+    return _hidden
+
+
+ANCHOR = QPoint(300, 300)
+
+
+def test_run_quietly_shows_only_the_bar_then_pastes_and_closes(hidden, calls, qtbot):
+    calls.gate = threading.Event()
     calls.outcome = TextResult(" hello ")
-    w = make(text="helo ")
-    w.run_now("ai_fix", auto_replace=True)
+    w = hidden()
+    w.run_quietly("ai_fix", ANCHOR)
+    assert not w.isVisible()
+    bar = w.busy_bar
+    assert bar.isVisible() and bar.animation.state() == bar.animation.State.Running
+    assert bar.geometry().bottom() < ANCHOR.y()  # above the text cursor
+    calls.gate.set()
     qtbot.waitUntil(lambda: bool(calls.replace))
     assert calls.replace == ["hello "]  # the space after the word is kept
-    qtbot.waitUntil(lambda: not w.isVisible())
+    assert w.busy_bar is None
+    assert not w.isVisible()
 
 
-def test_run_now_auto_replace_shows_errors_and_multi_results(make, calls, qtbot):
-    calls.outcome = ActionError("The AI is busy")
-    w = make()
-    w.run_now("ai_fix", auto_replace=True)
+@pytest.mark.parametrize(
+    ("key", "outcome"),
+    [
+        ("ai_fix", ActionError("The AI is busy")),
+        (
+            "ai_translate_all",
+            MultiResult([LabeledText("English", "Hello"), LabeledText("Spanish", "Hola")]),
+        ),
+    ],
+)
+def test_run_quietly_shows_the_palette_for_what_it_cannot_paste(hidden, calls, qtbot, key, outcome):
+    calls.outcome = outcome
+    w = hidden()
+    w.run_quietly(key, ANCHOR)
     qtbot.waitUntil(lambda: w.result_view is not None)
-    assert calls.replace == [] and w.isVisible()
-    calls.outcome = MultiResult([LabeledText("English", "Hello"), LabeledText("Spanish", "Hola")])
-    w2 = make()
-    w2.run_now("ai_translate_all", auto_replace=True)
-    qtbot.waitUntil(lambda: w2.result_view is not None)
-    assert calls.replace == [] and w2.isVisible()
+    assert calls.replace == [] and w.isVisible() and w.busy_bar is None
 
 
-def test_run_now_auto_replace_opens_urls_and_closes(make, calls, qtbot):
+def test_run_quietly_opens_urls_without_the_palette(hidden, calls, qtbot):
     calls.outcome = OpenUrlResult("https://www.google.com/search?q=hi")
-    w = make()
-    w.run_now("web_search", auto_replace=True)
+    w = hidden()
+    w.run_quietly("web_search", ANCHOR)
     qtbot.waitUntil(lambda: bool(calls.urls))
     assert calls.urls == ["https://www.google.com/search?q=hi"] and not w.isVisible()
 
 
-def test_run_now_without_text_says_so_and_runs_nothing(make, calls):
-    w = make(text="  ")
-    w.run_now("ai_fix", auto_replace=True)
-    assert calls.run == []
-    assert w.result_view is not None and w.result_view.isVisible()
+def test_run_quietly_without_text_shows_why_and_runs_nothing(hidden, calls):
+    w = hidden(text="  ")
+    w.run_quietly("ai_fix", ANCHOR)
+    assert calls.run == [] and w.busy_bar is None
+    assert w.isVisible() and w.result_view is not None
     assert NO_TEXT in " ".join(label.text() for label in w.result_view.findChildren(QLabel))
 
 
@@ -782,44 +817,42 @@ def test_run_now_of_an_unknown_action_says_it_is_gone(make, calls):
     assert "no longer exists" in texts
 
 
-def test_failed_auto_replace_brings_the_palette_forward_with_the_error(qtbot, calls):
+def test_failed_quiet_paste_shows_the_palette_with_the_error(hidden, calls, qtbot):
     def fail(text, hide):
         hide()
         raise ActionError("Replace is only available on Windows")
 
-    w = PaletteWindow(
-        actions=ACTIONS,
-        text="helo",
-        run=calls.do_run,
-        copy=calls.copy.append,
-        replace=fail,
-        open_url=calls.urls.append,
-        open_settings=lambda: None,
-    )
-    qtbot.addWidget(w)
-    w.show_near_cursor(activate=False)
-    assert w.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-    w.run_now("ai_fix", auto_replace=True)
+    w = hidden(replace=fail)
+    w.run_quietly("ai_fix", ANCHOR)
     qtbot.waitUntil(lambda: w.result_view is not None)
     assert w.isVisible()
-    assert not w.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+    texts = " ".join(label.text() for label in w.result_view.findChildren(QLabel))
+    assert "only available on Windows" in texts
 
 
-def test_results_shown_after_a_quiet_start_take_the_focus(qtbot, calls):
-    w = PaletteWindow(
-        actions=ACTIONS,
-        text="helo",
-        run=calls.do_run,
-        copy=calls.copy.append,
-        replace=lambda text, hide: None,
-        open_url=calls.urls.append,
-        open_settings=lambda: None,
-    )
-    qtbot.addWidget(w)
-    w.show_near_cursor(activate=False)
-    w.run_now("ai_fix")
-    qtbot.waitUntil(lambda: w.result_view is not None)
-    assert not w.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+def test_failed_paste_from_a_shown_palette_comes_back_where_it_was(make, calls, qtbot):
+    def fail(text, hide):
+        hide()
+        raise ActionError("Replace is only available on Windows")
+
+    w = make(text="helo")
+    w._replace = fail
+    w.show_near_cursor()
+    where = w.pos()
+    w._replace_result("hello")
+    assert w.isVisible() and w.pos() == where and w.result_view is not None
+
+
+def test_a_palette_closed_during_a_quiet_run_drops_the_result(hidden, calls, qtbot):
+    calls.gate = threading.Event()
+    w = hidden()
+    w.run_quietly("ai_fix", ANCHOR)
+    bar = w.busy_bar
+    w.close()  # a new shortcut press replaced it
+    assert w.busy_bar is None and not bar.isVisible()
+    calls.gate.set()
+    qtbot.waitUntil(lambda: not w._busy)
+    assert calls.replace == [] and not w.isVisible()
 
 
 def test_manual_replace_also_keeps_the_spacing(make, calls, qtbot):

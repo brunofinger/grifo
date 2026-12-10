@@ -230,9 +230,12 @@ no Settings UI needed).
   - Fixing as you type: with nothing selected, an action shortcut selects the word just
     typed (Ctrl+Shift+Left) and runs on it (`capture_selection_or_word`). Programs that copy
     the whole line when nothing is selected (VS Code) give the line instead.
-  - "Replace selection" runs quietly: the palette appears without taking the focus, so the
-    paste lands in the user's program; it comes forward only to show an error or a result
-    that cannot be pasted. `keep_spacing` keeps the original's spaces around the result.
+  - "Replace selection" runs quietly (`PaletteWindow.run_quietly`): the palette stays
+    hidden and only a tiny progress bar (`ui/palette/busy_bar.py`, no focus, no mouse) shows
+    above the text cursor (`Desktop.caret_position`, from `GetGUIThreadInfo`), or above the
+    mouse pointer in programs that do not report it (browsers, Electron). The palette
+    appears only for an error, several results or no text. `keep_spacing` keeps the
+    original's spaces around the result.
   - All shortcuts live on one listener thread (`RegisterHotKey` delivers to the thread that
     registered); switching registers each new shortcut before releasing its old one.
   - Known limit: swapping two of Grifo's own shortcuts in one save reports a false "another

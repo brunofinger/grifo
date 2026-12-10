@@ -49,6 +49,7 @@ from grifo.services.palette_service import CHATGPT_FOOTER, USAGE_URL
 from grifo.services.worker import run_in_background
 from grifo.ui import theme
 from grifo.ui.icon import IconView, icon_name, icon_pixmap
+from grifo.ui.palette.busy_bar import BusyBar
 from grifo.ui.palette.result_view import ResultView
 
 log = logging.getLogger(__name__)
@@ -183,6 +184,8 @@ class PaletteWindow(QWidget):
 
     Attributes:
         result_view: The result screen being shown, or `None` on the list.
+        running_row: The row of an action run from its shortcut, while it runs.
+        busy_bar: The progress bar of a quiet run (`run_quietly`), while it runs.
     """
 
     def __init__(
@@ -238,7 +241,9 @@ class PaletteWindow(QWidget):
         self._favorites = list(favorites or [])
         self._toggle_favorite = toggle_favorite
         self._busy = False
-        self._auto_replace = False
+        self._quiet = False
+        self._placed = False
+        self.busy_bar: BusyBar | None = None
         self.running_row: ActionRow | None = None
         self.result_view: ResultView | None = None
         self._dropped_view: ResultView | None = None
@@ -458,27 +463,17 @@ class PaletteWindow(QWidget):
             on_error=lambda exc: self._finished(action, exc),
         )
 
-    def run_now(self, key: str, auto_replace: bool = False) -> None:
+    def run_now(self, key: str) -> None:
         """Run one action straight away, without the list (an action's own shortcut).
 
-        The palette shows only that action as running. With `auto_replace`, a single text
-        result is pasted over the selection at once and the palette closes; other results
-        and errors are shown as usual.
+        The palette shows only that action as running, then its result.
 
         Args:
             key: The action key.
-            auto_replace: Whether to paste a text result without asking.
         """
-        action = next((a for a in self._actions if a.key == key), None)
+        action = self._startable(key)
         if action is None:
-            self.bring_forward()
-            self.show_result("Grifo", ActionError(GONE))
             return
-        if not self.has_text:
-            self.bring_forward()
-            self.show_result(action.name, ActionError(NO_TEXT))
-            return
-        self._auto_replace = auto_replace
         self.running_row = ActionRow(action)
         self.running_row.set_selected(True)
         self.running_row.description.setText("Thinking…" if action.kind == Kind.AI else "Running…")
@@ -490,6 +485,53 @@ class PaletteWindow(QWidget):
         layout.addStretch(1)
         self.stack.addWidget(page)
         self.stack.setCurrentWidget(page)
+        self._start(action)
+
+    def run_quietly(self, key: str, anchor: QPoint) -> None:
+        """Run one action and paste its text over the selection, with the palette hidden.
+
+        Only a tiny progress bar shows, above the anchor; the focus stays in the user's
+        program. The palette appears only for what cannot be pasted: an error, several
+        results, or no text selected.
+
+        Args:
+            key: The action key.
+            anchor: Where the bar goes (the top of the text cursor, or the mouse pointer).
+        """
+        action = self._startable(key)
+        if action is None:
+            return
+        self._quiet = True
+        self.busy_bar = BusyBar()
+        self.busy_bar.show_at(anchor)
+        self._start(action)
+
+    def _startable(self, key: str) -> Action | None:
+        """Find an action to run now, or show why it cannot run.
+
+        Args:
+            key: The action key.
+
+        Returns:
+            The action, or `None` after showing the reason (unknown action, no text).
+        """
+        action = next((a for a in self._actions if a.key == key), None)
+        if action is None:
+            self._reveal()
+            self.show_result("Grifo", ActionError(GONE))
+            return None
+        if not self.has_text:
+            self._reveal()
+            self.show_result(action.name, ActionError(NO_TEXT))
+            return None
+        return action
+
+    def _start(self, action: Action) -> None:
+        """Run an action in the background.
+
+        Args:
+            action: The action.
+        """
         self._busy = True
         run_in_background(
             self._run,
@@ -499,15 +541,20 @@ class PaletteWindow(QWidget):
             on_error=lambda exc: self._finished(action, exc),
         )
 
-    def bring_forward(self) -> None:
-        """Take the focus.
-
-        A palette shown without it (for an action shortcut) needs it to show a result the
-        user must act on.
-        """
-        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, False)
+    def _reveal(self) -> None:
+        """Show the palette with the focus: near the cursor if it was never shown."""
+        if not self._placed:
+            self.show_near_cursor()
+            return
+        self.show()
         self.raise_()
         self.activateWindow()
+
+    def _stop_busy_bar(self) -> None:
+        """Remove the progress bar of a quiet run, if any."""
+        if self.busy_bar is not None:
+            self.busy_bar.stop()
+            self.busy_bar = None
 
     def _finished(self, action: Action, outcome: Result | Exception) -> None:
         """Show what the action returned (ignored if the palette was closed meanwhile).
@@ -517,13 +564,15 @@ class PaletteWindow(QWidget):
             outcome: Its result, or the exception it raised.
         """
         self._busy = False
-        if not self.isVisible():
+        quiet, self._quiet = self._quiet, False
+        self._stop_busy_bar()
+        if not quiet and not self.isVisible():
             return
-        if self._auto_replace and isinstance(outcome, TextResult):
+        if quiet and isinstance(outcome, TextResult):
             self._do_replace(action.name, outcome.value)
             return
-        if self.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating):
-            self.bring_forward()
+        if quiet:
+            self._reveal()
         if isinstance(outcome, OpenUrlResult):
             self._open_url(outcome.url)
             self.close()
@@ -598,8 +647,7 @@ class PaletteWindow(QWidget):
         try:
             self._replace(keep_spacing(self._text, text), self.hide)
         except ActionError as exc:
-            self.show()
-            self.bring_forward()
+            self._reveal()
             self.show_result(title, exc)
             return
         self.close()
@@ -668,23 +716,20 @@ class PaletteWindow(QWidget):
         """
         if event.type() == QEvent.Type.WindowDeactivate:
             self.close()
+        elif event.type() == QEvent.Type.Close:
+            self._quiet = False  # replaced by a new palette: drop the late result
+            self._stop_busy_bar()
         return super().event(event)
 
-    def show_near_cursor(self, activate: bool = True) -> None:
-        """Show the window next to the mouse cursor, inside that screen, fading in.
-
-        Args:
-            activate: Whether to take the focus. An action shortcut that replaces the text
-                leaves it in the user's program, where the result is pasted.
-        """
+    def show_near_cursor(self) -> None:
+        """Show the window next to the mouse cursor, inside that screen, fading in."""
         anchor = QCursor.pos()
         screen = QGuiApplication.screenAt(anchor) or QGuiApplication.primaryScreen()
         self.move(place_within(anchor, self.size(), screen.availableGeometry()))
         self.setWindowOpacity(0.0)
-        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, not activate)
+        self._placed = True
         self.show()
         self._fade.start()
         self.raise_()
-        if activate:
-            self.activateWindow()
-            self.search.setFocus()
+        self.activateWindow()
+        self.search.setFocus()
