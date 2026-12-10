@@ -16,8 +16,7 @@ After two epics, Grifo covers the fixed workflows well, but daily use shows four
    spending plan usage.
 
 ## Expected outcome
-- **Speed.** Settings → AI has **Speed: Fast / Balanced / Thorough / Model default**
-  (default Fast). In Settings → Actions, each action's **Options…** dialog holds its model
+- **Models per action.** In Settings → Actions, each action's **Options…** dialog holds its model
   (e.g. a fast one for Fix text, a stronger one for Improve text), its shortcut and what
   happens next; actions without a model use the AI tab's model.
 - **Ask AI.** With text in the search box, the list ends with **Ask AI: "<typed text>"**.
@@ -36,8 +35,8 @@ After two epics, Grifo covers the fixed workflows well, but daily use shows four
 
 ## Scope
 - Included:
-  - Reasoning effort sent to the AI from a global Speed setting; opt-in for the compatible
-    provider.
+  - Reasoning effort sent to the AI from the `speed` setting in `config.json` (no Settings
+    control; see T9); opt-in for the compatible provider.
   - Model override per action, saved per provider, in a per-action Options dialog that also
     holds the shortcut and Then.
   - "Ask AI" row and Ctrl+Enter in the palette (one-off; not saved), with `{clipboard}`.
@@ -53,12 +52,13 @@ After two epics, Grifo covers the fixed workflows well, but daily use shows four
   - Placeholders in built-in actions; `{ask}` in typed instructions; other placeholders
     (`{date}`, `{app}`, `{languages}`, `{text}`).
   - Remembering across restarts which models reject reasoning effort.
+  - A Speed control in Settings: measured with no effect on response time (T9).
   - Retry / "try again" on a result.
   - Per-action provider (only the model changes).
 
 ## Epic acceptance criteria
-- Given Speed = Fast and the ChatGPT provider, when an AI action runs, then the request has
-  `"reasoning": {"effort": "low"}`; with Model default, the request has no `reasoning` key.
+- Given `speed` = `fast` (the default) and the ChatGPT provider, when an AI action runs, then the request has
+  `"reasoning": {"effort": "low"}`; with `"speed": "default"`, the request has no `reasoning` key.
 - Given a model that rejects reasoning effort with HTTP 400, when an AI action runs, then
   Grifo retries once without it, shows the result, and does not send effort to that model
   again until it restarts.
@@ -90,12 +90,12 @@ After two epics, Grifo covers the fixed workflows well, but daily use shows four
   search, then "Last result" is the first row and picking it shows that result with Copy,
   Replace and Back; after Grifo restarts, there is no Last result row.
 - Given an old `config.json`, when Grifo starts, then every setting loads unchanged and
-  Speed is Fast.
+  `speed` is `fast`.
 
 ## How to test at the end
-1. Install the new build on Windows; check Settings → AI shows Speed = Fast.
+1. Install the new build on Windows.
 2. In Notepad, select "i didnt knw it wuold rain" and press the Fix text shortcut (Replace
-   selection): it is fixed noticeably faster than before.
+   selection): it is fixed as before.
 3. Settings → Actions → Improve text → Options…: choose another model; run it and check
    `grifo.log` shows that model (the log never shows text).
 4. Select a paragraph, Ctrl+Alt+Space, type "turn this into a haiku", Ctrl+Enter: a haiku

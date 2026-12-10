@@ -7,7 +7,7 @@ in tests. Always run `uv run pytest`, `uv run ruff check .` and
 `uv run ruff format --check .`; tasks that touch `adapters/windows/` also run
 `scripts/test-windows.ps1` on Windows. All earlier tests keep passing.
 
-Delivery (see `plan.md`): **PR 1 Speed** T1–T4, T9, T10 · **PR 2 Ask AI and placeholders**
+Delivery (see `plan.md`): **PR 1 Speed and models** T1–T4, T10 (T9 dropped) · **PR 2 Ask AI and placeholders**
 T5–T8 · **PR 3 Ask box and docs** T11–T12.
 
 ## T1 — Request, CallOptions and placeholders in the core (`core/request.py, core/actions.py, core/prompts.py, core/executor.py, core/ports.py`)  ·  [x]
@@ -220,21 +220,12 @@ rows; otherwise on the first action). Picking it, or Ctrl+Z in the search field 
     config directory
   - a `MultiResult` is shown again with one Copy per item
 
-## T9 — Speed and compatible effort in Settings → AI (`ui/settings/`)  ·  [ ]
-Depends on: T2
-
-Settings → AI gets a "Speed" combo (Fast, Balanced, Thorough, Model default) with the help
-text "How long the AI may think. Fast suits fixing and short rewrites; Thorough uses more
-plan usage." For the compatible provider, a checkbox "Send reasoning effort (only for
-servers that support it)". Both go through the draft / Save flow like the other fields.
-- Acceptance:
-  - opening Settings with `speed="balanced"` selects Balanced; choosing Thorough and Save
-    stores `speed="thorough"`
-  - closing with the X after changing Speed asks about unsaved changes, as the other fields
-    do
-  - the effort checkbox is visible only while the compatible provider is selected; checking
-    it and Save stores `compatible_effort=True`
-  - the combo items are exactly Fast, Balanced, Thorough, Model default, in that order
+## T9 — Speed and compatible effort in Settings → AI  ·  dropped
+Dropped on 2026-12-10 after measuring it. `scripts/bench_effort.py` timed 40 real calls on
+`gpt-6.2-sol` (5 per effort level and task, shuffled, after a warm-up): Fix text took a median
+of 1.39–1.73 s and Summarize 2.80–3.46 s at every level, with no level consistently faster.
+A Settings control that changes nothing would only add noise. `speed` and
+`compatible_effort` stay in `config.json` (T2) and keep working when edited by hand.
 
 ## T10 — Per-action Options dialog (model, shortcut, Then) and placeholder help (`ui/settings/options_dialog.py, ui/settings/actions_tab.py, services/settings_service.py`)  ·  [ ]
 Depends on: T2, T4
@@ -295,14 +286,14 @@ shows "Click your text and try again" instead of pasting.
   - `scripts/test-windows.ps1` covers `foreground_window` / `activate_window` on Windows
 
 ## T12 — Docs and end-to-end check on Windows (`README.md, CLAUDE.md`)  ·  [ ]
-Depends on: T8, T9, T10, T11
+Depends on: T8, T10, T11
 
-Update `README.md` (Speed, per-action Options, Ask AI, placeholders incl. the ask box, last
+Update `README.md` (per-action Options, Ask AI, placeholders incl. the ask box, last
 result) and `CLAUDE.md` (current epic = `docs/epics/ask-faster/`). Build and install on
 Windows, run `scripts/test-windows.ps1`, and follow "How to test at the end" in `brief.md`,
 writing the outcome of each step in this task's notes.
 - Acceptance:
-  - README has sections for Speed, Options, Ask AI, Placeholders and Last result
+  - README has sections for Options, Ask AI, Placeholders and Last result
   - `CLAUDE.md` points to `docs/epics/ask-faster/` as the current epic
   - `uv run pytest`, `uv run ruff check .` and `uv run ruff format --check .` pass
   - `scripts/test-windows.ps1` passes on Windows

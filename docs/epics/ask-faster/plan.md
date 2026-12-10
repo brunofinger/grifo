@@ -90,8 +90,8 @@ regression-test rules are unchanged (see `CLAUDE.md`).
   - Last result: row at the top while the search is empty and `last_result()` is not `None`;
     Ctrl+Z opens it when `search.isUndoAvailable()` is false. `_finished` calls
     `remember(title, outcome)` for every `TextResult` / `MultiResult`, quiet runs included.
-- `ui/settings/`: AI tab gets the Speed combo and, for the compatible provider, "Send
-  reasoning effort". `shortcut_dialog.py` becomes `options_dialog.py` with
+- `ui/settings/`: no Speed control (T9 dropped after measuring it). `shortcut_dialog.py`
+  becomes `options_dialog.py` with
   `ActionOptionsDialog`: Model ("Default" + the provider's models loaded in the background;
   a free-text field for the compatible provider), Shortcut, Then. Each Actions row gets an
   **Options…** link; the shortcut chip opens the same dialog, and the row shows the model
@@ -102,7 +102,8 @@ regression-test rules are unchanged (see `CLAUDE.md`).
 | Decision | Alternatives | Reason |
 |---|---|---|
 | Speed maps to `low` / `medium` / `high` | Expose `minimal` / `none` too | Those names differ between model generations; `low` is accepted by every current reasoning model |
-| Default Speed = Fast | Model default (send nothing) | The main goal is faster Fix text; Settings can turn it off |
+| Default Speed = Fast | Model default (send nothing) | Chosen to make Fix text faster; measured afterwards to make no difference, kept because it is harmless and `config.json` can change it |
+| No Speed control in Settings (T9 dropped) | Speed combo in Settings → AI | Measured on `gpt-6.2-sol`: Fix 1.39–1.73 s and Summarize 2.80–3.46 s (medians) at every level, no level consistently faster. Model comparison at medium effort: Fix 1.59 s Terra, 1.70 s Sol, 2.32 s Luna. `scripts/bench_effort.py` reproduces both |
 | Retry once without effort, remember per model | Ask the models endpoint which models accept effort | The models list does not say; one extra call on the first failure is cheap |
 | Effort is opt-in for the compatible provider | Always send it | Ollama / LM Studio / OpenRouter treat the field differently; some reject it |
 | Model override per provider | One override for both | A ChatGPT slug sent to Ollama would always fail |
@@ -152,15 +153,15 @@ regression-test rules are unchanged (see `CLAUDE.md`).
 - **Model list offline / slow** in Settings → loaded in the background; the combo shows
   "Default" (and the saved model) until it arrives or fails.
 - **Usage cost** with Thorough + Translate to all languages (4 parallel calls) → default Fast;
-  noted in the Speed help text.
+  Thorough is only reachable by editing `config.json`.
 - **Clipboard, typed text or the last result in logs** → logs keep only keys and error
   types; test that `grifo.log` content never contains the test strings.
 
 ## Delivery
 Three pull requests, each with all checks green and its own Windows check:
-1. **Speed:** T1, T2, T3, T4, T9, T10.
+1. **Speed and models:** T1, T2, T3, T4, T10 (T9 dropped).
 2. **Ask AI and placeholders:** T5, T6, T7, T8.
 3. **Ask box from shortcuts and docs:** T11, T12.
 
 ## Task order
-T1 → T2 → T3 → T4 → (T9, T10) ‖ T4 → T5 → T6 → T7 → T8 ‖ T7 → T11 → T12
+T1 → T2 → T3 → T4 → T10 ‖ T4 → T5 → T6 → T7 → T8 ‖ T7 → T11 → T12
