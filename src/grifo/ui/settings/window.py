@@ -40,7 +40,7 @@ from grifo.services.settings_service import (
 )
 from grifo.services.worker import run_in_background
 from grifo.ui import theme
-from grifo.ui.settings.actions_tab import ActionsTab, AskFields, AskShortcut, ConfirmDelete
+from grifo.ui.settings.actions_tab import ActionsTab, AskFields, AskOptions, ConfirmDelete
 from grifo.ui.settings.welcome import ChatGPTWelcome
 
 log = logging.getLogger(__name__)
@@ -82,7 +82,7 @@ class SettingsWindow(QWidget):
         ask_to_save: Callable[[], str] | None = None,
         ask_fields: AskFields | None = None,
         confirm_delete: ConfirmDelete | None = None,
-        ask_shortcut: AskShortcut | None = None,
+        ask_options: AskOptions | None = None,
     ):
         """Build the window from the current settings.
 
@@ -96,7 +96,7 @@ class SettingsWindow(QWidget):
             ask_fields: Shows the custom action dialog; defaults to the real one.
             confirm_delete: Asks before deleting a custom action; defaults to a message
                 box.
-            ask_shortcut: Shows the action shortcut dialog; defaults to the real one.
+            ask_options: Shows an action's Options dialog; defaults to the real one.
         """
         super().__init__(objectName="settings")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -151,7 +151,10 @@ class SettingsWindow(QWidget):
             shortcuts=service,
             hotkeys=current.action_hotkeys,
             on_hotkeys_changed=self._check_hotkey,
-            ask_shortcut=ask_shortcut,
+            ask_options=ask_options,
+            models=current.action_models,
+            provider=self.provider_key,
+            list_models=service.list_models,
         )
         self.tabs.addTab(self.general_tab, "General")
         self.tabs.addTab(self.ai_tab, "AI")
@@ -363,6 +366,7 @@ class SettingsWindow(QWidget):
         self.chatgpt_box.setVisible(chatgpt)
         self.compatible_box.setVisible(not chatgpt)
         self.test_status.clear()
+        self.actions_tab.show_options()  # model tags follow the provider
 
     def _show_account(self, signed_in: bool, email: str = "") -> None:
         """Switch the ChatGPT section between signed in and signed out.
@@ -515,6 +519,7 @@ class SettingsWindow(QWidget):
             hotkey=self.hotkey.text(),
             start_with_windows=self.start_with_windows.isChecked(),
             action_hotkeys=self.actions_tab.hotkeys(),
+            action_models=self.actions_tab.action_models(),
         )
 
     # --- actions -------------------------------------------------------------------------
@@ -695,6 +700,10 @@ class SettingsWindow(QWidget):
             "action_hotkeys": tuple(
                 (key, value.hotkey.strip(), value.then)
                 for key, value in sorted(self.actions_tab.hotkeys().items())
+            ),
+            "action_models": tuple(
+                (key, tuple(sorted(value.items())))
+                for key, value in sorted(self.actions_tab.action_models().items())
             ),
             "start_with_windows": self.start_with_windows.isChecked(),
             "api_key": None if self._service.env_api_key() else self.api_key.text(),

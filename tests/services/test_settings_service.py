@@ -565,3 +565,21 @@ def test_save_refuses_an_invalid_action_shortcut(make):
 def test_display_hotkey_writes_shortcuts_like_windows():
     assert SettingsService.display_hotkey("shift+ctrl+k") == "Ctrl+Shift+K"
     assert SettingsService.display_hotkey(" ctrl+, ") == "ctrl+,"
+
+
+def test_save_keeps_action_models_of_known_actions_only(make, path):
+    svc = make()
+    models = {
+        "ai_fix": {"chatgpt": " gpt-6.1-terra ", "compatible": "  "},
+        "gone": {"chatgpt": "gpt-6-luna"},
+    }
+    svc.save(Settings(action_models=models), None)
+    assert config.load(path).action_models == {"ai_fix": {"chatgpt": "gpt-6.1-terra"}}
+
+
+def test_delete_custom_action_drops_its_model(make, path):
+    svc = make()
+    action = svc.add_custom_action("Bullets", "", "Turn into bullets", "wand")
+    svc._commit(action_models={action.id: {"chatgpt": "gpt-6-luna"}})
+    svc.delete_custom_action(action.id)
+    assert config.load(path).action_models == {}

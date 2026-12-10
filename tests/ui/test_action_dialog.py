@@ -73,3 +73,11 @@ def test_ask_for_action_returns_the_fields_on_save(qtbot):
 def test_ask_for_action_returns_none_on_cancel(qtbot):
     _answer("cancel_button")
     assert ask_for_action(None, None) is None
+
+
+def test_the_dialog_explains_the_placeholders(qtbot):
+    from PySide6.QtWidgets import QLabel
+
+    dialog = make(qtbot)
+    texts = [label.text() for label in dialog.findChildren(QLabel)]
+    assert any("{clipboard}" in t and "{ask}" in t for t in texts)

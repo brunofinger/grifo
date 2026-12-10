@@ -227,7 +227,7 @@ of 1.39–1.73 s and Summarize 2.80–3.46 s at every level, with no level consi
 A Settings control that changes nothing would only add noise. `speed` and
 `compatible_effort` stay in `config.json` (T2) and keep working when edited by hand.
 
-## T10 — Per-action Options dialog (model, shortcut, Then) and placeholder help (`ui/settings/options_dialog.py, ui/settings/actions_tab.py, services/settings_service.py`)  ·  [ ]
+## T10 — Per-action Options dialog (model, shortcut, Then) and placeholder help (`ui/settings/options_dialog.py, ui/settings/actions_tab.py, services/settings_service.py`)  ·  [x]
 Depends on: T2, T4
 
 Replace `ShortcutDialog` with `ActionOptionsDialog` in `ui/settings/options_dialog.py`:
@@ -254,6 +254,15 @@ Grifo asks you when the action runs."
   - deleting a custom action, or removing a language, drops its `action_models` entry on
     save
   - the action dialog shows the placeholder help text
+- Done: `shortcut_dialog.py` was renamed to `options_dialog.py`; `ask_for_options` returns
+  `ActionOptions(hotkey, model)` or None. The loaded ChatGPT model list is cached by the
+  Actions tab for the next dialog, and a list arriving after the dialog closed is ignored
+  (only the exception type is logged). Model overrides are kept per provider and the row
+  tag shows the current provider's one; switching provider in the AI tab rewrites the tags.
+- Changed after review: no Options… link, shortcut chip or "AI" tag on the rows. Clicking
+  a row (or Enter/Space on it) opens the dialog; a press that drags a favorite is not a
+  click. The dialog's first line says "AI" or "Local", and the row only shows the model
+  tag (when set) and a shortcut problem.
 
 ## T11 — Tiny {ask} box at the text cursor for shortcut runs (`ui/palette/ask_box.py, adapters/windows/win32.py, core/ports.py, app.py`)  ·  [ ]
 Depends on: T7
