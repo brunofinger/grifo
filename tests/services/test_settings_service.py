@@ -86,6 +86,29 @@ def test_loads_settings_and_returns_copies(make):
     assert svc.settings.ext_agent_host_id
 
 
+def test_copies_include_the_action_lists(make, path):
+    from grifo.core.actions import CustomAction
+    from grifo.core.shortcuts import ActionHotkey
+
+    config.save(
+        Settings(
+            custom_actions=[CustomAction("custom:ab12cd34", "Bullets", "", "Make a list")],
+            favorites=["ai_fix"],
+            action_hotkeys={"ai_fix": ActionHotkey("ctrl+shift+k")},
+        ),
+        path,
+    )
+    svc = make()
+    copy = svc.settings
+    copy.custom_actions.clear()
+    copy.favorites.append("uppercase")
+    copy.action_hotkeys.clear()
+    fresh = svc.settings
+    assert len(fresh.custom_actions) == 1
+    assert fresh.favorites == ["ai_fix"]
+    assert fresh.action_hotkeys == {"ai_fix": ActionHotkey("ctrl+shift+k")}
+
+
 def test_save_writes_file_key_and_calls_on_saved(make, path, store):
     saved = []
     svc = make(on_saved=saved.append)

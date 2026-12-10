@@ -37,6 +37,21 @@ class Action:
 
 CUSTOM_PREFIX = "custom:"
 DEFAULT_CUSTOM_ICON = "sparkles"
+# Icons a custom action can use; one `.svg` per name in `ui/assets/icons` (a test checks).
+ICON_NAMES = (
+    "briefcase",
+    "bulb",
+    "language",
+    "letter-case-lower",
+    "letter-case-upper",
+    "list-details",
+    "mood-smile",
+    "search",
+    "sparkles",
+    "text-wrap-disabled",
+    "wand",
+    "world",
+)
 
 
 @dataclass(frozen=True)

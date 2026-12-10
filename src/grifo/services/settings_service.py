@@ -86,7 +86,14 @@ class SettingsService:
             A copy of the settings.
         """
         with self._lock:
-            return dataclasses.replace(self._settings, languages=list(self._settings.languages))
+            current = self._settings
+            return dataclasses.replace(
+                current,
+                languages=list(current.languages),
+                custom_actions=list(current.custom_actions),
+                favorites=list(current.favorites),
+                action_hotkeys=dict(current.action_hotkeys),
+            )
 
     def _commit(self, **changes: Any) -> Settings:
         """Change some fields and write the file.

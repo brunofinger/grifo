@@ -44,7 +44,7 @@ tcache chunk detected` while the interpreter shut down.
     custom:missing")`.
   - `known_keys(all_actions(...))` contains every key in the list.
 
-## T2 — Settings fields (`adapters/storage/config.py`)  ·  [ ]
+## T2 — Settings fields (`adapters/storage/config.py`)  ·  [x]
 - Acceptance:
   - A first-version `config.json` (no new keys) loads with `custom_actions == []`,
     `favorites == []`, `action_hotkeys == {}` and every old value unchanged.
@@ -57,6 +57,11 @@ tcache chunk detected` while the interpreter shut down.
   - An unknown `icon` becomes `"sparkles"`; `then: "xyz"` becomes `"show"`; favorites lose
     duplicates and keep order; long fields are cut to 60 / 120 / 4,000 characters.
   - Favorites and hotkeys pointing to unknown keys are kept on load.
+- Done: `ActionHotkey` and the `show`/`replace` options live in `core/shortcuts.py` (T4 adds
+  the rest); the icon names a custom action may use are `core.actions.ICON_NAMES`, kept in
+  sync with `ui/assets/icons` by a test, so the config adapter can check icons without
+  importing the UI. `SettingsService.settings` also copies the new lists, so the window's
+  draft cannot change the saved settings behind Save.
 
 ## T3 — Palette list with favorites (`core/textfilter.py`)  ·  [ ]
 - Acceptance:

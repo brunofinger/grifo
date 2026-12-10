@@ -32,3 +32,10 @@ def test_icon_pixmap_draws_in_the_given_color(qapp, ratio):
         if image.pixelColor(x, y).alpha() == 255
     }
     assert colors == {"#ff0000"}
+
+
+def test_core_icon_names_match_the_icon_files():
+    from grifo.core.actions import DEFAULT_CUSTOM_ICON, ICON_NAMES
+
+    assert set(ICON_NAMES) == {p.stem for p in ICON_DIR.glob("*.svg")}
+    assert DEFAULT_CUSTOM_ICON in ICON_NAMES

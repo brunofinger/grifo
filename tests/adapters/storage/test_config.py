@@ -183,3 +183,143 @@ def test_load_still_works_when_saving_the_host_id_fails(path, monkeypatch):
     s = config.load(path)
     assert s.ext_agent_host_id
     assert not path.exists()
+
+
+# --- custom actions, favorites and action shortcuts -----------------------------------
+
+from grifo.core.actions import CustomAction  # noqa: E402
+from grifo.core.shortcuts import ActionHotkey  # noqa: E402
+
+FIRST_VERSION_JSON = {
+    "ai_provider": "compatible",
+    "chatgpt_model": "gpt-5",
+    "chatgpt_email": "a@b.c",
+    "chatgpt_client_id": "oaiapp_1",
+    "chatgpt_welcome_shown": True,
+    "ext_agent_host_id": "urn:uuid:d0072124-00fd-4fbd-97d4-0c4c81373cf7",
+    "ai_base_url": "http://localhost:11434/v1",
+    "ai_model": "llama3",
+    "languages": ["English", "Français"],
+    "hotkey": "ctrl+shift+space",
+    "start_with_windows": True,
+}
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+def test_first_version_config_loads_unchanged(path):
+    write(path, FIRST_VERSION_JSON)
+    s = config.load(path)
+    assert s.custom_actions == [] and s.favorites == [] and s.action_hotkeys == {}
+    for key, value in FIRST_VERSION_JSON.items():
+        assert getattr(s, key) == value
+
+
+def test_new_fields_roundtrip(path):
+    s = Settings(
+        custom_actions=[
+            CustomAction("custom:ab12cd34", "Lista em tópicos", "Ação", "Transforme em lista"),
+            CustomAction("custom:00ff00ff", "Reply", "", "Reply politely", icon="mood-smile"),
+        ],
+        favorites=["custom:ab12cd34", "ai_fix", "ai_translate:English"],
+        action_hotkeys={
+            "ai_fix": ActionHotkey("ctrl+shift+k", "replace"),
+            "uppercase": ActionHotkey("ctrl+shift+u"),
+        },
+    )
+    config.save(s, path)
+    assert "Lista em tópicos" in path.read_text(encoding="utf-8")
+    loaded = config.load(path)
+    assert loaded.custom_actions == s.custom_actions
+    assert loaded.favorites == s.favorites
+    assert loaded.action_hotkeys == s.action_hotkeys
+    assert loaded.action_hotkeys["uppercase"].then == "show"
+
+
+def test_bad_custom_actions_are_dropped(path):
+    good = {"id": "custom:ab12cd34", "name": " Bullets ", "instructions": " Make a list "}
+    write(
+        path,
+        {
+            "custom_actions": [
+                good,
+                "not an object",
+                {"id": "custom:00000001", "instructions": "no name"},
+                {"id": "custom:00000002", "name": "No instructions", "instructions": "  "},
+                {"id": "ai_fix", "name": "Wrong id", "instructions": "x"},
+                {"id": "custom:", "name": "Empty id", "instructions": "x"},
+                {"id": 7, "name": "Id not a string", "instructions": "x"},
+                {"id": "custom:ab12cd34", "name": "Repeated id", "instructions": "x"},
+                {"id": "custom:00000003", "name": 5, "instructions": "x"},
+            ]
+        },
+    )
+    assert config.load(path).custom_actions == [
+        CustomAction("custom:ab12cd34", "Bullets", "", "Make a list", "sparkles")
+    ]
+
+
+def test_custom_actions_not_a_list(path):
+    write(path, {"custom_actions": {"id": "custom:ab12cd34"}})
+    assert config.load(path).custom_actions == []
+
+
+def test_custom_action_fields_are_cleaned(path):
+    write(
+        path,
+        {
+            "custom_actions": [
+                {
+                    "id": "custom:ab12cd34",
+                    "name": "N" * 80,
+                    "description": "D" * 200,
+                    "instructions": "I" * 5000,
+                    "icon": "no-such-icon",
+                },
+                {"id": "custom:00ff00ff", "name": "x", "instructions": "y", "description": 3},
+            ]
+        },
+    )
+    first, second = config.load(path).custom_actions
+    assert (len(first.name), len(first.description), len(first.instructions)) == (60, 120, 4000)
+    assert first.icon == "sparkles"
+    assert second.description == "" and second.icon == "sparkles"
+
+
+def test_favorites_are_cleaned(path):
+    write(path, {"favorites": [" ai_fix ", 3, "", "uppercase", "ai_fix", None, "custom:gone"]})
+    assert config.load(path).favorites == ["ai_fix", "uppercase", "custom:gone"]
+
+
+def test_favorites_not_a_list(path):
+    write(path, {"favorites": "ai_fix"})
+    assert config.load(path).favorites == []
+
+
+def test_bad_action_hotkeys_are_dropped(path):
+    write(
+        path,
+        {
+            "action_hotkeys": {
+                "ai_fix": {"hotkey": " ctrl+shift+k ", "then": "xyz"},
+                "uppercase": "ctrl+u",
+                "lowercase": {"hotkey": "  "},
+                "remove_line_breaks": {"then": "replace"},
+                "web_search": {"hotkey": 5},
+                " ": {"hotkey": "ctrl+1"},
+                "custom:gone": {"hotkey": "ctrl+2", "then": "replace"},
+            }
+        },
+    )
+    assert config.load(path).action_hotkeys == {
+        "ai_fix": ActionHotkey("ctrl+shift+k", "show"),
+        "custom:gone": ActionHotkey("ctrl+2", "replace"),
+    }
+
+
+def test_action_hotkeys_not_an_object(path):
+    write(path, {"action_hotkeys": ["ctrl+shift+k"]})
+    assert config.load(path).action_hotkeys == {}
