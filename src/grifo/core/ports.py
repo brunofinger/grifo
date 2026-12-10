@@ -139,6 +139,25 @@ class Desktop(Protocol):
         """
         ...
 
+    def foreground_window(self) -> int:
+        """Find the window the user is working in.
+
+        Returns:
+            Its handle, or `0` when no window has the focus.
+        """
+        ...
+
+    def activate_window(self, handle: int) -> bool:
+        """Give the focus back to a window.
+
+        Args:
+            handle: A handle from `foreground_window`.
+
+        Returns:
+            Whether that window has the focus now.
+        """
+        ...
+
     def send_select_word_left(self) -> None:
         """Simulate Ctrl+Shift+Left: select the word before the cursor."""
         ...

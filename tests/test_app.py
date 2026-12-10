@@ -885,3 +885,159 @@ def test_bug_late_result_of_a_deleted_palette_does_not_raise(make, qtbot):
     qtbot.waitUntil(lambda: grifo.last_result.get() is not None)
     assert grifo.last_result.get()[1] == TextResult("late")
     assert grifo.palette.result_view is None
+
+
+# --- the {ask} box of an action shortcut ----------------------------------------------
+
+REWRITE = "custom:0000a5c0"
+
+
+def _with_rewrite_shortcut(tmp_path, then):
+    from grifo.core.actions import CustomAction
+
+    rewrite = CustomAction(REWRITE, "Rewrite", "", "Rewrite this {ask}", "")
+    hotkeys = {REWRITE: ActionHotkey("ctrl+shift+r", then)}
+    config.save(
+        Settings(custom_actions=[rewrite], action_hotkeys=hotkeys), tmp_path / "settings.json"
+    )
+
+
+def _answer(grifo, text):
+    from PySide6.QtCore import Qt
+
+    QTest.keyClicks(grifo.ask_box.field, text)
+    QTest.keyClick(grifo.ask_box.field, Qt.Key.Key_Return)
+
+
+def _pasted(desktop):
+    return any(c[0] == "send_paste" for c in desktop.calls if isinstance(c, tuple))
+
+
+def test_an_ask_shortcut_with_replace_asks_then_pastes(make, tmp_path, qtbot):
+    _with_rewrite_shortcut(tmp_path, THEN_REPLACE)
+    desktop = FakeDesktop(clipboard="old", copied="selected", caret=(400, 300))
+    grifo = make(desktop=desktop)
+    provider = _recording(grifo)
+    grifo.on_hotkey(f"action:{REWRITE}")
+    assert grifo.ask_box.isVisible() and grifo.palette is None
+    assert grifo.ask_box.geometry().bottom() < 300  # above the text cursor
+    assert provider.prompts == []
+    _answer(grifo, "shorter")
+    assert not grifo.ask_box.isVisible()
+    assert ("activate_window", desktop.foreground) in desktop.calls
+    bar = grifo.palette.busy_bar
+    assert bar.isVisible() and bar.x() == 400 - MARGIN and not grifo.palette.isVisible()
+    qtbot.waitUntil(lambda: _pasted(desktop))
+    assert "Rewrite this shorter" in str(provider.prompts[0])
+    assert ("set_clipboard", "ok") in desktop.calls
+    names = [c[0] if isinstance(c, tuple) else c for c in desktop.calls]
+    assert names.index("activate_window") < names.index("send_paste")
+
+
+def test_an_ask_shortcut_with_show_opens_the_palette_after_the_answer(make, tmp_path, qtbot):
+    _with_rewrite_shortcut(tmp_path, THEN_SHOW)
+    desktop = FakeDesktop(clipboard="old", copied="selected")
+    grifo = make(desktop=desktop)
+    provider = _recording(grifo)
+    grifo.on_hotkey(f"action:{REWRITE}")
+    assert grifo.palette is None
+    _answer(grifo, "shorter")
+    assert grifo.palette.isVisible() and grifo.palette.running_row is not None
+    qtbot.waitUntil(lambda: grifo.palette.result_view is not None)
+    assert "Rewrite this shorter" in str(provider.prompts[0]) and not _pasted(desktop)
+
+
+@pytest.mark.parametrize("leave", ["esc", "focus"])
+def test_leaving_the_ask_box_runs_nothing(make, tmp_path, leave):
+    from PySide6.QtCore import Qt
+
+    _with_rewrite_shortcut(tmp_path, THEN_REPLACE)
+    desktop = FakeDesktop(copied="selected")
+    grifo = make(desktop=desktop)
+    provider = _recording(grifo)
+    grifo.on_hotkey(f"action:{REWRITE}")
+    if leave == "esc":
+        QTest.keyClick(grifo.ask_box.field, Qt.Key.Key_Escape)
+    else:
+        QApplication.sendEvent(grifo.ask_box, QEvent(QEvent.Type.WindowDeactivate))
+    assert not grifo.ask_box.isVisible() and grifo.palette is None
+    assert provider.prompts == [] and not _pasted(desktop)
+    assert ("activate_window", desktop.foreground) not in desktop.calls
+
+
+@pytest.mark.parametrize("then", [THEN_REPLACE, THEN_SHOW])
+def test_bug_paste_does_not_go_to_grifo(make, tmp_path, then, caplog):
+    _with_rewrite_shortcut(tmp_path, then)
+    desktop = FakeDesktop(copied="selected", can_activate=False)
+    grifo = make(desktop=desktop)
+    provider = _recording(grifo)
+    grifo.on_hotkey(f"action:{REWRITE}")
+    _answer(grifo, "shorter")
+    assert grifo.palette.isVisible()
+    assert grifo.palette.result_view.message.text() == "Click your text and try again"
+    assert provider.prompts == [] and not _pasted(desktop)
+    assert "shorter" not in caplog.text and "selected" not in caplog.text
+
+
+def test_an_ask_shortcut_without_text_says_so_instead_of_asking(make, tmp_path):
+    _with_rewrite_shortcut(tmp_path, THEN_REPLACE)
+    grifo = make(desktop=FakeDesktop())
+    grifo.on_hotkey(f"action:{REWRITE}")
+    assert grifo.ask_box is None
+    assert grifo.palette.isVisible() and grifo.palette.result_view is not None
+
+
+def test_an_action_without_ask_runs_from_its_shortcut_without_the_box(make, tmp_path, qtbot):
+    _with_action_shortcut(tmp_path, THEN_REPLACE)
+    desktop = FakeDesktop(copied="text")
+    grifo = make(desktop=desktop)
+    grifo.on_hotkey("action:uppercase")
+    assert grifo.ask_box is None and "foreground_window" not in desktop.calls
+    qtbot.waitUntil(lambda: not grifo.palette.busy)
+
+
+@pytest.mark.parametrize("binding", ["palette", f"action:{REWRITE}"])
+def test_a_shortcut_pressed_in_the_ask_box_does_not_read_it(make, tmp_path, binding):
+    _with_rewrite_shortcut(tmp_path, THEN_REPLACE)
+    desktop = FakeDesktop(copied="selected")
+    grifo = make(desktop=desktop)
+    grifo.on_hotkey(f"action:{REWRITE}")
+    box, calls = grifo.ask_box, list(desktop.calls)
+    grifo.on_hotkey(binding)
+    assert grifo.ask_box is box and box.isVisible()
+    assert desktop.calls == calls and grifo.palette is None
+
+
+def test_a_quiet_run_still_going_does_not_paste_into_the_ask_box(make, tmp_path, qtbot):
+    from grifo.core.actions import TextResult
+
+    _with_rewrite_shortcut(tmp_path, THEN_REPLACE)
+    desktop = FakeDesktop(copied="selected")
+    grifo = make(desktop=desktop)
+    gate = threading.Event()
+
+    def run(request):
+        gate.wait(5)
+        return TextResult("late")
+
+    grifo.palette_service.run = run
+    running = grifo.open_palette("text", show=False)
+    running.run_quietly("ai_fix", grifo._anchor())
+    grifo.on_hotkey(f"action:{REWRITE}")
+    gate.set()
+    qtbot.waitUntil(lambda: not running.busy)
+    assert grifo.ask_box.isVisible() and not _pasted(desktop)
+
+
+def test_a_new_ask_box_replaces_the_old_one_and_quitting_deletes_it(make, tmp_path):
+    _with_rewrite_shortcut(tmp_path, THEN_REPLACE)
+    grifo = make(desktop=FakeDesktop(copied="selected"))
+    grifo.on_hotkey(f"action:{REWRITE}")
+    first = grifo.ask_box
+    first.close()
+    grifo.on_hotkey(f"action:{REWRITE}")
+    second = grifo.ask_box
+    _run_deferred_deletes()
+    assert not shiboken6.isValid(first) and second.isVisible()
+    grifo.quit()
+    assert not shiboken6.isValid(second) and grifo.ask_box is None

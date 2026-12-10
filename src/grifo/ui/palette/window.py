@@ -627,13 +627,14 @@ class PaletteWindow(QWidget):
             self.ask_page = self.ask_field = self.ask_status = None
         self._asking = None
 
-    def run_now(self, key: str) -> None:
+    def run_now(self, key: str, ask: str = "") -> None:
         """Run one action straight away, without the list (an action's own shortcut).
 
         The palette shows only that action as running, then its result.
 
         Args:
             key: The action key.
+            ask: The `{ask}` answer, if the action asked for one.
         """
         action = self._startable(key)
         if action is None:
@@ -649,9 +650,9 @@ class PaletteWindow(QWidget):
         layout.addStretch(1)
         self.stack.addWidget(page)
         self.stack.setCurrentWidget(page)
-        self._start(action)
+        self._start(action, ask)
 
-    def run_quietly(self, key: str, anchor: QPoint) -> None:
+    def run_quietly(self, key: str, anchor: QPoint, ask: str = "") -> None:
         """Run one action and paste its text over the selection, with the palette hidden.
 
         Only a tiny progress bar shows, above the anchor; the focus stays in the user's
@@ -661,6 +662,7 @@ class PaletteWindow(QWidget):
         Args:
             key: The action key.
             anchor: Where the bar goes (the top of the text cursor, or the mouse pointer).
+            ask: The `{ask}` answer, if the action asked for one.
         """
         action = self._startable(key)
         if action is None:
@@ -668,7 +670,7 @@ class PaletteWindow(QWidget):
         self._quiet = True
         self.busy_bar = BusyBar()
         self.busy_bar.show_at(anchor)
-        self._start(action)
+        self._start(action, ask)
 
     def _request(self, action: Action, ask: str = "") -> Request:
         """Build the request that runs an action on the palette's text.

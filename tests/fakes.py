@@ -5,10 +5,19 @@ class FakeDesktop:
     """Records every call; `send_copy` puts `copied` on the clipboard after `copy_delay_ms`."""
 
     def __init__(
-        self, clipboard=None, copied=None, copy_delay_ms=0, modifiers_ms=0, word=None, caret=None
+        self,
+        clipboard=None,
+        copied=None,
+        copy_delay_ms=0,
+        modifiers_ms=0,
+        word=None,
+        caret=None,
+        can_activate=True,
     ):
         self.clipboard = clipboard
         self.copied = copied
+        self.foreground = 77  # handle of the program the user is in
+        self.can_activate = can_activate  # whether Windows lets Grifo give the focus back
         self.caret = caret  # where the text cursor is, or None
         self.word = word  # what Ctrl+C copies once the word before the cursor is selected
         self.copy_delay_ms = copy_delay_ms
@@ -56,6 +65,14 @@ class FakeDesktop:
     def caret_position(self):
         self.calls.append("caret_position")
         return self.caret
+
+    def foreground_window(self):
+        self.calls.append("foreground_window")
+        return self.foreground
+
+    def activate_window(self, handle):
+        self.calls.append(("activate_window", handle))
+        return self.can_activate
 
     def send_select_word_left(self):
         self.calls.append("send_select_word_left")

@@ -145,6 +145,7 @@ _VK_C, _VK_V = 0x43, 0x56
 _VK_LEFT = 0x25
 _KEYEVENTF_EXTENDEDKEY = 0x0001
 _OPEN_RETRIES = 10
+_ACTIVATE_RETRIES = 20
 
 
 class _KeybdInput(ctypes.Structure):
@@ -202,6 +203,12 @@ class _GUIThreadInfo(ctypes.Structure):
 
 _user32.GetGUIThreadInfo.argtypes = [wintypes.DWORD, ctypes.POINTER(_GUIThreadInfo)]
 _user32.GetGUIThreadInfo.restype = wintypes.BOOL
+_user32.GetForegroundWindow.argtypes = []
+_user32.GetForegroundWindow.restype = wintypes.HWND
+_user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+_user32.SetForegroundWindow.restype = wintypes.BOOL
+_user32.IsWindow.argtypes = [wintypes.HWND]
+_user32.IsWindow.restype = wintypes.BOOL
 _user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
 _user32.ClientToScreen.restype = wintypes.BOOL
 _user32.OpenClipboard.argtypes = [wintypes.HWND]
@@ -451,6 +458,37 @@ class Win32Desktop:
         if not _user32.ClientToScreen(info.hwndCaret, ctypes.byref(point)):
             return None
         return point.x, point.y
+
+    def foreground_window(self) -> int:
+        """Return `GetForegroundWindow`.
+
+        Returns:
+            The window handle, or `0` when no window has the focus.
+        """
+        return int(_user32.GetForegroundWindow() or 0)
+
+    def activate_window(self, handle: int) -> bool:
+        """Give the focus back to a window with `SetForegroundWindow`.
+
+        Windows may refuse (foreground lock) or take a moment to switch, so the result
+        comes from asking which window has the focus, for up to 200 ms.
+
+        Args:
+            handle: A handle from `foreground_window`.
+
+        Returns:
+            Whether that window has the focus now.
+        """
+        if not handle or not _user32.IsWindow(handle):
+            return False
+        if self.foreground_window() == handle:
+            return True
+        _user32.SetForegroundWindow(handle)
+        for _ in range(_ACTIVATE_RETRIES):
+            if self.foreground_window() == handle:
+                return True
+            time.sleep(0.01)
+        return False
 
     def send_select_word_left(self) -> None:
         """Simulate Ctrl+Shift+Left: select the word before the cursor."""

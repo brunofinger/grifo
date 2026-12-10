@@ -17,16 +17,16 @@ Merged into `master`:
 - [brunofinger/grifo#2](https://github.com/brunofinger/grifo/pull/2): T5, T6 and T7.
   PR 2 went in without T8, at the user's request.
 
-Committed on the branch `ask-faster-last-result` (from `master`), not pushed yet: T8.
+Committed, not pushed yet:
+- T8, on the branch `ask-faster-last-result` (from `master`).
+- T11, on the branch `ask-faster-ask-box` (on top of T8). The user tried the installed
+  build on Windows and confirmed it works.
 
 What is still missing, in this order:
-1. **T8**: push and open a PR when the user asks.
-2. **T11 — the {ask} box for shortcut runs** (spec below). Until it lands, an action's
-   own shortcut runs `{ask}` actions with an empty answer; T11 should also stop that.
-   Because it touches `adapters/windows/`, run `scripts/test-windows.ps1`.
-3. **T12 — docs and the end-to-end check on Windows** (spec below). Update README and
+1. **T8 and T11**: push and open the PRs when the user asks.
+2. **T12 — docs and the end-to-end check on Windows** (spec below). Update README and
    CLAUDE.md (the current epic, what is done), then run the full check on Windows.
-4. Then mark the epic done: every task `[x]`, and CLAUDE.md no longer calls it the
+3. Then mark the epic done: every task `[x]`, and CLAUDE.md no longer calls it the
    current epic.
 
 Optional cleanup, only if the user asks:
@@ -328,7 +328,7 @@ Grifo asks you when the action runs."
   click. The dialog's first line says "AI" or "Local", and the row only shows the model
   tag (when set) and a shortcut problem.
 
-## T11 — Tiny {ask} box at the text cursor for shortcut runs (`ui/palette/ask_box.py, adapters/windows/win32.py, core/ports.py, app.py`)  ·  [ ]
+## T11 — Tiny {ask} box at the text cursor for shortcut runs (`ui/palette/ask_box.py, adapters/windows/win32.py, core/ports.py, app.py`)  ·  [x]
 Depends on: T7
 
 Add `AskBox` in `ui/palette/ask_box.py`: a small frameless, always-on-top window with one
@@ -357,6 +357,14 @@ shows "Click your text and try again" instead of pasting.
     is not called and the palette shows "Click your text and try again"
   - actions without `{ask}` run from their shortcut exactly as before (no box)
   - `scripts/test-windows.ps1` covers `foreground_window` / `activate_window` on Windows
+- Done: the box is placed with the busy bar's `place_above`, not `place_within`: that one
+  puts a window below the anchor, over the text. The box closes right after
+  `activate_window`, not before, because Windows only lets a program choose the next
+  focused window while it has the focus. If the focus cannot be given back, nothing runs,
+  with either Then.
+- Also: no text selected shows the usual message instead of the box; a Grifo shortcut
+  pressed while the box is open only brings it to the front; opening the box drops a quiet
+  run still going, which would paste into it.
 
 ## T12 — Docs and end-to-end check on Windows (`README.md, CLAUDE.md`)  ·  [ ]
 Depends on: T8, T10, T11
