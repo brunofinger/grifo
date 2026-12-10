@@ -111,7 +111,7 @@ in this same task.
   `options` since T1. `check_ready` still requires the provider's own model, even when an
   action has an override.
 
-## T4 — PaletteService builds call options; palette runs a Request (`services/palette_service.py, ui/palette/window.py, app.py`)  ·  [ ]
+## T4 — PaletteService builds call options; palette runs a Request (`services/palette_service.py, ui/palette/window.py, app.py`)  ·  [x]
 Depends on: T2, T3
 
 `PaletteService.run(request)` builds `CallOptions` from `effort_for(settings.speed)` and
@@ -129,6 +129,12 @@ Depends on: T2, T3
   - `clipboard_now()` returns the `FakeDesktop` clipboard text, and `None` when the service
     has no desktop
   - existing palette, app and action-shortcut tests pass with the new `run` signature
+
+- Done: `PaletteService.call_options(settings, key)` is a static method so the Settings UI
+  can reuse it later. `app.py` needed no change: it already passes `service.run`, which now
+  takes a `Request`. The palette builds requests in one place (`_request`), where T5–T7 add
+  the clipboard, the `{ask}` answer and the typed text. `clipboard_now()` logs only the
+  error type when the clipboard cannot be read.
 
 ## T5 — Capture keeps the user's clipboard for {clipboard} (`adapters/selection.py, app.py`)  ·  [ ]
 Depends on: T4

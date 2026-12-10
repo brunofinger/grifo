@@ -44,6 +44,7 @@ from grifo.core.actions import (
     Result,
     TextResult,
 )
+from grifo.core.request import Request
 from grifo.core.textfilter import keep_spacing, palette_actions
 from grifo.services.palette_service import CHATGPT_FOOTER, USAGE_URL
 from grifo.services.worker import run_in_background
@@ -192,7 +193,7 @@ class PaletteWindow(QWidget):
         self,
         actions: list[Action],
         text: str,
-        run: Callable[[str, str], Result],
+        run: Callable[[Request], Result],
         copy: Callable[[str], None],
         replace: Callable[[str, Callable[[], None]], None],
         open_url: Callable[[str], None],
@@ -207,7 +208,7 @@ class PaletteWindow(QWidget):
         Args:
             actions: All the actions, in display order.
             text: The selected text (may be empty).
-            run: Blocking call `(action key, text) -> Result`; it runs on a pool thread.
+            run: Blocking call `(request) -> Result`; it runs on a pool thread.
             copy: Puts a text on the clipboard.
             replace: `(text, hide)`: pastes a text over the selection in the previous
                 program, calling `hide` first so the focus goes back there.
@@ -457,8 +458,7 @@ class PaletteWindow(QWidget):
         row.description.setText("Thinking…" if action.kind == Kind.AI else "Running…")
         run_in_background(
             self._run,
-            action.key,
-            self._text,
+            self._request(action),
             on_done=lambda result: self._finished(action, result),
             on_error=lambda exc: self._finished(action, exc),
         )
@@ -506,6 +506,17 @@ class PaletteWindow(QWidget):
         self.busy_bar.show_at(anchor)
         self._start(action)
 
+    def _request(self, action: Action) -> Request:
+        """Build the request that runs an action on the palette's text.
+
+        Args:
+            action: The action.
+
+        Returns:
+            The request.
+        """
+        return Request(action.key, self._text)
+
     def _startable(self, key: str) -> Action | None:
         """Find an action to run now, or show why it cannot run.
 
@@ -535,8 +546,7 @@ class PaletteWindow(QWidget):
         self._busy = True
         run_in_background(
             self._run,
-            action.key,
-            self._text,
+            self._request(action),
             on_done=lambda result: self._finished(action, result),
             on_error=lambda exc: self._finished(action, exc),
         )
