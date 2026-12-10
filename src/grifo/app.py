@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Protocol
 
 import httpx
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QUrl, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QApplication
 
@@ -21,6 +21,7 @@ from grifo.adapters.selection import Capture, capture_selection, capture_selecti
 from grifo.adapters.storage import config
 from grifo.adapters.storage.config import Settings
 from grifo.adapters.storage.vault import SecretStore
+from grifo.core.actions import Action, ActionError
 from grifo.core.ports import Desktop
 from grifo.core.shortcuts import ACTION_PREFIX, PALETTE, THEN_REPLACE, bindings
 from grifo.services.last_result import LastResult
@@ -28,6 +29,7 @@ from grifo.services.palette_service import PaletteService
 from grifo.services.settings_service import SettingsService
 from grifo.services.single_instance import SingleInstance
 from grifo.ui.icon import app_icon
+from grifo.ui.palette.ask_box import AskBox
 from grifo.ui.palette.busy_bar import anchor_for
 from grifo.ui.palette.window import PaletteWindow
 from grifo.ui.settings.window import SettingsWindow
@@ -37,6 +39,7 @@ from grifo.ui.tray import Tray
 log = logging.getLogger(__name__)
 
 NOT_WINDOWS = 'Grifo runs on Windows. To try the palette here, use: grifo --demo "some text"'
+FOCUS_LOST = "Click your text and try again"
 
 
 class Listener(Protocol):
@@ -165,6 +168,7 @@ class GrifoApp(QObject):
         hotkey_pressed: Emitted with the binding id when the user presses a shortcut.
         last_result: The last text result of any palette, in memory until Grifo quits.
         palette: The open palette, if any.
+        ask_box: The last `{ask}` box of an action shortcut, if any (maybe closed).
         settings_window: The settings window, if it was opened.
     """
 
@@ -221,6 +225,7 @@ class GrifoApp(QObject):
         )
         self.last_result = LastResult()
         self.palette: PaletteWindow | None = None
+        self.ask_box: AskBox | None = None
         self.settings_window: SettingsWindow | None = None
         self._closed = False
         self.tray = Tray(
@@ -293,10 +298,16 @@ class GrifoApp(QObject):
     def on_hotkey(self, binding: str = PALETTE) -> None:
         """Answer a shortcut: open the palette, or run an action on the selection.
 
+        An action that uses `{ask}` first shows the ask box. While that box is open every
+        shortcut only brings it back to the front: the selection would be read from it.
+
         Args:
             binding: The binding id: `palette`, or `action:<key>` for an action's own
                 shortcut. With nothing selected, an action runs on the word just typed.
         """
+        if self.ask_box is not None and self.ask_box.isVisible():
+            self.ask_box.take_focus()
+            return
         key = binding.removeprefix(ACTION_PREFIX)
         if binding == PALETTE or key == binding:
             captured = self._capture(capture_selection)
@@ -304,13 +315,81 @@ class GrifoApp(QObject):
             return
         shortcut = self.settings.settings.action_hotkeys.get(key)
         captured = self._capture(capture_selection_or_word)
-        text, clipboard = captured.text, captured.clipboard
-        if shortcut is not None and shortcut.then == THEN_REPLACE:
-            caret = self._desktop.caret_position() if self._desktop is not None else None
-            palette = self.open_palette(text, show=False, clipboard=clipboard)
-            palette.run_quietly(key, anchor_for(caret))
+        quiet = shortcut is not None and shortcut.then == THEN_REPLACE
+        action = next((a for a in self.palette_service.actions() if a.key == key), None)
+        if (
+            self._desktop is not None
+            and action is not None
+            and action.ask_hint
+            and captured.text.strip()
+        ):
+            self._ask_then_run(self._desktop, action, captured, quiet)
         else:
-            self.open_palette(text, clipboard=clipboard).run_now(key)
+            self._run_action(key, captured, self._anchor() if quiet else None)
+
+    def _anchor(self) -> QPoint:
+        """Find where the small windows of a shortcut run go.
+
+        Returns:
+            The top of the text cursor, or the mouse pointer, in Qt's coordinates.
+        """
+        return anchor_for(self._desktop.caret_position() if self._desktop is not None else None)
+
+    def _run_action(
+        self, key: str, captured: Capture, quiet_at: QPoint | None, ask: str = ""
+    ) -> None:
+        """Run an action from its shortcut.
+
+        Args:
+            key: The action key.
+            captured: The selected text and the user's clipboard.
+            quiet_at: Where the progress bar goes when the result replaces the selection;
+                `None` shows the result in the palette.
+            ask: The `{ask}` answer, if the action asked for one.
+        """
+        show = quiet_at is None
+        palette = self.open_palette(captured.text, show=show, clipboard=captured.clipboard)
+        if quiet_at is None:
+            palette.run_now(key, ask)
+        else:
+            palette.run_quietly(key, quiet_at, ask)
+
+    def _ask_then_run(
+        self, desktop: Desktop, action: Action, captured: Capture, quiet: bool
+    ) -> None:
+        """Show the `{ask}` box at the text cursor; run the action once it is answered.
+
+        The focus goes back to the user's program before the run. If it cannot, nothing
+        runs: the result could be pasted into the wrong window.
+
+        Args:
+            desktop: The desktop.
+            action: The action, which uses `{ask}`.
+            captured: The selected text and the user's clipboard.
+            quiet: Whether the result replaces the selection instead of being shown.
+        """
+        previous = desktop.foreground_window()
+        anchor = self._anchor()
+
+        def answered(ask: str) -> None:
+            """Give the focus back and run.
+
+            Args:
+                ask: The answer.
+            """
+            if desktop.activate_window(previous):
+                self._run_action(action.key, captured, anchor if quiet else None, ask)
+                return
+            log.warning("Could not give the focus back before running %s", action.key)
+            palette = self.open_palette(captured.text, clipboard=captured.clipboard)
+            palette.show_result(action.name, ActionError(FOCUS_LOST))
+
+        if self.palette is not None:
+            self.palette.close()  # a quiet run still going would paste into the box
+        if self.ask_box is not None:
+            self.ask_box.deleteLater()
+        self.ask_box = AskBox(action.name, answered)
+        self.ask_box.show_at(anchor)
 
     def _capture(self, capture: Callable[[Desktop], Capture]) -> Capture:
         """Copy the selection of the focused program.
@@ -398,7 +477,7 @@ class GrifoApp(QObject):
         return self.settings_window
 
     def close_windows(self) -> None:
-        """Close and delete the palette, the settings window and the tray icon.
+        """Close and delete the palette, the ask box, the settings window and the tray icon.
 
         Qt widgets must be destroyed while the `QApplication` still exists: left to the
         interpreter's exit, they are destroyed after it and Grifo crashes on the way out.
@@ -408,10 +487,14 @@ class GrifoApp(QObject):
         if self.palette is not None:
             self.palette.close()
             self.palette.deleteLater()
+        if self.ask_box is not None:
+            self.ask_box.close()
+            self.ask_box.deleteLater()
         if self.settings_window is not None:
             self.settings_window.close_quietly()  # quitting does not ask about edits
             self.settings_window.deleteLater()
         self.palette = None
+        self.ask_box = None
         self.settings_window = None
         if not self._closed:
             self._closed = True

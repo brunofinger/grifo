@@ -280,6 +280,7 @@ class CompatibleProvider:
         effort = options.effort if options and self._send_effort else None
         if effort and _NO_EFFORT.rejects(model):
             effort = None
+        log.info("Asking the compatible API, model %s", model)
         if self._client is not None:
             response = self._send(self._client, prompt, model, effort)
         else:

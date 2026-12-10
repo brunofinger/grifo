@@ -94,3 +94,39 @@ def test_selection_or_word_with_a_selection_keeps_the_clipboard():
 def test_a_clipboard_without_text_is_none():
     d = FakeDesktop(clipboard=None, copied="selected")
     assert capture_selection(d) == Capture("selected", None)
+
+
+def test_bug_clipboard_read_between_emptied_and_filled():
+    # A program empties the clipboard (it changes) and only then puts the text there.
+    d = FakeDesktop(clipboard="old", copied="new", copy_delay_ms=40, fill_delay_ms=60)
+    assert capture_selection(d) == Capture("new", "old")
+    assert d.clipboard == "old"
+
+
+def test_bug_shortcut_held_for_a_second_still_copies():
+    # With Ctrl+Shift still down, the simulated Ctrl+C would be Ctrl+Shift+C.
+    d = FakeDesktop(clipboard="old", copied="new", modifiers_ms=1000)
+    assert capture_selection(d).text == "new"
+
+
+@pytest.mark.parametrize(
+    ("desktop", "reason"),
+    [
+        ({"clipboard": "PRIVATE"}, "the clipboard did not change"),
+        ({"clipboard": "PRIVATE", "copied": ""}, "the clipboard has no text"),
+        (
+            {"clipboard": "PRIVATE", "copied": "PRIVATE", "modifiers_ms": 60_000},
+            "the shortcut keys were still held",
+        ),
+    ],
+)
+def test_the_log_says_why_nothing_was_captured_but_never_the_text(desktop, reason, caplog):
+    caplog.set_level("DEBUG")
+    assert capture_selection(FakeDesktop(**desktop)).text == ""
+    assert reason in caplog.text and "PRIVATE" not in caplog.text
+
+
+def test_a_capture_that_works_logs_nothing(caplog):
+    caplog.set_level("DEBUG")
+    capture_selection(FakeDesktop(clipboard="old", copied="new"))
+    assert caplog.text == ""

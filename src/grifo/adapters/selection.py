@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 from grifo.core.ports import Desktop
 
+log = logging.getLogger(__name__)
+
 STEP_MS = 20
 MODIFIERS_TIMEOUT_MS = 500
+# Longer when reading: people hold a shortcut for a second without noticing.
+CAPTURE_MODIFIERS_TIMEOUT_MS = 2000
 
 
 @dataclass(frozen=True)
@@ -37,7 +42,7 @@ def restore_clipboard(desktop: Desktop, old: str | None) -> None:
         desktop.set_clipboard(old)
 
 
-def wait_for_modifiers(desktop: Desktop, timeout_ms: int = MODIFIERS_TIMEOUT_MS) -> None:
+def wait_for_modifiers(desktop: Desktop, timeout_ms: int = MODIFIERS_TIMEOUT_MS) -> bool:
     """Wait until the user releases Ctrl/Alt/Shift/Win, or the timeout ends.
 
     Otherwise the simulated Ctrl+C would become, for example, Ctrl+Alt+C.
@@ -45,18 +50,26 @@ def wait_for_modifiers(desktop: Desktop, timeout_ms: int = MODIFIERS_TIMEOUT_MS)
     Args:
         desktop: The desktop.
         timeout_ms: Maximum wait.
+
+    Returns:
+        Whether they were released in time.
     """
     waited = 0
-    while desktop.modifiers_down() and waited < timeout_ms:
+    while desktop.modifiers_down():
+        if waited >= timeout_ms:
+            return False
         desktop.sleep(STEP_MS)
         waited += STEP_MS
+    return True
 
 
 def capture_selection(desktop: Desktop, timeout_ms: int = 400) -> Capture:
     """Copy the current selection and give the user's clipboard back.
 
     The clipboard is read before the simulated Ctrl+C, so `Capture.clipboard` is what
-    the user had copied, not the selection.
+    the user had copied, not the selection. A program empties the clipboard before
+    filling it, so the first change may come with no text yet: the wait goes on until there
+    is text. When nothing is captured, the log says why (never the text).
 
     Args:
         desktop: The desktop.
@@ -65,18 +78,27 @@ def capture_selection(desktop: Desktop, timeout_ms: int = 400) -> Capture:
     Returns:
         The selected text (`""` if nothing was copied in time) and the user's clipboard.
     """
-    wait_for_modifiers(desktop)
+    released = wait_for_modifiers(desktop, CAPTURE_MODIFIERS_TIMEOUT_MS)
     old = desktop.get_clipboard()
     seq = desktop.clipboard_sequence()
     desktop.send_copy()
     waited = 0
-    changed = desktop.clipboard_sequence() != seq
-    while not changed and waited < timeout_ms:
+    while True:
+        changed = desktop.clipboard_sequence() != seq
+        text = (desktop.get_clipboard() or "") if changed else ""
+        if text or waited >= timeout_ms:
+            break
         desktop.sleep(STEP_MS)
         waited += STEP_MS
-        changed = desktop.clipboard_sequence() != seq
-    text = (desktop.get_clipboard() or "") if changed else ""
     restore_clipboard(desktop, old)
+    if not text:
+        if not released:
+            reason = "the shortcut keys were still held"
+        elif changed:
+            reason = "the clipboard has no text"
+        else:
+            reason = "the clipboard did not change"
+        log.info("No text captured after %d ms: %s", waited, reason)
     return Capture(text, old)
 
 

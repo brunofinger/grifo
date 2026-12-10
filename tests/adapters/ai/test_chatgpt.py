@@ -622,3 +622,15 @@ def test_get_provider_compatible_passes_the_effort_setting(store):
     on = get_provider(Settings(ai_provider="compatible", compatible_effort=True), store)
     off = get_provider(Settings(ai_provider="compatible"), store)
     assert on._send_effort is True and off._send_effort is False
+
+
+def test_bug_the_log_names_the_model_but_never_the_text(store, caplog):
+    caplog.set_level("INFO")
+    api = FakeApi(ok(deltas("ANSWER")), ok(deltas("ANSWER")))
+    provider, _ = make(api, store)
+    provider.complete(Prompt("INSTRUCTIONS", "SELECTED"), CallOptions("gpt-fast", "low"))
+    assert "Asking ChatGPT, model gpt-fast" in caplog.text
+    provider.complete(Prompt("INSTRUCTIONS", "SELECTED"))
+    assert f"Asking ChatGPT, model {provider.model}" in caplog.text
+    for text in ("INSTRUCTIONS", "SELECTED", "ANSWER"):
+        assert text not in caplog.text

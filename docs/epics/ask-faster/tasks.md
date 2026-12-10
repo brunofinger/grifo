@@ -17,17 +17,14 @@ Merged into `master`:
 - [brunofinger/grifo#2](https://github.com/brunofinger/grifo/pull/2): T5, T6 and T7.
   PR 2 went in without T8, at the user's request.
 
-Committed on the branch `ask-faster-last-result` (from `master`), not pushed yet: T8.
+Waiting in two pull requests, to merge in this order (only when the user asks):
+1. `ask-faster-last-result` → `master`: T8.
+2. `ask-faster-ask-box` → `ask-faster-last-result`: T11, T12 and the fix for "No text
+   selected" showing when there was a selection. Once the first is merged, its base must be
+   `master`.
 
-What is still missing, in this order:
-1. **T8**: push and open a PR when the user asks.
-2. **T11 — the {ask} box for shortcut runs** (spec below). Until it lands, an action's
-   own shortcut runs `{ask}` actions with an empty answer; T11 should also stop that.
-   Because it touches `adapters/windows/`, run `scripts/test-windows.ps1`.
-3. **T12 — docs and the end-to-end check on Windows** (spec below). Update README and
-   CLAUDE.md (the current epic, what is done), then run the full check on Windows.
-4. Then mark the epic done: every task `[x]`, and CLAUDE.md no longer calls it the
-   current epic.
+**The epic is done**: every task is finished and the end-to-end check passed on Windows.
+There is no next task planned: ask the user what comes next.
 
 Optional cleanup, only if the user asks:
 - Delete the merged branches `ask-faster-speed` and `ask-faster-ask`, local and on GitHub.
@@ -328,7 +325,7 @@ Grifo asks you when the action runs."
   click. The dialog's first line says "AI" or "Local", and the row only shows the model
   tag (when set) and a shortcut problem.
 
-## T11 — Tiny {ask} box at the text cursor for shortcut runs (`ui/palette/ask_box.py, adapters/windows/win32.py, core/ports.py, app.py`)  ·  [ ]
+## T11 — Tiny {ask} box at the text cursor for shortcut runs (`ui/palette/ask_box.py, adapters/windows/win32.py, core/ports.py, app.py`)  ·  [x]
 Depends on: T7
 
 Add `AskBox` in `ui/palette/ask_box.py`: a small frameless, always-on-top window with one
@@ -357,8 +354,16 @@ shows "Click your text and try again" instead of pasting.
     is not called and the palette shows "Click your text and try again"
   - actions without `{ask}` run from their shortcut exactly as before (no box)
   - `scripts/test-windows.ps1` covers `foreground_window` / `activate_window` on Windows
+- Done: the box is placed with the busy bar's `place_above`, not `place_within`: that one
+  puts a window below the anchor, over the text. The box closes right after
+  `activate_window`, not before, because Windows only lets a program choose the next
+  focused window while it has the focus. If the focus cannot be given back, nothing runs,
+  with either Then.
+- Also: no text selected shows the usual message instead of the box; a Grifo shortcut
+  pressed while the box is open only brings it to the front; opening the box drops a quiet
+  run still going, which would paste into it.
 
-## T12 — Docs and end-to-end check on Windows (`README.md, CLAUDE.md`)  ·  [ ]
+## T12 — Docs and end-to-end check on Windows (`README.md, CLAUDE.md`)  ·  [x]
 Depends on: T8, T10, T11
 
 Update `README.md` (per-action Options, Ask AI, placeholders incl. the ask box, last
@@ -371,3 +376,18 @@ writing the outcome of each step in this task's notes.
   - `uv run pytest`, `uv run ruff check .` and `uv run ruff format --check .` pass
   - `scripts/test-windows.ps1` passes on Windows
   - every step of brief.md "How to test at the end" is recorded as passed
+- Docs done. Two steps of the brief were corrected to match the app: step 3 (Options opens by
+  clicking the row) and step 7 (Up then Enter, or Ctrl+Z).
+- Bug fixed on the way: step 3 looks for the model in `grifo.log`, but a normal run never
+  logged it. Both providers now log the model name, never the text
+  (test_bug_the_log_names_the_model_but_never_the_text and the compatible one).
+- End-to-end check on Windows (2026-12-10):
+  - Step 1, install the new build: passed (`test-windows.ps1` passes, Grifo started).
+  - Step 2, Fix text by shortcut: passed (user).
+  - Step 3, another model for Improve text: passed (user; the log shows `gpt-6-luna`).
+  - Step 4, Ask AI: passed (user).
+  - Step 5, `{clipboard}`: passed (user).
+  - Step 6, the `{ask}` box: passed (the user's check, on the T11 build).
+  - Step 7, Last result: passed (user; the log shows the restart).
+  - Seen once during the check: the palette said no text was selected when some was. Not
+    part of this epic's features; fixed separately in `adapters/selection.py`.

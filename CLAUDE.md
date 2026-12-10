@@ -5,18 +5,19 @@ action palette (AI through the ChatGPT plan or an OpenAI-compatible API + local 
 Copy/Replace. Packaged as an `.exe` with PyInstaller.
 
 ## Planning
-Current epic: `docs/epics/ask-faster/{brief,plan,tasks}.md` (speed and per-action model,
-Ask AI, `{clipboard}`/`{ask}` placeholders, last result). It builds on
-`docs/epics/first-version/` and `docs/epics/actions-and-shortcuts/` (both done).
-Follow the epic's `plan.md` (layers, module names, functions and messages) and mark the task
-`[x]` in its `tasks.md` when done.
-**Start a new session by reading the "Status" section of that `tasks.md`.** It says
-where the work stopped, what is next and how the user wants to work. Keep it up to date.
+No epic is in progress. Done: `docs/epics/first-version/`,
+`docs/epics/actions-and-shortcuts/` and `docs/epics/ask-faster/` (per-action model, Ask AI,
+`{clipboard}`/`{ask}` placeholders, last result), each with `{brief,plan,tasks}.md`.
+In an epic, follow its `plan.md` (layers, module names, functions and messages) and mark the
+task `[x]` in its `tasks.md` when done.
+**Start a new session by reading the "Status" section of
+`docs/epics/ask-faster/tasks.md`** (or of the newest epic). It says where the work stopped,
+what is next and how the user wants to work. Keep it up to date.
 
 ## Architecture (checked by `tests/test_architecture.py`)
 - `core/` pure rules · `adapters/` disk, AI and Windows · `services/` what the UI calls ·
-  `ui/` Qt windows (`palette/` = pop-up, `settings/` = control panel) · `app.py` wires
-  everything.
+  `ui/` Qt windows (`palette/` = pop-up and `{ask}` box, `settings/` = control panel) ·
+  `app.py` wires everything.
 - Dependencies point inward: `ui → services → core ← adapters`. The UI never imports
   adapters, httpx or ctypes; the core does not import Qt, httpx, ctypes or other layers.
 - Windows only in `adapters/windows/` (imported only on Windows), behind the `Desktop`

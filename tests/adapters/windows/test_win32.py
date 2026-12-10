@@ -49,6 +49,48 @@ def test_desktop_read_only_calls():
     assert caret is None or (len(caret) == 2 and all(isinstance(v, int) for v in caret))
 
 
+def test_foreground_window_and_activate_window():
+    from grifo.adapters.windows.win32 import Win32Desktop
+
+    d = Win32Desktop()
+    handle = d.foreground_window()
+    assert isinstance(handle, int) and handle >= 0
+    assert d.activate_window(0) is False
+    assert d.activate_window(0x7FFFFFF1) is False  # not a window
+
+
+def test_activate_window_checks_which_window_got_the_focus(monkeypatch):
+    # With Windows' answers faked, so the test never takes the focus from the user.
+    from grifo.adapters.windows import win32
+
+    class User32:
+        def __init__(self, focused, allowed):
+            self.focused, self.allowed, self.asked = focused, allowed, []
+
+        def IsWindow(self, handle):  # noqa: N802 (Win32 name)
+            return True
+
+        def GetForegroundWindow(self):  # noqa: N802 (Win32 name)
+            return self.focused
+
+        def SetForegroundWindow(self, handle):  # noqa: N802 (Win32 name)
+            self.asked.append(handle)
+            if self.allowed:
+                self.focused = handle
+            return True  # Windows may say yes and still only flash the taskbar
+
+    for focused, allowed, asked, result in (
+        (5, False, [], True),  # already there
+        (9, True, [5], True),
+        (9, False, [5], False),
+        (None, False, [5], False),
+    ):
+        fake = User32(focused, allowed)
+        monkeypatch.setattr(win32, "_user32", fake)
+        assert win32.Win32Desktop().activate_window(5) is result
+        assert fake.asked == asked
+
+
 def test_gui_thread_info_struct_has_the_windows_size():
     import ctypes
 
