@@ -1,7 +1,7 @@
 import logging
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 
 from grifo.core.catalog import all_actions
 from grifo.ui import theme
@@ -70,7 +70,7 @@ def test_without_favorites_says_the_palette_shows_everything(make):
     tab, _ = make()
     assert tab.no_favorites.isVisible() and tab.no_favorites.text() == NO_FAVORITES
     assert not any(item.favorite for item in tab.items.values())
-    assert not tab.items["ai_fix"].up.isVisible()
+    assert not tab.items["ai_fix"].grip.isVisible()
 
 
 def test_favorites_come_first_in_order_with_filled_gold_stars(make):
@@ -81,7 +81,7 @@ def test_favorites_come_first_in_order_with_filled_gold_stars(make):
     assert fav.favorite and not other.favorite
     assert fav.star.accessibleName() == REMOVE_FAVORITE
     assert other.star.accessibleName() == ADD_FAVORITE
-    assert fav.up.isVisible() and fav.down.isVisible() and not other.up.isVisible()
+    assert fav.grip.isVisible() and not other.grip.isVisible()
 
 
 def test_star_color_is_the_favorite_token(make):
@@ -114,20 +114,99 @@ def test_space_on_a_focused_star_toggles_it(make, qtbot):
     assert tab.focusWidget() is star  # the row is reused, so the focus stays on the star
 
 
-def test_arrows_reorder_favorites_and_save(make, qtbot):
+def drag(qtbot, tab, key, to_key, below=True):
+    """Press on a favorite, drag it past another row and release."""
+    item, target = tab.items[key], tab.items[to_key]
+    start = QPoint(item.width() // 2, item.height() // 2)
+    offset = target.height() // 2 + 2 if below else -(target.height() // 2 + 2)
+    end_in_body = target.geometry().center() + QPoint(0, offset)
+    qtbot.mousePress(item, Qt.MouseButton.LeftButton, pos=start)
+    for step in (0.25, 0.5, 0.75, 1.0):
+        here = item.mapFrom(tab.body, item.mapTo(tab.body, start) * (1 - step) + end_in_body * step)
+        qtbot.mouseMove(item, here)
+    qtbot.mouseRelease(item, Qt.MouseButton.LeftButton, pos=item.mapFrom(tab.body, end_in_body))
+
+
+def test_dragging_a_favorite_down_reorders_and_saves(make, qtbot):
     tab, saved = make(["ai_fix", "ai_summarize", "uppercase"])
-    qtbot.mouseClick(tab.items["uppercase"].up, Qt.MouseButton.LeftButton)
-    assert saved.favorites == ["ai_fix", "uppercase", "ai_summarize"]
-    qtbot.mouseClick(tab.items["ai_fix"].down, Qt.MouseButton.LeftButton)
+    drag(qtbot, tab, "ai_fix", "uppercase")
+    assert saved.favorites == ["ai_summarize", "uppercase", "ai_fix"]
+    assert order(tab)[:3] == ["ai_summarize", "uppercase", "ai_fix"]
+    assert saved.writes == [saved.favorites]  # saved once, on release
+    assert not tab.items["ai_fix"].property("dragging")
+
+
+def test_dragging_a_favorite_up_reorders_and_saves(make, qtbot):
+    tab, saved = make(["ai_fix", "ai_summarize", "uppercase"])
+    drag(qtbot, tab, "uppercase", "ai_fix", below=False)
     assert saved.favorites == ["uppercase", "ai_fix", "ai_summarize"]
-    assert order(tab)[:3] == ["uppercase", "ai_fix", "ai_summarize"]
 
 
-def test_first_up_and_last_down_are_disabled_and_do_nothing(make):
+def test_rows_move_while_dragging_and_save_only_on_release(make, qtbot):
+    tab, saved = make(["ai_fix", "ai_summarize"])
+    item, other = tab.items["ai_fix"], tab.items["ai_summarize"]
+    qtbot.mousePress(item, Qt.MouseButton.LeftButton, pos=QPoint(40, 5))
+    qtbot.mouseMove(item, QPoint(40, item.height() + other.height()))
+    assert order(tab)[:2] == ["ai_summarize", "ai_fix"] and item.property("dragging")
+    assert saved.writes == []
+    qtbot.mouseRelease(item, Qt.MouseButton.LeftButton)
+    assert saved.writes == [["ai_summarize", "ai_fix"]]
+
+
+def test_a_click_or_tiny_move_is_not_a_drag(make, qtbot):
+    tab, saved = make(["ai_fix", "ai_summarize"])
+    item = tab.items["ai_fix"]
+    qtbot.mousePress(item, Qt.MouseButton.LeftButton, pos=QPoint(40, 10))
+    qtbot.mouseMove(item, QPoint(40, 11))
+    qtbot.mouseRelease(item, Qt.MouseButton.LeftButton, pos=QPoint(40, 11))
+    assert saved.writes == [] and order(tab)[:2] == ["ai_fix", "ai_summarize"]
+
+
+def test_dropping_where_it_started_saves_nothing(make, qtbot):
+    tab, saved = make(["ai_fix", "ai_summarize"])
+    item = tab.items["ai_fix"]
+    qtbot.mousePress(item, Qt.MouseButton.LeftButton, pos=QPoint(40, 10))
+    qtbot.mouseMove(item, QPoint(40, -30))  # above the first row: still first
+    qtbot.mouseRelease(item, Qt.MouseButton.LeftButton)
+    assert saved.writes == []
+
+
+def test_only_favorites_drag_and_show_the_grip(make, qtbot):
+    tab, saved = make(["ai_fix"])
+    assert tab.items["ai_fix"].grip.isVisible() and not tab.items["uppercase"].grip.isVisible()
+    assert tab.items["ai_fix"].cursor().shape() == Qt.CursorShape.OpenHandCursor
+    item = tab.items["uppercase"]
+    qtbot.mousePress(item, Qt.MouseButton.LeftButton, pos=QPoint(40, 10))
+    qtbot.mouseMove(item, QPoint(40, -200))
+    qtbot.mouseRelease(item, Qt.MouseButton.LeftButton)
+    assert saved.writes == [] and order(tab)[0] == "ai_fix"
+
+
+def test_right_button_does_not_drag(make, qtbot):
+    tab, saved = make(["ai_fix", "ai_summarize"])
+    item = tab.items["ai_fix"]
+    qtbot.mousePress(item, Qt.MouseButton.RightButton, pos=QPoint(40, 10))
+    tab.drag_to(500)
+    tab.release()
+    assert saved.writes == []
+
+
+def test_alt_arrows_on_a_focused_star_move_the_favorite(make, qtbot):
+    tab, saved = make(["ai_fix", "ai_summarize", "uppercase"])
+    star = tab.items["uppercase"].star
+    star.setFocus()
+    qtbot.keyClick(star, Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier)
+    assert saved.favorites == ["ai_fix", "uppercase", "ai_summarize"]
+    assert tab.focusWidget() is star
+    qtbot.keyClick(star, Qt.Key.Key_Down, Qt.KeyboardModifier.AltModifier)
+    assert saved.favorites == ["ai_fix", "ai_summarize", "uppercase"]
+    qtbot.keyClick(star, Qt.Key.Key_Up)  # no Alt: not a move
+    qtbot.keyClick(tab.items["ai_improve"].star, Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier)
+    assert saved.favorites == ["ai_fix", "ai_summarize", "uppercase"]
+
+
+def test_moves_past_either_end_do_nothing(make):
     tab, saved = make(["ai_fix", "uppercase"])
-    first, last = tab.items["ai_fix"], tab.items["uppercase"]
-    assert not first.up.isEnabled() and first.down.isEnabled()
-    assert last.up.isEnabled() and not last.down.isEnabled()
     tab.move("ai_fix", -1)
     tab.move("uppercase", 1)
     assert saved.writes == [] and saved.favorites == ["ai_fix", "uppercase"]

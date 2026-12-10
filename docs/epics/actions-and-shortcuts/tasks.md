@@ -98,16 +98,22 @@ Pure reorganization: no new behavior.
 Decided with the user: stars save at once (like Ctrl+D in the palette, through
 `SettingsService.set_favorites`), so Save, Cancel and "Save your changes?" are only about
 the other settings, and the palette and Settings never overwrite each other's favorites.
-One list, not two: a "Favorites" section on top (palette order, with ↑/↓) and "All other
-actions" below.
+One list, not two: a "Favorites" section on top (palette order) and "All other actions"
+below. Favorites are reordered by press-and-drag (the first try with ↑/↓ buttons did not
+work for the user, who preferred dragging); Alt+Up/Down on a focused star is the keyboard
+way.
 - Acceptance (pytest-qt):
   - The tab lists every action of `all_actions(draft.languages, draft.custom_actions)` with
     its icon, name, description and the "AI" tag on AI actions.
   - Each row starts with a star button: a filled star in the `favorite` theme color (gold,
     readable in light and dark) for favorites, an empty muted star otherwise. Clicking it,
     or Space when it has focus, toggles the favorite and saves at once.
-  - Favorites are shown first, in palette order, each with ↑/↓ buttons that reorder and
-    save at once; the first ↑ and the last ↓ are disabled and do nothing.
+  - Favorites are shown first, in palette order, with a grip icon and an open-hand cursor.
+    Pressing on a favorite (not its star) and dragging moves it live under the mouse; the
+    new order is saved once, on release. A click, a move shorter than the drag distance or
+    a drop in the same place saves nothing; other actions and the right button do not drag.
+  - Alt+Up/Alt+Down on a favorite's focused star move it one place and save; past either
+    end nothing happens.
   - Adding the language "French" in General shows "Translate to French" in the tab without
     saving.
   - With no favorites, the section shows "No favorites: the palette shows every action".

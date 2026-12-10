@@ -242,12 +242,11 @@ QWidget[selected="true"] #favoriteStar {{ color: {t.on_accent}; }}
 #actionsList > QWidget > QWidget {{ background: {t.surface}; }}
 #sectionLabel {{ color: {t.muted}; font-size: 12px; padding: 8px 4px 2px 4px; }}
 #noFavorites {{ color: {t.muted}; padding: 6px 4px; }}
-#favoriteToggle, #moveUp, #moveDown {{
-    background: transparent; border: none; border-radius: 4px; padding: 2px; color: {t.text};
-}}
-#favoriteToggle:hover, #moveUp:hover, #moveDown:hover {{ background: {t.hover}; }}
-#favoriteToggle:focus, #moveUp:focus, #moveDown:focus {{ border: 1px solid {t.accent_text}; }}
-#moveUp:disabled, #moveDown:disabled {{ color: {t.border}; }}
+#favoriteToggle {{ background: transparent; border: none; border-radius: 4px; padding: 2px; }}
+#favoriteToggle:hover {{ background: {t.hover}; }}
+#favoriteToggle:focus {{ border: 1px solid {t.accent_text}; }}
+#actionItem {{ border-radius: 4px; }}
+#actionItem[dragging="true"] {{ background: {t.hover}; border: 1px solid {t.border}; }}
 #actionName, #blockLabel {{ font-weight: 600; }}
 #resultTitle, #welcomeTitle {{ font-weight: 600; font-size: 15px; }}
 #aiTag {{

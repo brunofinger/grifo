@@ -20,11 +20,8 @@ ICON_DIR = Path(__file__).parent / "assets" / "icons"
 DEFAULT_ICON = "sparkles"
 STAR = "star"
 STAR_FILLED = "star-filled"
-ARROW_UP = "arrow-up"
-ARROW_DOWN = "arrow-down"
-UI_ICONS = frozenset(
-    {STAR, STAR_FILLED, ARROW_UP, ARROW_DOWN}
-)  # drawn by the interface, not offered for actions
+GRIP = "grip-vertical"
+UI_ICONS = frozenset({STAR, STAR_FILLED, GRIP})  # drawn by the interface, not offered for actions
 ACTION_ICONS = {
     "ai_fix": "sparkles",
     "ai_translate_all": "world",
