@@ -256,7 +256,8 @@ QWidget[selected="true"] #favoriteStar {{ color: {t.on_accent}; }}
     padding: 0 5px; font-size: 11px;
 }}
 QWidget[selected="true"] QLabel {{ color: {t.on_accent}; }}
-QWidget[selected="true"] #aiTag {{ border-color: {t.on_accent}; }}
+QWidget[selected="true"] #actionDescription {{ color: {t.on_accent}; }}
+QWidget[selected="true"] #aiTag {{ color: {t.on_accent}; border-color: {t.on_accent}; }}
 #errorMessage, #hotkeyError, #saveError, #signInError, #modelsError {{ color: {t.danger}; }}
 
 QLineEdit, QPlainTextEdit, QComboBox {{

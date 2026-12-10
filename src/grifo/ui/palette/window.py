@@ -639,8 +639,7 @@ class PaletteWindow(QWidget):
         action = self._startable(key)
         if action is None:
             return
-        self.running_row = ActionRow(action)
-        self.running_row.set_selected(True)
+        self.running_row = ActionRow(action)  # not selected: there is no accent behind it
         self.running_row.description.setText("Thinking…" if action.kind == Kind.AI else "Running…")
         page = QWidget(self.stack)
         layout = QVBoxLayout(page)
