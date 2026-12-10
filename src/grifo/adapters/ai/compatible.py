@@ -6,17 +6,28 @@ Works with OpenAI with a key, OpenRouter, Ollama, LM Studio and others. No strea
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable
 from typing import Any
 
 import httpx
 
+from grifo.adapters.ai.effort import EffortMemory, is_effort_rejection
 from grifo.core.actions import ActionError
 from grifo.core.prompts import Prompt
 from grifo.core.request import CallOptions
 
+log = logging.getLogger(__name__)
+
 TIMEOUT_S = 30.0
 _CHAT_PATH = "/chat/completions"
+# Models that rejected a reasoning effort since Grifo started.
+_NO_EFFORT = EffortMemory()
+
+
+def reset_effort_memory() -> None:
+    """Forget which models rejected a reasoning effort (the next calls send it again)."""
+    _NO_EFFORT.clear()
 
 
 def endpoint(base_url: str) -> str:
@@ -32,18 +43,19 @@ def endpoint(base_url: str) -> str:
     return url if url.endswith(_CHAT_PATH) else url + _CHAT_PATH
 
 
-def build_body(model: str, prompt: Prompt) -> dict[str, Any]:
+def build_body(model: str, prompt: Prompt, effort: str | None = None) -> dict[str, Any]:
     """Build the JSON request body.
 
     Args:
         model: Model name.
         prompt: The request.
+        effort: Reasoning effort (`low`, `medium`, `high`); `None` sends none.
 
     Returns:
-        The body with the model, the system and user messages, `temperature` 0.2 and
-        `stream` false.
+        The body with the model, the system and user messages, `temperature` 0.2,
+        `stream` false and, with an effort, `reasoning_effort`.
     """
-    return {
+    body: dict[str, Any] = {
         "model": model,
         "messages": [
             {"role": "system", "content": prompt.instructions},
@@ -52,6 +64,35 @@ def build_body(model: str, prompt: Prompt) -> dict[str, Any]:
         "temperature": 0.2,
         "stream": False,
     }
+    if effort:
+        body["reasoning_effort"] = effort
+    return body
+
+
+def _rejects_effort(response: httpx.Response) -> bool:
+    """Tell whether a failed response means the model does not accept a reasoning effort.
+
+    Args:
+        response: The HTTP response.
+
+    Returns:
+        `True` for a 400 whose error names the reasoning parameter.
+    """
+    if response.status_code != 400:
+        return False
+    try:
+        data = json.loads(response.text)
+    except ValueError:
+        data = None
+    error = data.get("error") if isinstance(data, dict) else None
+    if isinstance(error, dict):
+        code = error.get("code") if isinstance(error.get("code"), str) else ""
+        message = error.get("message") if isinstance(error.get("message"), str) else ""
+        param = error.get("param") if isinstance(error.get("param"), str) else ""
+    else:
+        code, param = "", ""
+        message = error if isinstance(error, str) else response.text[:200]
+    return is_effort_rejection(response.status_code, code, message, param)
 
 
 def _error_detail(body: str) -> str:
@@ -124,6 +165,7 @@ class CompatibleProvider:
         model: str,
         api_key: Callable[[], str],
         client: httpx.Client | None = None,
+        send_effort: bool = False,
     ):
         """Create the provider.
 
@@ -133,11 +175,14 @@ class CompatibleProvider:
             api_key: Function returning the current key (read on every call; empty means
                 no `Authorization`, useful for Ollama).
             client: HTTP client to use; without it, each call creates and closes its own.
+            send_effort: Whether to send the reasoning effort (only some servers accept
+                it).
         """
         self.base_url = base_url.strip()
         self.model = model.strip()
         self._api_key = api_key
         self._client = client
+        self._send_effort = send_effort
 
     def check_ready(self) -> None:
         """Check that the URL and model are filled in.
@@ -160,12 +205,16 @@ class CompatibleProvider:
             headers["Authorization"] = f"Bearer {key}"
         return headers
 
-    def _post(self, client: httpx.Client, prompt: Prompt) -> httpx.Response:
+    def _post(
+        self, client: httpx.Client, prompt: Prompt, model: str, effort: str | None
+    ) -> httpx.Response:
         """Send the request, turning network failures into user messages.
 
         Args:
             client: HTTP client.
             prompt: The request.
+            model: Model name.
+            effort: Reasoning effort, or `None` to send none.
 
         Returns:
             The HTTP response, whatever its status.
@@ -177,7 +226,7 @@ class CompatibleProvider:
             return client.post(
                 endpoint(self.base_url),
                 headers=self._headers(),
-                json=build_body(self.model, prompt),
+                json=build_body(model, prompt, effort),
                 timeout=TIMEOUT_S,
             )
         except httpx.TimeoutException:
@@ -185,12 +234,40 @@ class CompatibleProvider:
         except httpx.TransportError as exc:
             raise ActionError(f"Could not connect to the AI: {exc}") from None
 
+    def _send(
+        self, client: httpx.Client, prompt: Prompt, model: str, effort: str | None
+    ) -> httpx.Response:
+        """Send the request; if the model rejects the effort, send it again without it.
+
+        Args:
+            client: HTTP client.
+            prompt: The request.
+            model: Model name.
+            effort: Reasoning effort, or `None` to send none.
+
+        Returns:
+            The HTTP response, whatever its status.
+
+        Raises:
+            ActionError: On timeout or connection failure.
+        """
+        response = self._post(client, prompt, model, effort)
+        if effort and _rejects_effort(response):
+            log.info("Model %s rejected the reasoning effort; retrying without it", model)
+            _NO_EFFORT.remember(model)
+            response = self._post(client, prompt, model, None)
+        return response
+
     def complete(self, prompt: Prompt, options: CallOptions | None = None) -> str:
         """Send the prompt and return the answer.
 
+        The reasoning effort is sent only when the provider was built with
+        `send_effort=True`, and never again to a model that rejected it.
+
         Args:
             prompt: The request.
-            options: Model and reasoning effort for this call (not applied yet).
+            options: Model and reasoning effort for this call; `None` uses the configured
+                model and sends no effort.
 
         Returns:
             The answered text, stripped.
@@ -199,11 +276,15 @@ class CompatibleProvider:
             ActionError: If not configured or on any failure of the call.
         """
         self.check_ready()
+        model = (options.model if options else None) or self.model
+        effort = options.effort if options and self._send_effort else None
+        if effort and _NO_EFFORT.rejects(model):
+            effort = None
         if self._client is not None:
-            response = self._post(self._client, prompt)
+            response = self._send(self._client, prompt, model, effort)
         else:
             with httpx.Client() as client:
-                response = self._post(client, prompt)
+                response = self._send(client, prompt, model, effort)
         return parse_response(response.status_code, response.text)
 
     def test_connection(self) -> str:

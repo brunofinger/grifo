@@ -489,3 +489,136 @@ def test_get_provider_chatgpt(store):
     assert isinstance(provider, ChatGPTProvider)
     assert provider.model == "gpt-x"
     provider.check_ready()  # tokens are in the vault and a model is chosen
+
+
+# --- model and reasoning effort (ask-faster T3) -----------------------------------------
+
+from grifo.core.request import CallOptions  # noqa: E402
+
+
+def effort_rejected(param="reasoning.effort", message="Unsupported parameter"):
+    error = {"error": {"code": "unsupported_parameter", "message": message, "param": param}}
+    return httpx.Response(400, json=error)
+
+
+def bodies(api):
+    return [json.loads(r.content) for r in api.calls(chatgpt.RESPONSES_URL)]
+
+
+def test_body_without_effort_has_no_reasoning():
+    assert "reasoning" not in build_body("m", PROMPT)
+    assert "reasoning" not in build_body("m", PROMPT, None)
+
+
+def test_body_with_effort():
+    assert build_body("m", PROMPT, "low")["reasoning"] == {"effort": "low"}
+
+
+def test_complete_uses_the_options_model_and_effort(store):
+    api = FakeApi(ok(deltas("ok")))
+    provider, _ = make(api, store)
+    assert provider.complete(PROMPT, CallOptions("gpt-fast", "low")) == "ok"
+    assert bodies(api) == [build_body("gpt-fast", PROMPT, "low")]
+
+
+def test_options_without_model_keep_the_chosen_model(store):
+    api = FakeApi(ok(deltas("ok")))
+    provider, _ = make(api, store)
+    provider.complete(PROMPT, CallOptions(None, "high"))
+    assert bodies(api) == [build_body("gpt-x", PROMPT, "high")]
+
+
+def test_no_options_send_no_effort(store):
+    api = FakeApi(ok(deltas("ok")))
+    provider, _ = make(api, store)
+    provider.complete(PROMPT)
+    assert bodies(api) == [build_body("gpt-x", PROMPT)]
+
+
+def test_bug_effort_rejected_retries_without_it(store):
+    api = FakeApi(effort_rejected(), ok(deltas("ok")), ok(deltas("again")))
+    provider, sleeps = make(api, store)
+    assert provider.complete(PROMPT, CallOptions(None, "low")) == "ok"
+    assert [("reasoning" in b) for b in bodies(api)] == [True, False]
+    assert sleeps == []
+    assert provider.complete(PROMPT, CallOptions(None, "low")) == "again"
+    assert [("reasoning" in b) for b in bodies(api)] == [True, False, False]
+
+
+def test_effort_memory_is_per_model(store):
+    api = FakeApi(effort_rejected(), ok(deltas("ok")), ok(deltas("ok")))
+    provider, _ = make(api, store)
+    provider.complete(PROMPT, CallOptions(None, "low"))
+    provider.complete(PROMPT, CallOptions("gpt-thinking", "low"))
+    assert bodies(api)[-1] == build_body("gpt-thinking", PROMPT, "low")
+
+
+def test_reset_effort_memory_sends_effort_again(store):
+    api = FakeApi(effort_rejected(), ok(deltas("ok")), ok(deltas("ok")))
+    provider, _ = make(api, store)
+    provider.complete(PROMPT, CallOptions(None, "low"))
+    chatgpt.reset_effort_memory()
+    provider.complete(PROMPT, CallOptions(None, "low"))
+    assert "reasoning" in bodies(api)[-1]
+
+
+def test_effort_rejection_found_in_the_message(store):
+    api = FakeApi(effort_rejected(param="", message="reasoning is not supported"), ok(deltas("ok")))
+    provider, _ = make(api, store)
+    assert provider.complete(PROMPT, CallOptions(None, "medium")) == "ok"
+
+
+def test_reasoning_error_without_effort_sent_is_not_retried(store):
+    api = FakeApi(effort_rejected())
+    provider, _ = make(api, store)
+    with pytest.raises(ActionError) as exc:
+        provider.complete(PROMPT)
+    assert str(exc.value) == "ChatGPT returned error 400: Unsupported parameter"
+    assert len(api.calls(chatgpt.RESPONSES_URL)) == 1
+
+
+def test_effort_rejected_twice_shows_the_error(store):
+    api = FakeApi(effort_rejected(), effort_rejected())
+    provider, _ = make(api, store)
+    with pytest.raises(ActionError, match="error 400"):
+        provider.complete(PROMPT, CallOptions(None, "low"))
+    assert len(api.calls(chatgpt.RESPONSES_URL)) == 2
+
+
+def test_other_400_is_not_retried(store):
+    error = {"error": {"code": "invalid_value", "message": "Bad model", "param": "model"}}
+    api = FakeApi(httpx.Response(400, json=error))
+    provider, _ = make(api, store)
+    with pytest.raises(ActionError) as exc:
+        provider.complete(PROMPT, CallOptions(None, "low"))
+    assert str(exc.value) == "ChatGPT returned error 400: Bad model"
+    assert len(api.calls(chatgpt.RESPONSES_URL)) == 1
+
+
+def test_unsupported_capability_for_reasoning_retries(store):
+    error = {
+        "error": {
+            "code": "subscription_sharing_unsupported_capability",
+            "message": "no",
+            "param": "reasoning",
+        }
+    }
+    api = FakeApi(httpx.Response(403, json=error), ok(deltas("ok")))
+    provider, _ = make(api, store)
+    assert provider.complete(PROMPT, CallOptions(None, "low")) == "ok"
+
+
+def test_effort_retry_logs_no_secrets(store, caplog):
+    caplog.set_level("DEBUG")
+    api = FakeApi(effort_rejected(), ok(deltas("ok")))
+    provider, _ = make(api, store)
+    provider.complete(Prompt("instr", "SECRET TEXT"), CallOptions(None, "low"))
+    assert "rejected the reasoning effort" in caplog.text
+    for secret in ("SECRET TEXT", "acc-1", "ref-1"):
+        assert secret not in caplog.text
+
+
+def test_get_provider_compatible_passes_the_effort_setting(store):
+    on = get_provider(Settings(ai_provider="compatible", compatible_effort=True), store)
+    off = get_provider(Settings(ai_provider="compatible"), store)
+    assert on._send_effort is True and off._send_effort is False

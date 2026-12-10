@@ -74,7 +74,7 @@ key: {"chatgpt" | "compatible": model}}`), with load cleaning and save.
   checks Speed without its own copy. An action whose entries are all invalid is dropped.
   Overrides for unknown keys are kept on load; T10 drops them on save.
 
-## T3 — Providers send the model and reasoning effort, with fallback (`adapters/ai/`)  ·  [ ]
+## T3 — Providers send the model and reasoning effort, with fallback (`adapters/ai/`)  ·  [x]
 Depends on: T1
 
 `ChatGPTProvider.complete(prompt, options)` and `CompatibleProvider.complete(prompt,
@@ -103,6 +103,13 @@ in this same task.
   - a 400 unrelated to reasoning is not retried and shows the same error as before
   - `reset_effort_memory()` makes the next call send effort again
   - no token, key or prompt text appears in log records during these tests
+
+- Done: the rejection check and the session memory live in the new `adapters/ai/effort.py`
+  (`is_effort_rejection`, `EffortMemory`, thread-safe for Translate to all languages), with
+  one memory per provider module so a model name shared by both never mixes them up.
+  `tests/conftest.py` clears both memories around every test. The test fakes already took
+  `options` since T1. `check_ready` still requires the provider's own model, even when an
+  action has an override.
 
 ## T4 — PaletteService builds call options; palette runs a Request (`services/palette_service.py, ui/palette/window.py, app.py`)  ·  [ ]
 Depends on: T2, T3
