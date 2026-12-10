@@ -63,7 +63,7 @@ tcache chunk detected` while the interpreter shut down.
   importing the UI. `SettingsService.settings` also copies the new lists, so the window's
   draft cannot change the saved settings behind Save.
 
-## T3 — Palette list with favorites (`core/textfilter.py`)  ·  [ ]
+## T3 — Palette list with favorites (`core/textfilter.py`)  ·  [x]
 - Acceptance:
   - `palette_actions(actions, [], "")` → all actions in order.
   - `palette_actions(actions, ["ai_translate:English", "ai_fix"], "")` → exactly those two,

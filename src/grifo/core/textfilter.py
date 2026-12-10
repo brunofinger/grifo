@@ -1,4 +1,4 @@
-"""Palette search: ignores case and accents."""
+"""Palette search (ignores case and accents) and the favorites shown before typing."""
 
 from __future__ import annotations
 
@@ -35,3 +35,23 @@ def filter_actions(actions: list[Action], query: str) -> list[Action]:
     if not q:
         return list(actions)
     return [a for a in actions if q in normalize(f"{a.name} {a.description}")]
+
+
+def palette_actions(actions: list[Action], favorites: list[str], query: str) -> list[Action]:
+    """Choose what the palette lists: the favorites, or the search results.
+
+    Args:
+        actions: Every action, in palette order.
+        favorites: Keys of the favorite actions, in the order the user chose.
+        query: Text typed in the search box.
+
+    Returns:
+        With a query, the matches among **all** actions (as `filter_actions`). With an
+        empty query, the favorites that still exist, in `favorites` order; or every action
+        when there are none.
+    """
+    if query.strip():
+        return filter_actions(actions, query)
+    by_key = {a.key: a for a in actions}
+    shown = [by_key[key] for key in favorites if key in by_key]
+    return shown or list(actions)
