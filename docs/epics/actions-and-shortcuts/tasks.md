@@ -27,7 +27,7 @@ tcache chunk detected` while the interpreter shut down.
   `test_bug_back_by_shortcut_then_closing_the_palette_does_not_crash`. 10 full runs in a row
   with exit 0.
 
-## T1 — Custom actions in the core (`core/actions.py`, `core/catalog.py`, `core/prompts.py`, `core/executor.py`)  ·  [ ]
+## T1 — Custom actions in the core (`core/actions.py`, `core/catalog.py`, `core/prompts.py`, `core/executor.py`)  ·  [x]
 - Acceptance:
   - `Action` has `icon` defaulting to `""`; every existing call still works unchanged.
   - `CustomAction("custom:ab12cd34", "Bullets", "As a list", "Turn the text below into a

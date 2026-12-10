@@ -25,12 +25,45 @@ class Action:
         name: Name shown in the list.
         description: Short text under the name; also used by the search.
         kind: Type of the action.
+        icon: Icon file name without `.svg`; empty means the interface picks one by key.
     """
 
     key: str
     name: str
     description: str
     kind: Kind
+    icon: str = ""
+
+
+CUSTOM_PREFIX = "custom:"
+DEFAULT_CUSTOM_ICON = "sparkles"
+
+
+@dataclass(frozen=True)
+class CustomAction:
+    """An AI action the user created in Settings.
+
+    Attributes:
+        id: Stable key, `custom:` followed by 8 hex digits; generated once, never reused.
+        name: Name shown in the list.
+        description: Short text under the name; may be empty.
+        instructions: The task sent to the AI, followed by the selected text.
+        icon: Icon file name without `.svg`.
+    """
+
+    id: str
+    name: str
+    description: str
+    instructions: str
+    icon: str = DEFAULT_CUSTOM_ICON
+
+    def to_action(self) -> Action:
+        """Turn it into a palette action.
+
+        Returns:
+            An AI action whose key is the custom action's `id`.
+        """
+        return Action(self.id, self.name, self.description, Kind.AI, self.icon)
 
 
 @dataclass(frozen=True)

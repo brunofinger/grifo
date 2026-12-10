@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
-from grifo.core.actions import TRANSLATE_PREFIX
+from grifo.core.actions import CUSTOM_PREFIX, TRANSLATE_PREFIX, CustomAction
 
 INSTRUCTIONS = (
     "You are a writing assistant. Reply only with the requested text, without explanations, "
@@ -45,15 +46,19 @@ class Prompt:
     user: str
 
 
-def _task_for(key: str) -> str | None:
+def _task_for(key: str, custom: Mapping[str, CustomAction]) -> str | None:
     """Find the task instruction of an action.
 
     Args:
         key: Action key.
+        custom: The user's custom actions, by key.
 
     Returns:
         The instruction, or `None` if the key is not a single-call AI action.
     """
+    if key.startswith(CUSTOM_PREFIX):
+        action = custom.get(key)
+        return action.instructions if action is not None else None
     if key.startswith(TRANSLATE_PREFIX):
         language = key.removeprefix(TRANSLATE_PREFIX).strip()
         if not language:
@@ -62,18 +67,22 @@ def _task_for(key: str) -> str | None:
     return _TASKS.get(key)
 
 
-def prompt_for(key: str, text: str) -> Prompt | None:
+def prompt_for(
+    key: str, text: str, custom: Mapping[str, CustomAction] | None = None
+) -> Prompt | None:
     """Build the prompt of an AI action.
 
     Args:
-        key: Action key (e.g. `ai_fix`, `ai_translate:English`).
+        key: Action key (e.g. `ai_fix`, `ai_translate:English`, `custom:ab12cd34`).
         text: Selected text, sent unchanged between triple quotes.
+        custom: The user's custom actions, by key; a custom action's instruction takes
+            the place of the built-in task.
 
     Returns:
         The prompt, or `None` for actions that are not a single AI call (the local ones,
-        `ai_translate_all` and unknown keys).
+        `ai_translate_all` and unknown keys, custom ones included).
     """
-    task = _task_for(key)
+    task = _task_for(key, custom or {})
     if task is None:
         return None
     return Prompt(instructions=INSTRUCTIONS, user=f'{task}\n"""\n{text}\n"""')

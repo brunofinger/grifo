@@ -54,3 +54,16 @@ def test_empty_language_returns_none():
 def test_text_is_kept_verbatim():
     text = '  line 1\n"quotes"\n'
     assert prompt_for("ai_fix", text).user.endswith(f'\n"""\n{text}\n"""')
+
+
+def test_custom_prompt_uses_its_instruction_and_the_shared_instructions():
+    from grifo.core.actions import CustomAction
+
+    c = CustomAction("custom:ab12cd34", "Bullets", "", "Turn the text below into a bulleted list")
+    p = prompt_for(c.id, "hi", {c.id: c})
+    assert p == Prompt(INSTRUCTIONS, 'Turn the text below into a bulleted list\n"""\nhi\n"""')
+
+
+def test_unknown_custom_key_has_no_prompt():
+    assert prompt_for("custom:missing", "hi", {}) is None
+    assert prompt_for("custom:x", "hi") is None
