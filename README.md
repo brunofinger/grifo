@@ -66,6 +66,12 @@ version), adds **Grifo** to the Start menu and starts it. Turn on Settings → *
 Windows** to start it at sign-in; reinstalling keeps that pointing at the installed `.exe`.
 Settings, the sign-in and the log (`%APPDATA%\Grifo\grifo.log`) are kept across installs.
 
+Start Grifo from the Start menu (or Explorer), not from a terminal inside a packaged app
+such as the Claude desktop app. Programs started from such a terminal get a private copy of
+`%APPDATA%`, under `%LOCALAPPDATA%\Packages\<app>\LocalCache\Roaming\Grifo`, so their settings
+and sign-in would not be the ones the normal Grifo uses. The install script starts Grifo
+through Explorer to avoid this.
+
 To remove it (add `-RemoveData` to also delete settings and the sign-in; sign out in
 Settings first to revoke the session):
 ```powershell
