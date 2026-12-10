@@ -294,6 +294,14 @@ QGroupBox::title {{ subcontrol-origin: margin; left: 4px; top: 2px; color: {t.te
 QGroupBox QWidget {{ font-weight: 400; }}
 QCheckBox {{ spacing: 8px; }}
 
+QTabWidget::pane {{ border: none; border-top: 1px solid {t.divider}; top: -1px; }}
+QTabBar::tab {{
+    background: transparent; color: {t.muted}; padding: 6px 14px; margin-right: 2px;
+    border: none; border-bottom: 2px solid transparent;
+}}
+QTabBar::tab:hover {{ color: {t.text}; }}
+QTabBar::tab:selected {{ color: {t.text}; border-bottom: 2px solid {t.accent_text}; }}
+
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; }}
 QScrollBar::handle:vertical {{
     background: {t.border}; border-radius: 3px; min-height: 24px; margin: 2px;

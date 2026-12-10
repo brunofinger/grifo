@@ -125,6 +125,7 @@ def sign_in(w, qtbot):
 
 def test_provider_switch_shows_one_section(make):
     w = make()
+    w.tabs.setCurrentWidget(w.ai_tab)
     assert w.provider.currentText() == "ChatGPT (uses your plan)"
     assert w.chatgpt_box.isVisible() and not w.compatible_box.isVisible()
     w.provider.setCurrentIndex(1)
@@ -143,6 +144,7 @@ def test_opens_on_the_saved_provider(make):
 
 def test_signed_out_shows_continue_with_chatgpt(make):
     w = make()
+    w.tabs.setCurrentWidget(w.ai_tab)
     assert w.account_pages.currentIndex() == 0
     assert w.continue_button.isVisible()
     assert w.continue_button.text() == "Continue with ChatGPT"
@@ -152,6 +154,7 @@ def test_signed_out_shows_continue_with_chatgpt(make):
 def test_sign_in_waits_and_cancel_interrupts(make, qtbot, auth):
     auth.wait_for_cancel = True
     w = make()
+    w.tabs.setCurrentWidget(w.ai_tab)
     qtbot.mouseClick(w.continue_button, Qt.MouseButton.LeftButton)
     assert w.waiting.isVisible() and w.waiting.text() == WAITING
     assert w.cancel_sign_in.isVisible() and not w.continue_button.isVisible()
@@ -169,6 +172,7 @@ def test_cancel_without_sign_in_is_harmless(make):
 
 def test_sign_in_ok_shows_account_and_models(make, qtbot):
     w = make()
+    w.tabs.setCurrentWidget(w.ai_tab)
     sign_in(w, qtbot)
     assert w.signed_in_label.text() == "Signed in as a@b.c"
     assert [w.model.itemText(i) for i in range(w.model.count())] == ["GPT-5", "GPT-5 mini"]
@@ -580,3 +584,22 @@ def test_default_question_offers_save_discard_and_cancel(qapp, store, path, auth
     assert seen["text"] == UNSAVED_TEXT
     assert {"Save", "Cancel"} <= set(seen["buttons"]) and len(seen["buttons"]) == 3
     w.deleteLater()
+
+
+def test_settings_are_split_in_general_ai_and_actions_tabs(make):
+    w = make()
+    assert [w.tabs.tabText(i) for i in range(w.tabs.count())] == ["General", "AI", "Actions"]
+    assert w.tabs.currentWidget() is w.general_tab
+    assert w.hotkey.isVisible() and not w.provider.isVisible()
+    assert w.save_button.isVisible() and w.cancel_button.isVisible()
+    w.tabs.setCurrentWidget(w.ai_tab)
+    assert w.provider.isVisible() and w.test_button.isVisible() and not w.hotkey.isVisible()
+    assert w.save_button.isVisible() and w.cancel_button.isVisible()
+
+
+def test_hotkey_problem_switches_to_the_general_tab(make):
+    w = make()
+    w.tabs.setCurrentWidget(w.ai_tab)
+    w.show_hotkey_problem("Another program already uses this shortcut")
+    assert w.tabs.currentWidget() is w.general_tab
+    assert w.hotkey_error.isVisible()

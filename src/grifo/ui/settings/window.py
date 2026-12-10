@@ -1,4 +1,4 @@
-"""Settings window: AI provider, ChatGPT account, compatible API, languages and shortcut."""
+"""Settings window: General, AI and Actions tabs, with Save and Cancel below them."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QStackedWidget,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -121,23 +122,24 @@ class SettingsWindow(QWidget):
         self.save_error = QLabel(objectName="saveError")
         self.save_error.hide()
         bottom = QHBoxLayout()
-        bottom.addWidget(self.test_button)
-        bottom.addWidget(self.test_status, 1)
+        bottom.addStretch(1)
         bottom.addWidget(self.save_button)
         bottom.addWidget(self.cancel_button)
 
-        provider_row = QFormLayout()
-        provider_row.addRow("AI provider", self.provider)
+        self.tabs = QTabWidget(objectName="settingsTabs")
+        self.general_tab = self._page(common)
+        self.ai_tab = self._build_ai_tab()
+        self.actions_tab = QWidget()
+        self.tabs.addTab(self.general_tab, "General")
+        self.tabs.addTab(self.ai_tab, "AI")
+        self.tabs.addTab(self.actions_tab, "Actions")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
-        layout.addLayout(provider_row)
-        layout.addWidget(self.chatgpt_box)
-        layout.addWidget(self.compatible_box)
-        layout.addWidget(common)
+        layout.addWidget(self.tabs, 1)
         layout.addWidget(self.save_error)
         layout.addLayout(bottom)
-        self.setMinimumWidth(520)
+        self.setMinimumWidth(560)
         if title_bar is not None:
             title_bar(int(self.winId()), theme.current().dark)
 
@@ -148,6 +150,42 @@ class SettingsWindow(QWidget):
             self._load_models()
 
     # --- building --------------------------------------------------------------------------
+
+    @staticmethod
+    def _page(*widgets: QWidget) -> QWidget:
+        """Stack widgets at the top of a tab page.
+
+        Args:
+            *widgets: The widgets, top to bottom.
+
+        Returns:
+            The page.
+        """
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(12)
+        for widget in widgets:
+            layout.addWidget(widget)
+        layout.addStretch(1)
+        return page
+
+    def _build_ai_tab(self) -> QWidget:
+        """Build the AI tab: provider, its section and the connection test.
+
+        Returns:
+            The tab page.
+        """
+        provider_row = QWidget()
+        form = QFormLayout(provider_row)
+        form.setContentsMargins(0, 0, 0, 0)
+        form.addRow("AI provider", self.provider)
+        test_row = QWidget()
+        row = QHBoxLayout(test_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.test_button)
+        row.addWidget(self.test_status, 1)
+        return self._page(provider_row, self.chatgpt_box, self.compatible_box, test_row)
 
     def _build_chatgpt(self) -> QGroupBox:
         """Build the ChatGPT account section (signed-out and signed-in pages).
@@ -253,7 +291,7 @@ class SettingsWindow(QWidget):
         Returns:
             The section.
         """
-        box = QGroupBox("General")
+        box = QGroupBox("Languages and shortcut")
         self.languages = QListWidget(objectName="languages")
         self.languages.setMaximumHeight(110)
         self.languages.addItems(self._languages)
@@ -347,6 +385,7 @@ class SettingsWindow(QWidget):
         self.hotkey_error.setText(message)
         self.hotkey_error.setWordWrap(True)
         self.hotkey_error.show()
+        self.tabs.setCurrentWidget(self.general_tab)
         self.hotkey.setFocus()
         self.hotkey.selectAll()
 

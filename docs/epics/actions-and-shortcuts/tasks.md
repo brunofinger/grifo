@@ -84,7 +84,7 @@ tcache chunk detected` while the interpreter shut down.
     `ValueError`.
   - `core/shortcuts.py` imports nothing from `adapters` (architecture test).
 
-## T5 — Settings in tabs (`ui/settings/window.py`)  ·  [ ]
+## T5 — Settings in tabs (`ui/settings/window.py`)  ·  [x]
 Pure reorganization: no new behavior.
 - Acceptance:
   - The window has a `QTabWidget` with tabs "General", "AI" and "Actions" (the last one empty
@@ -95,21 +95,29 @@ Pure reorganization: no new behavior.
   - Manual: screenshots of the three tabs, light and dark, approved by the user.
 
 ## T6 — Actions tab: list and favorites (`ui/settings/actions_tab.py`, `services/settings_service.py`)  ·  [ ]
+Decided with the user: stars save at once (like Ctrl+D in the palette, through
+`SettingsService.set_favorites`), so Save, Cancel and "Save your changes?" are only about
+the other settings, and the palette and Settings never overwrite each other's favorites.
+One list, not two: a "Favorites" section on top (palette order, with ↑/↓) and "All other
+actions" below.
 - Acceptance (pytest-qt):
   - The tab lists every action of `all_actions(draft.languages, draft.custom_actions)` with
-    its icon, name and the "AI" tag on AI actions.
+    its icon, name, description and the "AI" tag on AI actions.
+  - Each row starts with a star button: a filled star in the `favorite` theme color (gold,
+    readable in light and dark) for favorites, an empty muted star otherwise. Clicking it,
+    or Space when it has focus, toggles the favorite and saves at once.
+  - Favorites are shown first, in palette order, each with ↑/↓ buttons that reorder and
+    save at once; the first ↑ and the last ↓ do nothing.
   - Adding the language "French" in General shows "Translate to French" in the tab without
     saving.
-  - Clicking a star toggles it; the "Favorites order" list shows the starred actions; Up/Down
-    reorder it; `draft().favorites` follows that order.
-  - With no favorites, the order list is hidden and the text "No favorites: the palette
-    shows every action" is shown.
+  - With no favorites, the section shows "No favorites: the palette shows every action".
+  - The tab reloads the favorites when the window is activated (Ctrl+D in the palette may
+    have changed them); a failed write is logged and the tab shows what is saved.
+  - Star changes do not count as unsaved changes.
   - `SettingsService.save` prunes favorites whose key is not in the actions of the saved
-    settings (e.g. a removed language) and keeps the rest in order.
-  - Ctrl+D in the palette saves favorites while Settings may be open (T9a): the tab reloads
-    the favorites when the window is shown, and Save must not overwrite a change made in
-    the palette after that with the window's older copy (today
-    `test_save_from_the_window_keeps_favorites_set_in_the_palette` guards this).
+    settings (e.g. a removed language), keeps the rest in order and still keeps favorites
+    set in the palette after the window opened.
+  - The palette's ★ uses the same `favorite` color.
 
 ## T7 — Custom action editor (`ui/settings/action_dialog.py`, `ui/icon.py`, `services/settings_service.py`)  ·  [ ]
 - Acceptance (pytest-qt):
