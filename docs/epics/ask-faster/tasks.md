@@ -136,7 +136,7 @@ Depends on: T2, T3
   the clipboard, the `{ask}` answer and the typed text. `clipboard_now()` logs only the
   error type when the clipboard cannot be read.
 
-## T5 — Capture keeps the user's clipboard for {clipboard} (`adapters/selection.py, app.py`)  ·  [ ]
+## T5 — Capture keeps the user's clipboard for {clipboard} (`adapters/selection.py, app.py`)  ·  [x]
 Depends on: T4
 
 In `adapters/selection.py` add frozen `Capture(text, clipboard)`; `capture_selection` and
@@ -156,6 +156,10 @@ every `Request`.
   - a clipboard with no text (`None`) gives `Capture(text, None)` and the action shows
     `CLIPBOARD_EMPTY` without calling the provider
   - the clipboard text never appears in log records
+- Done: `PaletteWindow` takes `clipboard=` and puts it into every `Request`;
+  `GrifoApp.open_palette` passes it from the capture (both shortcuts) or, from the tray,
+  from `PaletteService.clipboard_now()`. A failed capture gives `Capture("")`, so
+  `{clipboard}` actions then say "Copy something first".
 
 ## T6 — Ask AI row and Ctrl+Enter in the palette (`ui/palette/window.py`)  ·  [ ]
 Depends on: T5

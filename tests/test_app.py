@@ -710,3 +710,79 @@ def test_qt_app_applies_the_theme_once(qapp):
     app._qt_app()
     assert len(qapp.findChildren(Theme)) == 1
     assert qapp.styleSheet()
+
+
+# --- {clipboard} placeholder ---------------------------------------------------------
+
+REPLY = "custom:0000c11b"
+
+
+class RecordingProvider:
+    """Answers "ok" and keeps every prompt it was sent."""
+
+    def __init__(self):
+        self.prompts = []
+
+    def check_ready(self):
+        pass
+
+    def complete(self, prompt, options=None):
+        self.prompts.append(prompt)
+        return "ok"
+
+
+def _with_reply_action(tmp_path):
+    from grifo.core.actions import CustomAction
+
+    config.save(
+        Settings(
+            custom_actions=[CustomAction(REPLY, "Reply", "", "Reply covering: {clipboard}", "")],
+            action_hotkeys={REPLY: ActionHotkey("ctrl+shift+r", THEN_SHOW)},
+        ),
+        tmp_path / "settings.json",
+    )
+
+
+def _recording(grifo):
+    provider = RecordingProvider()
+    grifo.palette_service._factory = lambda settings, store: provider
+    return provider
+
+
+def test_bug_clipboard_placeholder_is_not_the_selection(make, tmp_path, qtbot, caplog):
+    caplog.set_level(logging.DEBUG)
+    _with_reply_action(tmp_path)
+    desktop = FakeDesktop(clipboard="notes", copied="selected")
+    grifo = make(desktop=desktop)
+    provider = _recording(grifo)
+    grifo.on_hotkey(f"action:{REPLY}")
+    qtbot.waitUntil(lambda: bool(provider.prompts))
+    sent = str(provider.prompts[0])
+    assert "Reply covering: notes" in sent and "Reply covering: selected" not in sent
+    assert desktop.clipboard == "notes"
+    qtbot.waitUntil(lambda: grifo.palette.result_view is not None)
+    assert "notes" not in caplog.text  # the clipboard never reaches the log
+
+
+def test_an_empty_clipboard_stops_a_clipboard_action_before_the_ai(make, tmp_path, qtbot):
+    from grifo.core.actions import CLIPBOARD_EMPTY
+
+    _with_reply_action(tmp_path)
+    grifo = make(desktop=FakeDesktop(clipboard=None, copied="selected"))
+    provider = _recording(grifo)
+    grifo.on_hotkey(f"action:{REPLY}")
+    qtbot.waitUntil(lambda: grifo.palette.result_view is not None)
+    assert grifo.palette.result_view.message.text() == CLIPBOARD_EMPTY
+    assert provider.prompts == []
+
+
+def test_the_palette_shortcut_passes_the_clipboard_too(make, qtbot):
+    grifo = make(desktop=FakeDesktop(clipboard="notes", copied="selected"))
+    grifo.on_hotkey()
+    assert grifo.palette._request(grifo.palette._actions[0]).clipboard == "notes"
+
+
+def test_tray_open_uses_the_clipboard_for_the_placeholder(make):
+    grifo = make(desktop=FakeDesktop(clipboard="from clipboard"))
+    grifo.open_palette_from_tray()
+    assert grifo.palette._request(grifo.palette._actions[0]).clipboard == "from clipboard"

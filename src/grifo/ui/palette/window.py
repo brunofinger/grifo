@@ -202,6 +202,7 @@ class PaletteWindow(QWidget):
         backdrop: Backdrop | None = None,
         favorites: list[str] | None = None,
         toggle_favorite: Callable[[str], list[str]] | None = None,
+        clipboard: str | None = None,
     ):
         """Create the palette.
 
@@ -221,6 +222,8 @@ class PaletteWindow(QWidget):
                 empty; `None` or empty lists every action.
             toggle_favorite: Stars or unstars an action (Ctrl+D) and returns the new
                 favorites; `None` turns Ctrl+D off.
+            clipboard: The user's clipboard text for `{clipboard}` (read before the
+                selection was copied), or `None` if it held no text.
         """
         super().__init__(
             None,
@@ -234,6 +237,7 @@ class PaletteWindow(QWidget):
         self.resize(WIDTH, HEIGHT)
         self._actions = actions
         self._text = text
+        self._clipboard = clipboard
         self._run = run
         self._copy = copy
         self._replace = replace
@@ -515,7 +519,7 @@ class PaletteWindow(QWidget):
         Returns:
             The request.
         """
-        return Request(action.key, self._text)
+        return Request(action.key, self._text, clipboard=self._clipboard)
 
     def _startable(self, key: str) -> Action | None:
         """Find an action to run now, or show why it cannot run.
