@@ -246,6 +246,14 @@ QWidget[selected="true"] #favoriteStar {{ color: {t.on_accent}; }}
 #favoriteToggle:hover {{ background: {t.hover}; }}
 #favoriteToggle:focus {{ border: 1px solid {t.accent_text}; }}
 #actionItem {{ border-radius: 4px; }}
+QPushButton#shortcutChip {{
+    background: {t.bg}; border: 1px solid {t.border}; border-radius: 4px;
+    padding: 2px 8px; font-size: 12px; color: {t.text};
+}}
+QPushButton#shortcutChip[empty="true"] {{
+    background: transparent; border: 1px dashed {t.divider}; color: {t.muted};
+}}
+QPushButton#shortcutChip:hover {{ background: {t.hover}; }}
 #actionItem[dragging="true"] {{ background: {t.hover}; border: 1px solid {t.border}; }}
 #actionName, #blockLabel {{ font-weight: 600; }}
 #resultTitle, #welcomeTitle {{ font-weight: 600; font-size: 15px; }}

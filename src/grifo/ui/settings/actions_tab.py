@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from grifo.core.actions import CUSTOM_PREFIX, Action, ActionError, CustomAction, Kind
+from grifo.core.shortcuts import THEN_REPLACE, ActionHotkey
 from grifo.ui import theme
 from grifo.ui.icon import (
     GRIP,
@@ -37,6 +38,8 @@ from grifo.ui.icon import (
     icon_pixmap,
 )
 from grifo.ui.settings.action_dialog import ActionFields, ask_for_action
+from grifo.ui.settings.shortcut_dialog import HELP as SHORTCUT_HELP
+from grifo.ui.settings.shortcut_dialog import ask_for_shortcut
 
 log = logging.getLogger(__name__)
 
@@ -49,9 +52,44 @@ ADD_FAVORITE = "Add to favorites"
 REMOVE_FAVORITE = "Remove from favorites"
 DRAG_HINT = "Drag to reorder"
 DELETE_QUESTION = "Delete “{name}”?"
+NO_SHORTCUT = "Set shortcut"
+SHORTCUT_TIP = "Global shortcut that runs this action from any program"
+SHORTCUT_WIDTH = 170
+REPLACE_SUFFIX = " · Replace"
 
 AskFields = Callable[[CustomAction | None, QWidget], ActionFields | None]
+AskShortcut = Callable[
+    [str, ActionHotkey | None, Callable[[str], bool], QWidget], ActionHotkey | None
+]
 ConfirmDelete = Callable[[str, QWidget], bool]
+
+
+def _nothing() -> None:
+    """Do nothing (the default reaction to a shortcut change)."""
+
+
+class ShortcutRules(Protocol):
+    """Checks and writes shortcut texts (the settings service)."""
+
+    def valid_hotkey(self, text: str) -> bool:
+        """Tell whether Grifo can register a shortcut text.
+
+        Args:
+            text: E.g. `ctrl+shift+k`.
+
+        Returns:
+            Whether it is valid.
+        """
+
+    def display_hotkey(self, text: str) -> str:
+        """Write a shortcut the way Windows shows it.
+
+        Args:
+            text: E.g. `shift+ctrl+k`.
+
+        Returns:
+            E.g. `Ctrl+Shift+K`.
+        """
 
 
 class CustomActionStore(Protocol):
@@ -119,6 +157,8 @@ class ActionItem(QWidget):
         action: The action shown (a changed action gets a new row).
         edit_button: Opens the editor, on custom actions only (else `None`).
         delete_button: Deletes the action, on custom actions only (else `None`).
+        shortcut_button: Shows the action's global shortcut and opens its dialog.
+        problem: Says, under the row, why its shortcut cannot be saved.
     """
 
     def __init__(self, action: Action, tab: ActionsTab, editable: bool = False):
@@ -164,9 +204,22 @@ class ActionItem(QWidget):
         policy = self.grip.sizePolicy()
         policy.setRetainSizeWhenHidden(True)  # rows keep their columns lined up
         self.grip.setSizePolicy(policy)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(6, 4, 6, 4)
+        self.shortcut_button = QPushButton(objectName="shortcutChip")
+        self.shortcut_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.shortcut_button.setFixedWidth(SHORTCUT_WIDTH)
+        self.shortcut_button.clicked.connect(self._edit_shortcut)
+        self.shortcut_button.setVisible(tab.shortcuts_enabled)
+        self.problem = QLabel(objectName="hotkeyError")
+        self.problem.setWordWrap(True)
+        self.problem.setContentsMargins(STAR_SIZE + ICON_SIZE + 26, 0, 0, 0)
+        self.problem.hide()
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(6, 4, 6, 4)
+        outer.setSpacing(2)
+        layout = QHBoxLayout()
         layout.setSpacing(10)
+        outer.addLayout(layout)
+        outer.addWidget(self.problem)
         layout.addWidget(self.star, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(texts, 1)
@@ -181,8 +234,29 @@ class ActionItem(QWidget):
         if action.kind == Kind.AI:
             self.tag = QLabel("AI", objectName="aiTag")
             layout.addWidget(self.tag, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(self.shortcut_button, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self.grip, 0, Qt.AlignmentFlag.AlignVCenter)
         self.set_favorite(False)
+        self.set_shortcut("", None)
+
+    def set_shortcut(self, shown: str, problem: str | None) -> None:
+        """Show the action's shortcut on its chip and, under the row, its problem.
+
+        Args:
+            shown: The display text (e.g. "Ctrl+Shift+K · Replace"), or "" for none.
+            problem: Why the shortcut cannot be saved, or `None`.
+        """
+        self.shortcut_button.setText(shown or NO_SHORTCUT)
+        self.shortcut_button.setProperty("empty", not shown)
+        self.shortcut_button.setToolTip(SHORTCUT_TIP)
+        self.shortcut_button.style().unpolish(self.shortcut_button)
+        self.shortcut_button.style().polish(self.shortcut_button)
+        self.problem.setText(problem or "")
+        self.problem.setVisible(bool(problem))
+
+    def _edit_shortcut(self) -> None:
+        """Open the shortcut dialog for this action."""
+        self._tab.edit_shortcut(self.key)
 
     @staticmethod
     def _link(text: str, slot: Callable[[], None]) -> QPushButton:
@@ -317,6 +391,8 @@ class ActionsTab(QWidget):
     Attributes:
         body: The widget inside the scroll area that holds the rows.
         items: The row of each action shown, by key.
+        shortcuts_enabled: Whether rows show a shortcut chip.
+        help: Explains global shortcuts (shown when rows have shortcuts).
         new_button: Creates a custom action.
         error: Says why a custom action could not be saved.
         favorites_title: The "Favorites" heading.
@@ -333,6 +409,10 @@ class ActionsTab(QWidget):
         custom: CustomActionStore | None = None,
         ask_fields: AskFields | None = None,
         confirm_delete: ConfirmDelete | None = None,
+        shortcuts: ShortcutRules | None = None,
+        hotkeys: dict[str, ActionHotkey] | None = None,
+        on_hotkeys_changed: Callable[[], None] | None = None,
+        ask_shortcut: AskShortcut | None = None,
     ):
         """Create the tab and show the current actions.
 
@@ -347,6 +427,11 @@ class ActionsTab(QWidget):
             ask_fields: Shows the custom action dialog; defaults to the real one (tests
                 inject the answer).
             confirm_delete: Asks "Delete “<name>”?"; defaults to a message box.
+            shortcuts: Checks and writes shortcuts; without it rows have no shortcut.
+            hotkeys: The action shortcuts to start from (they are part of the window's
+                draft, saved with its Save button).
+            on_hotkeys_changed: Called after a shortcut is set or removed.
+            ask_shortcut: Shows the shortcut dialog; defaults to the real one.
         """
         super().__init__(parent)
         self._actions = actions
@@ -355,6 +440,12 @@ class ActionsTab(QWidget):
         self._custom = custom
         self._ask_fields = ask_fields or ask_for_action
         self._confirm_delete = confirm_delete or self._confirm_with_dialog
+        self._shortcuts = shortcuts
+        self.shortcuts_enabled = shortcuts is not None
+        self._hotkeys = dict(hotkeys or {})
+        self._problems: dict[str, str] = {}
+        self._on_hotkeys_changed = on_hotkeys_changed or _nothing
+        self._ask_shortcut = ask_shortcut or ask_for_shortcut
         self._favorites: list[str] = []
         self.items: dict[str, ActionItem] = {}
         self._pressed: str | None = None
@@ -377,13 +468,16 @@ class ActionsTab(QWidget):
         self.error = QLabel(objectName="saveError")
         self.error.setWordWrap(True)
         self.error.hide()
+        self.help = QLabel(SHORTCUT_HELP, objectName="apiHelp")
+        self.help.setWordWrap(True)
+        self.help.setVisible(self.shortcuts_enabled)
         top = QHBoxLayout()
-        top.addWidget(self.error)
-        top.addStretch(1)
+        top.addWidget(self.help, 1)
         top.addWidget(self.new_button)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.addLayout(top)
+        layout.addWidget(self.error)
         layout.addWidget(scroll)
         self.refresh()
 
@@ -427,6 +521,56 @@ class ActionsTab(QWidget):
             return
         favorites[at], favorites[to] = favorites[to], favorites[at]
         self._store(favorites)
+
+    def hotkeys(self) -> dict[str, ActionHotkey]:
+        """Return the action shortcuts as set in the tab (not saved yet).
+
+        Returns:
+            Action key → shortcut, for the actions currently listed.
+        """
+        return {key: value for key, value in self._hotkeys.items() if key in self.items}
+
+    def edit_shortcut(self, key: str) -> None:
+        """Open the shortcut dialog for an action and keep the answer in the draft.
+
+        Args:
+            key: The action key.
+        """
+        assert self._shortcuts is not None
+        name = self.items[key].action.name
+        answer = self._ask_shortcut(
+            name, self._hotkeys.get(key), self._shortcuts.valid_hotkey, self.window()
+        )
+        if answer is None:
+            return
+        if answer.hotkey:
+            self._hotkeys[key] = answer
+        else:
+            self._hotkeys.pop(key, None)
+        self._show_shortcuts()
+        self._on_hotkeys_changed()
+
+    def show_problems(self, problems: dict[str, str]) -> None:
+        """Show shortcut problems under their rows.
+
+        Args:
+            problems: Action key → message, e.g. "Already used by Fix text".
+        """
+        self._problems = dict(problems)
+        self._show_shortcuts()
+
+    def _show_shortcuts(self) -> None:
+        """Write every row's shortcut chip and problem."""
+        if self._shortcuts is None:
+            return
+        for key, item in self.items.items():
+            value = self._hotkeys.get(key)
+            shown = ""
+            if value is not None:
+                shown = self._shortcuts.display_hotkey(value.hotkey)
+                if value.then == THEN_REPLACE:
+                    shown += REPLACE_SUFFIX
+            item.set_shortcut(shown, self._problems.get(key))
 
     def new_action(self) -> None:
         """Ask for a new custom action and save it."""
@@ -617,6 +761,7 @@ class ActionsTab(QWidget):
             self.items[key].set_favorite(False)
             self._add_row(self.items[key])
         self._rows.addStretch(1)
+        self._show_shortcuts()
 
     def _add_row(self, item: ActionItem) -> None:
         """Put a row at the end of the list and show it.

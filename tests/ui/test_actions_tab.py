@@ -419,3 +419,89 @@ def test_default_delete_question_is_a_message_box(qtbot):
     assert ActionsTab._confirm_with_dialog("Delete “Bullets”?", None) is True
     answer("Cancel")
     assert ActionsTab._confirm_with_dialog("Delete “Bullets”?", None) is False
+
+
+# --- action shortcuts --------------------------------------------------------------------
+
+from grifo.core.shortcuts import ActionHotkey  # noqa: E402
+from grifo.ui.settings.actions_tab import NO_SHORTCUT  # noqa: E402
+
+
+class Rules:
+    @staticmethod
+    def valid_hotkey(text):
+        return SettingsService.valid_hotkey(text)
+
+    @staticmethod
+    def display_hotkey(text):
+        return SettingsService.display_hotkey(text)
+
+
+@pytest.fixture
+def shortcuts(qtbot):
+    answers, changes = [], []
+
+    def ask(name, current, valid, parent):
+        answers.append((name, current))
+        return answers_queue.pop(0)
+
+    answers_queue = []
+    tab = ActionsTab(
+        lambda: all_actions(["English"], []),
+        lambda: [],
+        lambda favorites: None,
+        shortcuts=Rules(),
+        hotkeys={"ai_fix": ActionHotkey("shift+ctrl+k"), "gone": ActionHotkey("alt+g")},
+        on_hotkeys_changed=lambda: changes.append(1),
+        ask_shortcut=ask,
+    )
+    qtbot.addWidget(tab)
+    tab.show()
+    return tab, answers, answers_queue, changes
+
+
+def test_rows_show_their_shortcut_chip(shortcuts):
+    tab, *_ = shortcuts
+    assert tab.items["ai_fix"].shortcut_button.text() == "Ctrl+Shift+K"
+    assert tab.items["uppercase"].shortcut_button.text() == NO_SHORTCUT
+    assert tab.items["uppercase"].shortcut_button.property("empty") is True
+    assert tab.help.isVisible()
+    assert tab.hotkeys() == {"ai_fix": ActionHotkey("shift+ctrl+k")}  # "gone" is not listed
+
+
+def test_setting_a_shortcut_keeps_it_in_the_draft_and_tells_the_window(shortcuts, qtbot):
+    tab, answers, queue, changes = shortcuts
+    queue.append(ActionHotkey("alt+u", "replace"))
+    qtbot.mouseClick(tab.items["uppercase"].shortcut_button, Qt.MouseButton.LeftButton)
+    assert answers == [("Uppercase", None)]
+    assert tab.hotkeys()["uppercase"] == ActionHotkey("alt+u", "replace")
+    assert tab.items["uppercase"].shortcut_button.text() == "Alt+U · Replace"
+    assert changes == [1]
+
+
+def test_removing_and_cancelling(shortcuts):
+    tab, answers, queue, changes = shortcuts
+    queue.append(None)  # cancel
+    tab.edit_shortcut("ai_fix")
+    assert answers == [("Fix text", ActionHotkey("shift+ctrl+k"))] and changes == []
+    queue.append(ActionHotkey(""))  # removed
+    tab.edit_shortcut("ai_fix")
+    assert "ai_fix" not in tab.hotkeys() and changes == [1]
+    assert tab.items["ai_fix"].shortcut_button.text() == NO_SHORTCUT
+
+
+def test_problems_show_under_their_rows(shortcuts):
+    tab, *_ = shortcuts
+    tab.show_problems({"ai_fix": "Already used by the palette"})
+    assert tab.items["ai_fix"].problem.isVisible()
+    assert tab.items["ai_fix"].problem.text() == "Already used by the palette"
+    assert not tab.items["uppercase"].problem.isVisible()
+    tab.show_problems({})
+    assert not tab.items["ai_fix"].problem.isVisible()
+
+
+def test_without_rules_rows_have_no_shortcut(make):
+    tab, _ = make()
+    assert not tab.items["ai_fix"].shortcut_button.isVisible() and not tab.help.isVisible()
+    tab.show_problems({"ai_fix": "x"})  # nothing to show it on
+    assert not tab.items["ai_fix"].problem.isVisible()

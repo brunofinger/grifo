@@ -416,3 +416,75 @@ def test_save_keeps_favorites_of_custom_actions(make, path):
     svc.set_favorites([action.id])
     svc.save(svc.settings, None)
     assert config.load(path).favorites == [action.id]
+
+
+# --- action shortcuts --------------------------------------------------------------------
+
+
+def test_hotkey_problems_are_empty_for_good_shortcuts(make):
+    svc = make()
+    draft = Settings(action_hotkeys={"ai_fix": ActionHotkey("ctrl+shift+k")})
+    assert svc.hotkey_problems(draft) == {}
+
+
+def test_hotkey_problems_report_invalid_shortcuts(make):
+    svc = make()
+    draft = Settings(hotkey="ctrl+", action_hotkeys={"ai_fix": ActionHotkey("nonsense")})
+    assert svc.hotkey_problems(draft) == {
+        "palette": "Invalid shortcut",
+        "action:ai_fix": "Invalid shortcut",
+    }
+
+
+def test_hotkey_problems_name_the_other_action_or_the_palette(make):
+    svc = make()
+    draft = Settings(
+        hotkey="ctrl+alt+space",
+        action_hotkeys={
+            "ai_fix": ActionHotkey("ctrl+shift+k"),
+            "uppercase": ActionHotkey("Shift+Ctrl+K"),
+            "lowercase": ActionHotkey("alt+ctrl+space"),
+        },
+    )
+    assert svc.hotkey_problems(draft) == {
+        "action:ai_fix": "Already used by Uppercase",
+        "action:uppercase": "Already used by Fix text",
+        "palette": "Already used by Lowercase",
+        "action:lowercase": "Already used by the palette",
+    }
+
+
+def test_hotkey_problems_ignore_actions_that_no_longer_exist(make):
+    svc = make()
+    draft = Settings(action_hotkeys={"gone": ActionHotkey("ctrl+alt+space")})
+    assert svc.hotkey_problems(draft) == {}
+
+
+def test_save_writes_action_shortcuts_trimmed_and_pruned(make, path):
+    svc = make()
+    new = Settings(
+        action_hotkeys={
+            "ai_fix": ActionHotkey(" ctrl+shift+k ", "replace"),
+            "gone": ActionHotkey("ctrl+shift+g"),
+        }
+    )
+    svc.save(new, None)
+    assert config.load(path).action_hotkeys == {"ai_fix": ActionHotkey("ctrl+shift+k", "replace")}
+
+
+def test_save_refuses_a_conflict_that_slipped_past_the_window(make, path):
+    svc = make()
+    new = Settings(action_hotkeys={"ai_fix": ActionHotkey("ctrl+alt+space")})
+    with pytest.raises(ActionError, match="Fix text: Already used by the palette"):
+        svc.save(new, None)
+    assert config.load(path).action_hotkeys == {}
+
+
+def test_save_refuses_an_invalid_action_shortcut(make):
+    with pytest.raises(ActionError, match="Fix text: Invalid shortcut"):
+        make().save(Settings(action_hotkeys={"ai_fix": ActionHotkey("ctrl+")}), None)
+
+
+def test_display_hotkey_writes_shortcuts_like_windows():
+    assert SettingsService.display_hotkey("shift+ctrl+k") == "Ctrl+Shift+K"
+    assert SettingsService.display_hotkey(" ctrl+, ") == "ctrl+,"

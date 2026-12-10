@@ -659,3 +659,65 @@ def test_custom_actions_save_at_once_and_are_not_unsaved_changes(make, path, ask
     qtbot.mouseClick(w.actions_tab.new_button, Qt.MouseButton.LeftButton)
     assert [a.name for a in config.load(path).custom_actions] == ["Bullets"]
     assert not w.has_unsaved_changes()
+
+
+def _answer_shortcut(w, *answers):
+    queue = list(answers)
+    w.actions_tab._ask_shortcut = lambda name, current, valid, parent: queue.pop(0)
+
+
+def test_setting_an_action_shortcut_is_saved_with_save(make, qtbot, path):
+    from grifo.core.shortcuts import ActionHotkey
+
+    w = make()
+    _answer_shortcut(w, ActionHotkey("ctrl+shift+k", "replace"))
+    w.tabs.setCurrentWidget(w.actions_tab)
+    qtbot.mouseClick(w.actions_tab.items["ai_fix"].shortcut_button, Qt.MouseButton.LeftButton)
+    assert w.draft().action_hotkeys == {"ai_fix": ActionHotkey("ctrl+shift+k", "replace")}
+    assert w.has_unsaved_changes() and config.load(path).action_hotkeys == {}
+    qtbot.mouseClick(w.save_button, Qt.MouseButton.LeftButton)
+    assert config.load(path).action_hotkeys == {"ai_fix": ActionHotkey("ctrl+shift+k", "replace")}
+
+
+def test_clashing_shortcuts_show_on_both_sides_and_block_save(make, qtbot):
+    from grifo.core.shortcuts import ActionHotkey
+
+    w = make()
+    _answer_shortcut(w, ActionHotkey("shift+ctrl+k"), ActionHotkey("ctrl+shift+k"))
+    w.actions_tab.edit_shortcut("ai_fix")
+    assert w.save_button.isEnabled()
+    w.actions_tab.edit_shortcut("uppercase")
+    tab = w.actions_tab
+    assert tab.items["ai_fix"].problem.text() == "Already used by Uppercase"
+    assert tab.items["uppercase"].problem.text() == "Already used by Fix text"
+    assert not w.save_button.isEnabled()
+    w.hotkey.setText("ctrl+shift+k")  # the palette joins the clash
+    assert w.hotkey_error.text() == "Already used by Fix text"
+    w.hotkey.setText("ctrl+alt+space")
+    _answer_shortcut(w, ActionHotkey(""))
+    tab.edit_shortcut("uppercase")  # fixing one side re-enables Save
+    assert w.save_button.isEnabled() and not tab.items["ai_fix"].problem.isVisible()
+
+
+def test_saved_problems_show_when_the_window_opens(make):
+    from grifo.core.shortcuts import ActionHotkey
+
+    w = make(settings=Settings(action_hotkeys={"ai_fix": ActionHotkey("ctrl+alt+space")}))
+    assert w.actions_tab.items["ai_fix"].problem.text() == "Already used by the palette"
+    assert w.hotkey_error.text() == "Already used by Fix text"
+    assert not w.save_button.isEnabled()
+
+
+def test_removing_a_language_drops_its_shortcut_problem(make):
+    from grifo.core.shortcuts import ActionHotkey
+
+    w = make(
+        settings=Settings(
+            languages=["English", "French"],
+            action_hotkeys={"ai_translate:French": ActionHotkey("ctrl+alt+space")},
+        )
+    )
+    assert not w.save_button.isEnabled()
+    w.languages.setCurrentRow(1)
+    w.remove_language_button.click()
+    assert w.save_button.isEnabled() and "ai_translate:French" not in w.actions_tab.items

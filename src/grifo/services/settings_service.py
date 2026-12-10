@@ -24,7 +24,7 @@ from grifo.adapters.storage.config import (
     Settings,
 )
 from grifo.adapters.storage.vault import API_KEY_ENV, SecretStore
-from grifo.adapters.windows.hotkey import parse_hotkey
+from grifo.adapters.windows.hotkey import format_hotkey, parse_hotkey
 from grifo.core.actions import (
     CUSTOM_PREFIX,
     DEFAULT_CUSTOM_ICON,
@@ -33,6 +33,7 @@ from grifo.core.actions import (
     CustomAction,
 )
 from grifo.core.catalog import all_actions, known_keys
+from grifo.core.shortcuts import PALETTE, ActionHotkey, binding_id, bindings, conflicts
 
 __all__ = ["API_KEY_ENV", "Settings", "SettingsService", "SignInOutcome", "add_language"]
 
@@ -272,6 +273,21 @@ class SettingsService:
             return False
         return True
 
+    @staticmethod
+    def display_hotkey(text: str) -> str:
+        """Write a shortcut the way Windows shows it.
+
+        Args:
+            text: The shortcut, e.g. `shift+ctrl+k`.
+
+        Returns:
+            E.g. `Ctrl+Shift+K`; an invalid text is returned trimmed, as typed.
+        """
+        try:
+            return format_hotkey(text)
+        except ValueError:
+            return text.strip()
+
     def save(self, new: Settings, api_key: str | None) -> None:
         """Save the settings and, unless it comes from the variable, the API key.
 
@@ -287,16 +303,27 @@ class SettingsService:
         nothing is saved and the current shortcut keeps working.
 
         Raises:
-            ValueError: If the shortcut is invalid.
-            ActionError: If the shortcut could not be registered (e.g. another program
-                uses it); nothing was saved.
+            ValueError: If the palette shortcut is invalid.
+            ActionError: If an action shortcut is invalid or already used, or the shortcut
+                could not be registered (e.g. another program uses it); nothing was saved.
             OSError: If the file cannot be written; the previous shortcut is restored.
         """
         parse_hotkey(new.hotkey)
         hotkey = new.hotkey.strip()
         current = self.settings
         previous = current.hotkey
-        known = known_keys(all_actions(list(new.languages), current.custom_actions))
+        actions = all_actions(list(new.languages), current.custom_actions)
+        known = known_keys(actions)
+        action_hotkeys = {
+            key: ActionHotkey(value.hotkey.strip(), value.then)
+            for key, value in new.action_hotkeys.items()
+            if key in known and value.hotkey.strip()
+        }
+        names = {binding_id(a.key): a.name for a in actions}
+        problems = {b: p for b, p in self.hotkey_problems(new).items() if b != PALETTE}
+        if problems:  # the window blocks Save first; this is the safety net
+            bid, problem = next(iter(problems.items()))
+            raise ActionError(f"{names[bid]}: {problem}")
         if self._register_hotkey is not None:
             problem = self._register_hotkey(hotkey)
             if problem is not None:
@@ -311,6 +338,7 @@ class SettingsService:
                 hotkey=hotkey,
                 start_with_windows=new.start_with_windows,
                 favorites=[key for key in current.favorites if key in known],
+                action_hotkeys=action_hotkeys,
             )
         except OSError:
             if self._register_hotkey is not None:
@@ -320,6 +348,28 @@ class SettingsService:
             self._store.set_api_key(api_key)
         if self._on_saved is not None:
             self._on_saved(saved)
+
+    def hotkey_problems(self, draft: Settings) -> dict[str, str]:
+        """Check every shortcut of the window: the palette's and the actions'.
+
+        Args:
+            draft: The settings as they are in the window.
+
+        Returns:
+            Binding id → "Invalid shortcut" or "Already used by <name>" ("the palette" for
+            the palette shortcut), for each shortcut with a problem. Shortcuts of actions
+            that no longer exist are ignored.
+        """
+        actions = all_actions(list(draft.languages), self.settings.custom_actions)
+        names = {binding_id(a.key): a.name for a in actions}
+        names[PALETTE] = "the palette"
+        wanted = {bid: text for bid, text in bindings(draft).items() if bid in names}
+        problems = {
+            bid: "Invalid shortcut" for bid, text in wanted.items() if not self.valid_hotkey(text)
+        }
+        for bid, other in conflicts(wanted, parse_hotkey).items():
+            problems[bid] = f"Already used by {names[other]}"
+        return problems
 
     # --- ChatGPT account -----------------------------------------------------------------
 

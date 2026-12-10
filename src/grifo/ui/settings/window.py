@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 
 from grifo.core.actions import Action, ActionError
 from grifo.core.catalog import all_actions
+from grifo.core.shortcuts import ACTION_PREFIX, PALETTE
 from grifo.services.palette_service import USAGE_URL
 from grifo.services.settings_service import (
     API_KEY_ENV,
@@ -38,7 +39,7 @@ from grifo.services.settings_service import (
 )
 from grifo.services.worker import run_in_background
 from grifo.ui import theme
-from grifo.ui.settings.actions_tab import ActionsTab, AskFields, ConfirmDelete
+from grifo.ui.settings.actions_tab import ActionsTab, AskFields, AskShortcut, ConfirmDelete
 from grifo.ui.settings.welcome import ChatGPTWelcome
 
 log = logging.getLogger(__name__)
@@ -80,6 +81,7 @@ class SettingsWindow(QWidget):
         ask_to_save: Callable[[], str] | None = None,
         ask_fields: AskFields | None = None,
         confirm_delete: ConfirmDelete | None = None,
+        ask_shortcut: AskShortcut | None = None,
     ):
         """Build the window from the current settings.
 
@@ -93,6 +95,7 @@ class SettingsWindow(QWidget):
             ask_fields: Shows the custom action dialog; defaults to the real one.
             confirm_delete: Asks before deleting a custom action; defaults to a message
                 box.
+            ask_shortcut: Shows the action shortcut dialog; defaults to the real one.
         """
         super().__init__(objectName="settings")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -144,6 +147,10 @@ class SettingsWindow(QWidget):
             custom=self._service,
             ask_fields=ask_fields,
             confirm_delete=confirm_delete,
+            shortcuts=service,
+            hotkeys=current.action_hotkeys,
+            on_hotkeys_changed=self._check_hotkey,
+            ask_shortcut=ask_shortcut,
         )
         self.tabs.addTab(self.general_tab, "General")
         self.tabs.addTab(self.ai_tab, "AI")
@@ -162,6 +169,7 @@ class SettingsWindow(QWidget):
 
         self._show_provider()
         self._show_account(service.signed_in(), current.chatgpt_email)
+        self._check_hotkey()
         self._baseline = self._form_state()
         if service.signed_in():
             self._load_models()
@@ -387,11 +395,19 @@ class SettingsWindow(QWidget):
         self.show_key.setText("Hide" if shown else "Show")
 
     def _check_hotkey(self) -> None:
-        """Disable Save and show "Invalid shortcut" while the shortcut is invalid."""
-        valid = self._service.valid_hotkey(self.hotkey.text())
-        self.hotkey_error.setText("Invalid shortcut")
-        self.hotkey_error.setVisible(not valid)
-        self.save_button.setEnabled(valid)
+        """Show every shortcut problem where it belongs and disable Save while any remains.
+
+        The palette's problem ("Invalid shortcut", "Already used by Fix text") is shown
+        next to its field, the actions' under their rows in the Actions tab.
+        """
+        problems = self._service.hotkey_problems(self.draft())
+        palette = problems.pop(PALETTE, None)
+        self.hotkey_error.setText(palette or "")
+        self.hotkey_error.setVisible(palette is not None)
+        self.actions_tab.show_problems(
+            {bid.removeprefix(ACTION_PREFIX): message for bid, message in problems.items()}
+        )
+        self.save_button.setEnabled(palette is None and not problems)
 
     def show_hotkey_problem(self, message: str) -> None:
         """Say next to the shortcut that it could not be registered (Save stays enabled).
@@ -412,6 +428,7 @@ class SettingsWindow(QWidget):
         self.languages.clear()
         self.languages.addItems(self._languages)
         self.new_language.clear()
+        self._languages_changed()
 
     def _remove_language(self) -> None:
         """Remove the selected language."""
@@ -419,6 +436,12 @@ class SettingsWindow(QWidget):
         if row >= 0:
             del self._languages[row]
             self.languages.takeItem(row)
+            self._languages_changed()
+
+    def _languages_changed(self) -> None:
+        """List the new translations in the Actions tab and check the shortcuts again."""
+        self.actions_tab.refresh()
+        self._check_hotkey()
 
     def _draft_actions(self) -> list[Action]:
         """List every action with the languages as they are in the window (not saved).
@@ -470,6 +493,7 @@ class SettingsWindow(QWidget):
             languages=list(self._languages),
             hotkey=self.hotkey.text(),
             start_with_windows=self.start_with_windows.isChecked(),
+            action_hotkeys=self.actions_tab.hotkeys(),
         )
 
     # --- actions -------------------------------------------------------------------------
@@ -643,6 +667,10 @@ class SettingsWindow(QWidget):
             "ai_model": self.ai_model.text().strip(),
             "languages": tuple(self._languages),
             "hotkey": self.hotkey.text().strip(),
+            "action_hotkeys": tuple(
+                (key, value.hotkey.strip(), value.then)
+                for key, value in sorted(self.actions_tab.hotkeys().items())
+            ),
             "start_with_windows": self.start_with_windows.isChecked(),
             "api_key": None if self._service.env_api_key() else self.api_key.text(),
         }

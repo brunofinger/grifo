@@ -151,18 +151,27 @@ action then never points to an action that Cancel threw away.
     first-version key map (translations → "language").
   - T10 note: deleting a custom action with a shortcut must also release that shortcut.
 
-## T8 — Action shortcuts in Settings (`ui/settings/actions_tab.py`, `services/settings_service.py`)  ·  [ ]
+## T8 — Action shortcuts in Settings (`ui/settings/actions_tab.py`, `ui/settings/shortcut_dialog.py`, `services/settings_service.py`)  ·  [x]
+Decided: rows were too full for a key field and a combo each, so every row has a shortcut
+chip ("Set shortcut" or "Ctrl+Shift+K · Replace") that opens a small dialog. Unlike stars,
+shortcuts are part of the window's draft and saved with Save, since Windows must accept them
+first (T10). Until T10 they are saved but do not fire yet.
 - Acceptance (pytest-qt):
-  - Each row has a shortcut field and a "Then" combo (Show result / Replace selection,
-    default Show result) that is enabled only when there is a shortcut.
-  - Entering Ctrl+Shift+K on Fix text puts `{"ai_fix": ActionHotkey("ctrl+shift+k",
-    "show")}` in `draft().action_hotkeys`; the clear button removes it.
-  - A shortcut `parse_hotkey` rejects → row shows "Invalid shortcut" and Save is disabled.
+  - Each row has a shortcut chip; its dialog records one key combination (a
+    `QKeySequenceEdit`, Win shown as Meta by Qt), and has a "Then" combo (Show result /
+    Replace selection, default Show result) enabled only when there is a usable shortcut,
+    and Remove shortcut when there is one.
+  - Recording Ctrl+Shift+K on Fix text puts `{"ai_fix": ActionHotkey("ctrl+shift+k",
+    "show")}` in `draft().action_hotkeys`; Remove takes it out; Cancel changes nothing.
+    Shortcut edits count as unsaved changes.
+  - Keys `parse_hotkey` rejects (e.g. Ctrl+,) → the dialog says what Grifo can use and its
+    Save is disabled.
   - The same shortcut on two actions, or equal to the palette shortcut (even written in
-    another order) → both rows show "Already used by <other name>" (or "Already used by the
-    palette") and Save is disabled; fixing one re-enables Save.
+    another order) → both sides show "Already used by <other name>" ("Already used by the
+    palette" on the action, next to the palette field for the palette) and Save is
+    disabled; fixing one re-enables Save. Problems saved before show when the window opens.
   - `SettingsService.hotkey_problems(draft)` returns the same messages (unit test without
-    Qt).
+    Qt); shortcuts of actions that no longer exist are ignored.
   - `SettingsService.save` raises `ActionError` for a conflict that slipped past the window
     and prunes hotkeys of unknown keys.
   - The tab shows the help text "Global shortcuts work in every program and override that
