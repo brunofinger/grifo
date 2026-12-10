@@ -786,3 +786,33 @@ def test_tray_open_uses_the_clipboard_for_the_placeholder(make):
     grifo = make(desktop=FakeDesktop(clipboard="from clipboard"))
     grifo.open_palette_from_tray()
     assert grifo.palette._request(grifo.palette._actions[0]).clipboard == "from clipboard"
+
+
+def _ask_with_ctrl_enter(grifo, typed):
+    from PySide6.QtCore import Qt
+
+    grifo.palette.search.setText(typed)
+    QTest.keyClick(grifo.palette.search, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+
+
+def test_a_typed_instruction_fills_clipboard(make, qtbot):
+    grifo = make(desktop=FakeDesktop(clipboard="Monday", copied="selected"))
+    provider = _recording(grifo)
+    grifo.on_hotkey()
+    _ask_with_ctrl_enter(grifo, "reply covering {clipboard}")
+    qtbot.waitUntil(lambda: bool(provider.prompts))
+    sent = str(provider.prompts[0])
+    assert "reply covering Monday" in sent and "selected" in sent
+    assert sent.index("reply covering Monday") < sent.index("selected")
+
+
+def test_a_typed_clipboard_instruction_with_no_clipboard_says_so(make, qtbot):
+    from grifo.core.actions import CLIPBOARD_EMPTY
+
+    grifo = make(desktop=FakeDesktop(clipboard=None, copied="selected"))
+    provider = _recording(grifo)
+    grifo.on_hotkey()
+    _ask_with_ctrl_enter(grifo, "reply covering {clipboard}")
+    qtbot.waitUntil(lambda: grifo.palette.result_view is not None)
+    assert grifo.palette.result_view.message.text() == CLIPBOARD_EMPTY
+    assert provider.prompts == []

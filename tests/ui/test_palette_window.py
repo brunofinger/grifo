@@ -8,6 +8,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 
 from grifo.core.actions import (
+    ASK_KEY,
     Action,
     ActionError,
     Kind,
@@ -17,10 +18,12 @@ from grifo.core.actions import (
     TextResult,
     default_actions,
 )
+from grifo.core.request import Request
 from grifo.services.palette_service import CHATGPT_FOOTER
 from grifo.ui.palette import result_view
 from grifo.ui.palette.window import (
     FAVORITES_HINT,
+    GONE,
     HEIGHT,
     NO_TEXT,
     UNEXPECTED,
@@ -59,7 +62,14 @@ def calls():
 
 @pytest.fixture
 def make(qtbot, calls):
-    def _make(text="some text", actions=ACTIONS, footer_text="", favorites=None, toggle=True):
+    def _make(
+        text="some text",
+        actions=ACTIONS,
+        footer_text="",
+        favorites=None,
+        toggle=True,
+        clipboard=None,
+    ):
         calls.favorites = list(favorites or [])
 
         def toggle_favorite(key):
@@ -81,6 +91,7 @@ def make(qtbot, calls):
             footer_text=footer_text,
             favorites=list(calls.favorites),
             toggle_favorite=toggle_favorite if toggle else None,
+            clipboard=clipboard,
         )
         qtbot.addWidget(w)
         w.show()
@@ -125,21 +136,25 @@ def test_strip_text(text, expected):
     assert strip_text(text) == expected
 
 
-def test_typing_filters_and_shows_empty_state(make, qtbot):
+def test_typing_filters_and_offers_ask_ai(make, qtbot):
     w = make()
     qtbot.keyClicks(w.search, "xyz")
-    assert w.visible_keys() == []
-    assert w.empty.isVisible() and not w.list.isVisible()
-    assert w.empty.text() == "No actions found for “xyz”"
+    assert w.visible_keys() == [ASK_KEY]
+    assert w.list.isVisible() and not w.empty.isVisible()
     w.search.clear()
     assert w.list.isVisible() and not w.empty.isVisible()
     assert len(w.visible_keys()) == len(ACTIONS)
 
 
+def test_no_actions_at_all_shows_the_empty_state(make):
+    w = make(actions=[])
+    assert w.empty.isVisible() and not w.list.isVisible()
+
+
 def test_search_keeps_first_match_selected(make, qtbot):
     w = make()
     qtbot.keyClicks(w.search, "upper")
-    assert w.visible_keys() == ["uppercase"]
+    assert w.visible_keys() == ["uppercase", ASK_KEY]
     assert w.list.currentRow() == 0
 
 
@@ -167,12 +182,14 @@ def test_keypad_enter_runs(make, qtbot, calls):
     assert calls.run == [(ACTIONS[0].key, "hello")]
 
 
-def test_enter_with_no_matches_does_nothing(make, qtbot, calls):
+def test_enter_with_no_matches_runs_ask_ai(make, qtbot, calls):
     w = make()
-    qtbot.keyClicks(w.search, "xyz")
-    qtbot.keyClick(w.search, Qt.Key.Key_Down)
+    qtbot.keyClicks(w.search, "zzqx")
+    assert w.visible_keys() == [ASK_KEY] and w.list.currentRow() == 0
+    qtbot.keyClick(w.search, Qt.Key.Key_Down)  # stays on the only row
     qtbot.keyClick(w.search, Qt.Key.Key_Return)
-    assert calls.run == []
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    assert calls.requests == [Request(ASK_KEY, "some text", typed="zzqx")]
 
 
 def test_double_click_runs(make, qtbot, calls):
@@ -658,7 +675,8 @@ def test_without_favorites_every_action_and_no_hint(make):
 def test_search_covers_every_action_and_clearing_goes_back_to_favorites(make):
     w = make(favorites=["ai_fix"])
     w.search.setText("upper")
-    assert w.visible_keys() == ["uppercase"] and not w.favorites_hint.isVisibleTo(w)
+    assert w.visible_keys() == ["uppercase", ASK_KEY]
+    assert not w.favorites_hint.isVisibleTo(w)
     w.search.clear()
     assert w.visible_keys() == ["ai_fix"] and w.favorites_hint.isVisibleTo(w)
 
@@ -710,8 +728,15 @@ def test_ctrl_d_without_favorites_support_does_nothing(make, qtbot, calls):
 
 
 def test_ctrl_d_with_nothing_listed_does_nothing(make, qtbot, calls):
+    w = make(actions=[])
+    ctrl_d(w, qtbot)
+    assert calls.toggles == []
+
+
+def test_ctrl_d_on_the_ask_ai_row_does_nothing(make, qtbot, calls):
     w = make()
     w.search.setText("xyz")
+    assert w.list.currentItem().data(Qt.ItemDataRole.UserRole) == ASK_KEY
     ctrl_d(w, qtbot)
     assert calls.toggles == []
 
@@ -886,3 +911,65 @@ def test_run_now_sends_a_request(qtbot, calls, make):
     w.run_now("ai_fix")
     qtbot.waitUntil(lambda: bool(calls.requests))
     assert calls.requests == [Request("ai_fix", "hi")]
+
+
+# --- Ask AI ------------------------------------------------------------------------
+
+
+def test_search_fix_and_enter_runs_fix_not_ask_ai(make, qtbot, calls):
+    w = make()
+    qtbot.keyClicks(w.search, "fix")
+    assert w.visible_keys()[-1] == ASK_KEY
+    qtbot.keyClick(w.search, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    assert [r.key for r in calls.requests] == ["ai_fix"]
+
+
+def test_ctrl_enter_runs_the_typed_text_even_with_matches(make, qtbot, calls):
+    w = make(clipboard="Monday")
+    qtbot.keyClicks(w.search, " fix ")
+    qtbot.keyClick(w.search, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    assert calls.requests == [Request(ASK_KEY, "some text", clipboard="Monday", typed="fix")]
+
+
+@pytest.mark.parametrize("search", ["", "   "])
+def test_blank_search_has_no_ask_row_and_ctrl_enter_does_nothing(make, qtbot, calls, search):
+    w = make()
+    w.search.setText(search)
+    assert ASK_KEY not in w.visible_keys()
+    qtbot.keyClick(w.search, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+    qtbot.wait(20)
+    assert calls.requests == [] and w.result_view is None
+
+
+def test_bug_ask_row_does_not_show_gone(make, qtbot, calls):
+    w = make()
+    qtbot.keyClicks(w.search, "make it rhyme")
+    qtbot.keyClick(w.search, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    assert w.result_view.title.text() == "make it rhyme"
+    assert GONE not in [label.text() for label in w.result_view.findChildren(QLabel)]
+
+
+def test_ask_ai_without_selected_text_does_not_run(make, qtbot, calls):
+    w = make(text="")
+    qtbot.keyClicks(w.search, "zzqx")
+    qtbot.keyClick(w.search, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+    qtbot.wait(20)
+    assert calls.requests == []
+
+
+def test_ask_row_says_what_runs_and_cuts_long_text(make):
+    w = make()
+    w.search.setText("x" * 80)
+    row = w.list.itemWidget(w.list.item(w.list.count() - 1))
+    names = [label.text() for label in row.findChildren(QLabel)]
+    assert any(n.startswith("Ask AI: “xxx") and n.endswith("…”") for n in names)
+    assert row.tag is not None
+
+
+def test_arrows_on_an_empty_list_do_nothing(make, qtbot):
+    w = make(actions=[])
+    qtbot.keyClick(w.search, Qt.Key.Key_Down)
+    assert w.list.currentRow() == -1

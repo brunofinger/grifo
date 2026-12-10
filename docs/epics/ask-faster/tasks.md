@@ -161,7 +161,7 @@ every `Request`.
   from `PaletteService.clipboard_now()`. A failed capture gives `Capture("")`, so
   `{clipboard}` actions then say "Copy something first".
 
-## T6 — Ask AI row and Ctrl+Enter in the palette (`ui/palette/window.py`)  ·  [ ]
+## T6 — Ask AI row and Ctrl+Enter in the palette (`ui/palette/window.py`)  ·  [x]
 Depends on: T5
 
 While the search has non-blank text, `_refresh` appends an "Ask AI: “<typed>”" row after the
@@ -184,6 +184,10 @@ title is the typed text. Ctrl+D does nothing on that row. A typed instruction ma
     provider receive "reply covering Monday" followed by the selected text
   - a typed instruction using `{clipboard}` with no clipboard text shows `CLIPBOARD_EMPTY`
     and the provider is not called
+- Done: the row reads "Ask AI: “<typed>”" (cut to 50 characters) with "Send what you
+  typed to the AI as the instruction · Ctrl+Enter". `_action(ASK_KEY)` returns
+  `ask_action(search text)`, so the result title is the typed text. A non-blank search
+  always has the row, so "No actions found" now shows only when there are no actions.
 
 ## T7 — {ask} input page in the palette (`ui/palette/window.py`)  ·  [ ]
 Depends on: T6
