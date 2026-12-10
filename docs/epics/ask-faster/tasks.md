@@ -53,7 +53,7 @@ and tests so behavior is unchanged.
   `PaletteService.run` builds `Request(key, text)` (T4 adds the options). The typed
   instruction is trimmed before use.
 
-## T2 — Speed, compatible effort and per-action models in config.json (`adapters/storage/config.py`)  ·  [ ]
+## T2 — Speed, compatible effort and per-action models in config.json (`adapters/storage/config.py`)  ·  [x]
 Depends on: T1
 
 Add to `Settings` in `adapters/storage/config.py`: `speed: str = "fast"`,
@@ -69,6 +69,10 @@ key: {"chatgpt" | "compatible": model}}`), with load cleaning and save.
     non-object value are dropped without an exception; models are cut to 120 characters
   - changing `SettingsService.settings.action_models` on the returned copy does not change
     the saved settings
+
+- Done: `SPEEDS` and `DEFAULT_SPEED` come from `core/request.py`, so the config adapter
+  checks Speed without its own copy. An action whose entries are all invalid is dropped.
+  Overrides for unknown keys are kept on load; T10 drops them on save.
 
 ## T3 — Providers send the model and reasoning effort, with fallback (`adapters/ai/`)  ·  [ ]
 Depends on: T1

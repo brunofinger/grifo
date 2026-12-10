@@ -116,6 +116,15 @@ def test_copies_include_the_action_lists(make, path):
     assert fresh.action_hotkeys == {"ai_fix": ActionHotkey("ctrl+shift+k")}
 
 
+def test_copies_include_the_action_models(make, path):
+    config.save(Settings(action_models={"ai_fix": {"chatgpt": "gpt-fast"}}), path)
+    svc = make()
+    copy = svc.settings
+    copy.action_models["ai_fix"]["chatgpt"] = "changed"
+    copy.action_models["uppercase"] = {"chatgpt": "m"}
+    assert svc.settings.action_models == {"ai_fix": {"chatgpt": "gpt-fast"}}
+
+
 class FakeRegistrar:
     """Records each registration and refuses the shortcut texts in `taken`."""
 

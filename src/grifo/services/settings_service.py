@@ -112,6 +112,7 @@ class SettingsService:
                 custom_actions=list(current.custom_actions),
                 favorites=list(current.favorites),
                 action_hotkeys=dict(current.action_hotkeys),
+                action_models={k: dict(v) for k, v in current.action_models.items()},
             )
 
     def _commit(self, **changes: Any) -> Settings:
