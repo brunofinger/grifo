@@ -72,7 +72,7 @@ tcache chunk detected` while the interpreter shut down.
   - `palette_actions(actions, ["ai_fix"], "upper")` → `[Uppercase]` (search ignores
     favorites); `"úpper"` gives the same.
 
-## T4 — Shortcut bindings (`core/shortcuts.py`, `adapters/windows/hotkey.py`)  ·  [ ]
+## T4 — Shortcut bindings (`core/shortcuts.py`, `adapters/windows/hotkey.py`)  ·  [x]
 - Acceptance:
   - `bindings(settings)` → `{"palette": "ctrl+alt+space", "action:ai_fix": "ctrl+shift+k"}`
     for a settings object with that action hotkey; actions without a hotkey are absent.
@@ -80,7 +80,8 @@ tcache chunk detected` while the interpreter shut down.
     parse_hotkey)` reports both ids, each pointing to the other.
   - Different shortcuts → `{}`; invalid text is skipped by `conflicts` (not raised).
   - `format_hotkey("ctrl+shift+k") == "Ctrl+Shift+K"`, `format_hotkey("alt+f12") ==
-    "Alt+F12"`, `format_hotkey("ctrl+alt+space") == "Ctrl+Alt+Space"`; invalid →
+    "Alt+F12"`, `format_hotkey("ctrl+alt+space") == "Ctrl+Alt+Space"` (modifiers always in
+    the order Win, Ctrl, Alt, Shift); invalid →
     `ValueError`.
   - `core/shortcuts.py` imports nothing from `adapters` (architecture test).
 
