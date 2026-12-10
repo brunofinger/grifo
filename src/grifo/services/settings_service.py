@@ -118,6 +118,20 @@ class SettingsService:
             self._settings = updated
             return updated
 
+    def set_favorites(self, favorites: list[str]) -> None:
+        """Save a new favorite list at once (the palette's Ctrl+D).
+
+        Only the favorites change; `on_saved` is not called, since nothing it applies
+        changed.
+
+        Args:
+            favorites: Action keys, in palette order.
+
+        Raises:
+            OSError: If the file cannot be written.
+        """
+        self._commit(favorites=list(favorites))
+
     # --- API key -------------------------------------------------------------------------
 
     def env_api_key(self) -> bool:

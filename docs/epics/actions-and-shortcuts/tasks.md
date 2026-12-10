@@ -106,6 +106,10 @@ Pure reorganization: no new behavior.
     shows every action" is shown.
   - `SettingsService.save` prunes favorites whose key is not in the actions of the saved
     settings (e.g. a removed language) and keeps the rest in order.
+  - Ctrl+D in the palette saves favorites while Settings may be open (T9a): the tab reloads
+    the favorites when the window is shown, and Save must not overwrite a change made in
+    the palette after that with the window's older copy (today
+    `test_save_from_the_window_keeps_favorites_set_in_the_palette` guards this).
 
 ## T7 — Custom action editor (`ui/settings/action_dialog.py`, `ui/icon.py`, `services/settings_service.py`)  ·  [ ]
 - Acceptance (pytest-qt):
@@ -142,7 +146,9 @@ Pure reorganization: no new behavior.
   - The tab shows the help text "Global shortcuts work in every program and override that
     program's own shortcut."
 
-## T9 — Palette: favorites, Ctrl+D and run now (`ui/palette/window.py`, `services/palette_service.py`)  ·  [ ]
+## T9a — Palette: favorites and Ctrl+D (`ui/palette/window.py`, `services/palette_service.py`)  ·  [x]
+Built before T4–T8 so favorites could be tested on Windows early (stars set with Ctrl+D,
+no Settings UI needed).
 - Acceptance (pytest-qt):
   - With favorites `["ai_translate:English", "ai_fix"]`, the list shows those two in that
     order and the hint "Favorites · type to search all actions"; with none, no hint and all
@@ -155,6 +161,12 @@ Pure reorganization: no new behavior.
     again removes it.
   - `PaletteService.actions()` includes the custom actions; `run("custom:…", text)` reaches
     the provider with the custom instruction.
+- Done: Ctrl+D saves at once through `SettingsService.set_favorites` (only the favorites;
+  `on_saved` is not called). A favorite that cannot be saved is logged and left unchanged.
+  Custom actions use their own icon in the row.
+
+## T9b — Palette: run an action directly (`ui/palette/window.py`)  ·  [ ]
+- Acceptance (pytest-qt):
   - `run_now("ai_fix")` without auto-replace: the list is hidden, the row shows
     "Thinking…", then the result view with Copy/Replace/Back.
   - `run_now("ai_fix", auto_replace=True)` with a `TextResult` calls `replace` once and

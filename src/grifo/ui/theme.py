@@ -227,8 +227,13 @@ QToolTip {{ background: {t.surface}; color: {t.text}; border: 1px solid {t.borde
 #card[backdrop="true"] {{ background: {rgba(t.bg, BACKDROP_ALPHA)}; border: none; }}
 #footerLine {{ background: {t.divider}; max-height: 1px; min-height: 1px; border: none; }}
 #strip {{ color: {t.muted}; font-family: {MONO}; font-size: 12px; }}
-#footer, #empty, #actionDescription, #apiHelp, #testStatus {{ color: {t.muted}; }}
-#footer, #actionDescription, #apiHelp {{ font-size: 12px; }}
+#footer, #empty, #actionDescription, #apiHelp, #testStatus, #favoritesHint {{
+    color: {t.muted};
+}}
+#footer, #actionDescription, #apiHelp, #favoritesHint {{ font-size: 12px; }}
+#favoritesHint {{ padding: 0 4px; }}
+#favoriteStar {{ color: {t.accent}; font-size: 12px; }}
+QWidget[selected="true"] #favoriteStar {{ color: {t.on_accent}; }}
 #actionName, #blockLabel {{ font-weight: 600; }}
 #resultTitle, #welcomeTitle {{ font-weight: 600; font-size: 15px; }}
 #aiTag {{

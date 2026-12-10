@@ -20,6 +20,7 @@ from grifo.core.actions import (
 from grifo.services.palette_service import CHATGPT_FOOTER
 from grifo.ui.palette import result_view
 from grifo.ui.palette.window import (
+    FAVORITES_HINT,
     HEIGHT,
     NO_TEXT,
     UNEXPECTED,
@@ -36,6 +37,7 @@ ACTIONS = default_actions(["English", "Spanish"])
 class Calls:
     def __init__(self):
         self.run, self.copy, self.replace, self.urls, self.settings = [], [], [], [], 0
+        self.toggles, self.favorites = [], []
         self.outcome = TextResult("done")
         self.gate = None  # a threading.Event that run waits on, if set
 
@@ -55,7 +57,17 @@ def calls():
 
 @pytest.fixture
 def make(qtbot, calls):
-    def _make(text="some text", actions=ACTIONS, footer_text=""):
+    def _make(text="some text", actions=ACTIONS, footer_text="", favorites=None, toggle=True):
+        calls.favorites = list(favorites or [])
+
+        def toggle_favorite(key):
+            calls.toggles.append(key)
+            if key in calls.favorites:
+                calls.favorites.remove(key)
+            else:
+                calls.favorites.append(key)
+            return list(calls.favorites)
+
         w = PaletteWindow(
             actions=actions,
             text=text,
@@ -65,6 +77,8 @@ def make(qtbot, calls):
             open_url=calls.urls.append,
             open_settings=lambda: setattr(calls, "settings", calls.settings + 1),
             footer_text=footer_text,
+            favorites=list(calls.favorites),
+            toggle_favorite=toggle_favorite if toggle else None,
         )
         qtbot.addWidget(w)
         w.show()
@@ -618,3 +632,89 @@ def test_bug_back_by_shortcut_then_closing_the_palette_does_not_crash(qapp, call
     assert w.result_view is None
     del w
     qapp.processEvents()
+
+
+# --- favorites ------------------------------------------------------------------------
+
+
+def ctrl_d(w, qtbot):
+    qtbot.keyClick(w.search, Qt.Key.Key_D, Qt.KeyboardModifier.ControlModifier)
+
+
+def test_favorites_are_listed_first_in_their_order_with_a_hint(make):
+    w = make(favorites=["ai_translate:English", "ai_fix"])
+    assert w.visible_keys() == ["ai_translate:English", "ai_fix"]
+    assert w.favorites_hint.isVisibleTo(w) and w.favorites_hint.text() == FAVORITES_HINT
+    assert FAVORITES_HINT == "Favorites · type to search all actions"
+
+
+def test_without_favorites_every_action_and_no_hint(make):
+    w = make()
+    assert w.visible_keys() == [a.key for a in ACTIONS]
+    assert not w.favorites_hint.isVisibleTo(w)
+
+
+def test_search_covers_every_action_and_clearing_goes_back_to_favorites(make):
+    w = make(favorites=["ai_fix"])
+    w.search.setText("upper")
+    assert w.visible_keys() == ["uppercase"] and not w.favorites_hint.isVisibleTo(w)
+    w.search.clear()
+    assert w.visible_keys() == ["ai_fix"] and w.favorites_hint.isVisibleTo(w)
+
+
+def test_favorite_rows_show_a_star(make):
+    w = make(favorites=["ai_fix"])
+    w.search.setText("fix")
+    rows = {
+        w.list.item(i).data(Qt.ItemDataRole.UserRole): w.list.itemWidget(w.list.item(i))
+        for i in range(w.list.count())
+    }
+    assert rows["ai_fix"].star is not None
+    w.search.setText("upper")
+    only = w.list.itemWidget(w.list.item(0))
+    assert only.star is None
+
+
+def test_ctrl_d_stars_the_selected_action_and_keeps_it_selected(make, qtbot, calls):
+    w = make()
+    w.search.setText("summ")
+    ctrl_d(w, qtbot)
+    assert calls.toggles == ["ai_summarize"]
+    current = w.list.itemWidget(w.list.currentItem())
+    assert w.list.currentItem().data(Qt.ItemDataRole.UserRole) == "ai_summarize"
+    assert current.star is not None
+    w.search.clear()
+    assert w.visible_keys() == ["ai_summarize"]
+
+
+def test_ctrl_d_again_removes_the_star(make, qtbot, calls):
+    w = make(favorites=["ai_fix", "uppercase"])
+    ctrl_d(w, qtbot)  # ai_fix is selected first
+    assert calls.toggles == ["ai_fix"]
+    assert w.visible_keys() == ["uppercase"]
+    assert w.list.currentRow() == 0
+
+
+def test_removing_the_last_favorite_shows_every_action(make, qtbot):
+    w = make(favorites=["ai_fix"])
+    ctrl_d(w, qtbot)
+    assert w.visible_keys() == [a.key for a in ACTIONS]
+    assert not w.favorites_hint.isVisibleTo(w)
+
+
+def test_ctrl_d_without_favorites_support_does_nothing(make, qtbot, calls):
+    w = make(toggle=False)
+    ctrl_d(w, qtbot)
+    assert calls.toggles == [] and w.visible_keys() == [a.key for a in ACTIONS]
+
+
+def test_ctrl_d_with_nothing_listed_does_nothing(make, qtbot, calls):
+    w = make()
+    w.search.setText("xyz")
+    ctrl_d(w, qtbot)
+    assert calls.toggles == []
+
+
+def test_custom_icon_is_used_by_the_row():
+    row = ActionRow(Action("custom:ab12cd34", "Bullets", "", Kind.AI, "wand"))
+    assert row.icon_name == "wand"

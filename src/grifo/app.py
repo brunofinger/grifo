@@ -209,7 +209,11 @@ class GrifoApp(QObject):
             register_hotkey=self.register_hotkey,
         )
         self.palette_service = PaletteService(
-            lambda: self.settings.settings, store, desktop, client
+            lambda: self.settings.settings,
+            store,
+            desktop,
+            client,
+            save_favorites=self.settings.set_favorites,
         )
         self.palette: PaletteWindow | None = None
         self.settings_window: SettingsWindow | None = None
@@ -319,6 +323,8 @@ class GrifoApp(QObject):
             open_settings=self.open_settings,
             footer_text=service.footer_text(),
             backdrop=self._effects.popup if self._effects is not None else None,
+            favorites=service.favorites(),
+            toggle_favorite=service.toggle_favorite,
         )
         self.palette.show_near_cursor()
         return self.palette

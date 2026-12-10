@@ -238,6 +238,16 @@ def test_saving_the_same_shortcut_retries_after_a_failed_start(make, qtbot):
     assert grifo.listener.active == "ctrl+alt+space"
 
 
+def test_ctrl_d_in_the_palette_saves_the_favorite(make, qtbot, tmp_path):
+    from PySide6.QtCore import Qt
+
+    grifo = make()
+    palette = grifo.open_palette("x")
+    qtbot.keyClick(palette.search, Qt.Key.Key_D, Qt.KeyboardModifier.ControlModifier)
+    assert config.load(tmp_path / "settings.json").favorites == ["ai_fix"]
+    assert grifo.open_palette("y").visible_keys() == ["ai_fix"]
+
+
 def test_new_palette_replaces_the_open_one(make):
     grifo = make()
     first = grifo.open_palette("one")

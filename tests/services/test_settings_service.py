@@ -155,6 +155,22 @@ def test_failed_write_without_a_listener_changes_nothing(make, monkeypatch):
     assert svc.settings.hotkey == "ctrl+alt+space"
 
 
+def test_set_favorites_saves_only_the_favorites(make, path):
+    saved = []
+    svc = make(on_saved=saved.append)
+    svc.set_favorites(["ai_fix", "uppercase"])
+    assert config.load(path).favorites == ["ai_fix", "uppercase"]
+    assert svc.settings.favorites == ["ai_fix", "uppercase"] and saved == []
+
+
+def test_save_from_the_window_keeps_favorites_set_in_the_palette(make, path):
+    svc = make()
+    window_copy = svc.settings  # Settings opened before the palette changed favorites
+    svc.set_favorites(["ai_fix"])
+    svc.save(window_copy, None)
+    assert config.load(path).favorites == ["ai_fix"]
+
+
 def test_save_writes_file_key_and_calls_on_saved(make, path, store):
     saved = []
     svc = make(on_saved=saved.append)

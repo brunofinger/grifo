@@ -47,7 +47,7 @@ from grifo.core.actions import (
     Result,
     TextResult,
 )
-from grifo.core.textfilter import filter_actions
+from grifo.core.textfilter import palette_actions
 from grifo.services.palette_service import CHATGPT_FOOTER, USAGE_URL
 from grifo.services.worker import run_in_background
 from grifo.ui import theme
@@ -60,6 +60,7 @@ WIDTH, HEIGHT = 560, 440
 STRIP_CHARS = 60
 NO_TEXT = "No text selected — select some text and press the shortcut again."
 UNEXPECTED = "Something went wrong. Try again."
+FAVORITES_HINT = "Favorites · type to search all actions"
 _KEY_ROLE = Qt.ItemDataRole.UserRole
 _CURSOR_OFFSET = 12
 
@@ -159,22 +160,33 @@ class ActionRow(QWidget):
         icon_name: Which icon it shows.
         description: The description label (shows "Thinking…" while running).
         tag: The "AI" tag, or `None` for local actions.
+        star: The favorite star after the name, or `None` when not a favorite.
     """
 
-    def __init__(self, action: Action):
+    def __init__(self, action: Action, favorite: bool = False):
         """Create the row.
 
         Args:
             action: The action shown.
+            favorite: Whether to show the favorite star.
         """
         super().__init__()
-        self.icon_name = icon_name(action.key)
+        self.icon_name = action.icon or icon_name(action.key)
         self.icon = IconView(ICON_SIZE)
         name = QLabel(action.name, objectName="actionName")
         self.description = QLabel(action.description, objectName="actionDescription")
+        title = QHBoxLayout()
+        title.setSpacing(6)
+        title.addWidget(name)
+        self.star: QLabel | None = None
+        if favorite:
+            self.star = QLabel("★", objectName="favoriteStar")
+            self.star.setToolTip("Favorite (Ctrl+D)")
+            title.addWidget(self.star)
+        title.addStretch(1)
         texts = QVBoxLayout()
         texts.setSpacing(0)
-        texts.addWidget(name)
+        texts.addLayout(title)
         texts.addWidget(self.description)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 6, 8, 6)
@@ -223,6 +235,8 @@ class PaletteWindow(QWidget):
         open_settings: Callable[[], None],
         footer_text: str = "",
         backdrop: Backdrop | None = None,
+        favorites: list[str] | None = None,
+        toggle_favorite: Callable[[str], list[str]] | None = None,
     ):
         """Create the palette.
 
@@ -238,6 +252,10 @@ class PaletteWindow(QWidget):
             footer_text: `CHATGPT_FOOTER`, `"AI: <model>"` or `""`.
             backdrop: `(window handle, dark) -> bool`: asks Windows 11 for acrylic behind
                 the window; `None` or `False` keeps the solid background and the shadow.
+            favorites: Keys of the favorite actions, listed alone while the search is
+                empty; `None` or empty lists every action.
+            toggle_favorite: Stars or unstars an action (Ctrl+D) and returns the new
+                favorites; `None` turns Ctrl+D off.
         """
         super().__init__(
             None,
@@ -256,6 +274,8 @@ class PaletteWindow(QWidget):
         self._replace = replace
         self._open_url = open_url
         self._open_settings = open_settings
+        self._favorites = list(favorites or [])
+        self._toggle_favorite = toggle_favorite
         self._busy = False
         self.result_view: ResultView | None = None
         self._dropped_view: ResultView | None = None
@@ -263,7 +283,7 @@ class PaletteWindow(QWidget):
 
         self.search = QLineEdit(placeholderText="Search actions…")
         self.search.installEventFilter(self)
-        self.search.textChanged.connect(self._refresh)
+        self.search.textChanged.connect(self._search_changed)
         self.strip = QLabel(strip_text(text), objectName="strip")
         self.list = QListWidget(objectName="actions")
         self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -272,6 +292,8 @@ class PaletteWindow(QWidget):
         self.list.currentItemChanged.connect(self._mark_selected)
         self.empty = QLabel(objectName="empty", alignment=Qt.AlignmentFlag.AlignCenter)
         self.empty.hide()
+        self.favorites_hint = QLabel(FAVORITES_HINT, objectName="favoritesHint")
+        self.favorites_hint.hide()
 
         self.footer = QLabel(objectName="footer")
         self.usage_button = QPushButton("Manage usage", objectName="usageLink")
@@ -294,6 +316,7 @@ class PaletteWindow(QWidget):
         page.addWidget(self.strip)
         page.addWidget(self.list, 1)
         page.addWidget(self.empty, 1)
+        page.addWidget(self.favorites_hint)
         self.stack = QStackedWidget()
         self.stack.addWidget(self.list_page)
 
@@ -349,24 +372,53 @@ class PaletteWindow(QWidget):
         self.footer.setVisible(bool(footer_text))
         self.usage_button.setVisible(is_chatgpt)
 
-    def _refresh(self) -> None:
-        """Fill the list with the actions that match the search, first one selected."""
+    def _refresh(self, row: int = 0) -> None:
+        """Fill the list: the favorites while the search is empty, otherwise the matches.
+
+        Args:
+            row: The row to select (kept inside the list).
+        """
         query = self.search.text()
-        matches = filter_actions(self._actions, query)
+        matches = palette_actions(self._actions, self._favorites, query)
+        favorites = set(self._favorites)
         self.list.clear()
         for action in matches:
             item = QListWidgetItem()
             item.setData(_KEY_ROLE, action.key)
-            row = ActionRow(action)
-            item.setSizeHint(row.sizeHint())
+            widget = ActionRow(action, favorite=action.key in favorites)
+            item.setSizeHint(widget.sizeHint())
             self.list.addItem(item)
-            self.list.setItemWidget(item, row)
+            self.list.setItemWidget(item, widget)
         if matches:
-            self.list.setCurrentRow(0)
-            self._mark_selected(self.list.item(0), None)
+            selected = min(max(row, 0), len(matches) - 1)
+            self.list.setCurrentRow(selected)
+            self._mark_selected(self.list.item(selected), None)
         self.empty.setText(f"No actions found for “{query.strip()}”")
         self.list.setVisible(bool(matches))
         self.empty.setVisible(not matches)
+        showing_favorites = not query.strip() and any(a.key in favorites for a in matches)
+        self.favorites_hint.setVisible(showing_favorites)
+
+    def _search_changed(self, _text: str) -> None:
+        """Refill the list for the new search, first row selected.
+
+        Args:
+            _text: The search text (read again by `_refresh`).
+        """
+        self._refresh()
+
+    def toggle_current_favorite(self) -> None:
+        """Star or unstar the selected action (Ctrl+D), keeping it selected if still listed."""
+        item = self.list.currentItem()
+        if self._toggle_favorite is None or item is None or self.list.isHidden():
+            return
+        key = item.data(_KEY_ROLE)
+        row = self.list.currentRow()
+        self._favorites = self._toggle_favorite(key)
+        self._refresh(row)
+        keys = self.visible_keys()
+        if key in keys:
+            self.list.setCurrentRow(keys.index(key))
 
     def _mark_selected(
         self, current: QListWidgetItem | None, previous: QListWidgetItem | None
@@ -546,7 +598,7 @@ class PaletteWindow(QWidget):
         self.close()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
-        """Let the search field drive the list with the arrow keys, Enter and Esc.
+        """Let the search field drive the list: arrow keys, Enter, Esc and Ctrl+D.
 
         Args:
             watched: The object that received the event.
@@ -568,6 +620,9 @@ class PaletteWindow(QWidget):
                 return True
             if key == Qt.Key.Key_Escape:
                 self.close()
+                return True
+            if key == Qt.Key.Key_D and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                self.toggle_current_favorite()
                 return True
         return super().eventFilter(watched, event)
 
