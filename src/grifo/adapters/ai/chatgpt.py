@@ -19,6 +19,7 @@ import httpx
 from grifo.adapters.ai.chatgpt_auth import AuthError, Session, SessionExpired
 from grifo.core.actions import ActionError
 from grifo.core.prompts import Prompt
+from grifo.core.request import CallOptions
 
 API_BASE = "https://api.openai.com/v1"
 RESPONSES_URL = f"{API_BASE}/responses"
@@ -320,7 +321,7 @@ class ChatGPTProvider:
         except httpx.TransportError as exc:
             raise ActionError(f"Could not connect to ChatGPT: {exc}") from None
 
-    def complete(self, prompt: Prompt) -> str:
+    def complete(self, prompt: Prompt, options: CallOptions | None = None) -> str:
         """Send the prompt using the ChatGPT plan.
 
         Retries once after renewing the token if the API returns 401, and once after 1 s
@@ -328,6 +329,7 @@ class ChatGPTProvider:
 
         Args:
             prompt: The request.
+            options: Model and reasoning effort for this call (not applied yet).
 
         Returns:
             The answered text, stripped.

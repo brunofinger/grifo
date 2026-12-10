@@ -16,6 +16,7 @@ from grifo.core.actions import Action, ActionError, Result
 from grifo.core.catalog import all_actions
 from grifo.core.executor import execute
 from grifo.core.ports import Desktop, Provider
+from grifo.core.request import Request
 
 __all__ = ["CHATGPT_FOOTER", "USAGE_URL", "PaletteService"]
 
@@ -122,7 +123,7 @@ class PaletteService:
         settings = self._settings()
         provider = self._factory(settings, self._store)
         custom = {c.id: c for c in settings.custom_actions}
-        return execute(key, text, settings.languages, provider, custom)
+        return execute(Request(key, text), settings.languages, provider, custom)
 
     def replace(self, text: str, hide: Callable[[], None]) -> None:
         """Paste `text` over the selection in the previous program.

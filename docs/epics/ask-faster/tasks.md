@@ -10,7 +10,7 @@ in tests. Always run `uv run pytest`, `uv run ruff check .` and
 Delivery (see `plan.md`): **PR 1 Speed** T1–T4, T9, T10 · **PR 2 Ask AI and placeholders**
 T5–T8 · **PR 3 Ask box and docs** T11–T12.
 
-## T1 — Request, CallOptions and placeholders in the core (`core/request.py, core/actions.py, core/prompts.py, core/executor.py, core/ports.py`)  ·  [ ]
+## T1 — Request, CallOptions and placeholders in the core (`core/request.py, core/actions.py, core/prompts.py, core/executor.py, core/ports.py`)  ·  [x]
 Depends on: —
 
 Add `core/request.py` with frozen `Request(key, text, clipboard=None, ask="", typed="")`,
@@ -47,6 +47,11 @@ and tests so behavior is unchanged.
     Translate to all languages
   - all existing tests pass; `uv run pytest`, `uv run ruff check .` and `uv run ruff format
     --check .` pass
+
+- Done: `ChatGPTProvider.complete` and `CompatibleProvider.complete` already take the
+  optional `options` argument so the app keeps working, but ignore it until T3.
+  `PaletteService.run` builds `Request(key, text)` (T4 adds the options). The typed
+  instruction is trimmed before use.
 
 ## T2 — Speed, compatible effort and per-action models in config.json (`adapters/storage/config.py`)  ·  [ ]
 Depends on: T1

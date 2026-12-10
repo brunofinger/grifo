@@ -18,7 +18,7 @@ class FakeProvider:
     def check_ready(self):
         pass
 
-    def complete(self, prompt):
+    def complete(self, prompt, options=None):
         self.prompts.append(prompt)
         return "fixed text"
 

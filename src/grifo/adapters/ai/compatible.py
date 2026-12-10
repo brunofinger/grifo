@@ -13,6 +13,7 @@ import httpx
 
 from grifo.core.actions import ActionError
 from grifo.core.prompts import Prompt
+from grifo.core.request import CallOptions
 
 TIMEOUT_S = 30.0
 _CHAT_PATH = "/chat/completions"
@@ -184,11 +185,12 @@ class CompatibleProvider:
         except httpx.TransportError as exc:
             raise ActionError(f"Could not connect to the AI: {exc}") from None
 
-    def complete(self, prompt: Prompt) -> str:
+    def complete(self, prompt: Prompt, options: CallOptions | None = None) -> str:
         """Send the prompt and return the answer.
 
         Args:
             prompt: The request.
+            options: Model and reasoning effort for this call (not applied yet).
 
         Returns:
             The answered text, stripped.

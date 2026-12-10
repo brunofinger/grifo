@@ -36,6 +36,10 @@ class Action:
 
 
 CUSTOM_PREFIX = "custom:"
+# Key of the instruction typed in the palette ("Ask AI"); never part of the action list.
+ASK_KEY = "ai_ask"
+ASK_DESCRIPTION = "Ask AI"
+CLIPBOARD_EMPTY = "Copy something first: this action uses the clipboard"
 DEFAULT_CUSTOM_ICON = "sparkles"
 # Icons a custom action can use; one `.svg` per name in `ui/assets/icons` (a test checks).
 ICON_NAMES = (
@@ -79,6 +83,18 @@ class CustomAction:
             An AI action whose key is the custom action's `id`.
         """
         return Action(self.id, self.name, self.description, Kind.AI, self.icon)
+
+
+def ask_action(typed: str) -> Action:
+    """Build the palette action that runs a typed instruction.
+
+    Args:
+        typed: The instruction typed in the search box.
+
+    Returns:
+        An AI action with key `ASK_KEY` named after the instruction.
+    """
+    return Action(ASK_KEY, typed, ASK_DESCRIPTION, Kind.AI, DEFAULT_CUSTOM_ICON)
 
 
 @dataclass(frozen=True)

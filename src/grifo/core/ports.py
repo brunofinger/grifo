@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Protocol, runtime_checkable
 
 from grifo.core.prompts import Prompt
+from grifo.core.request import CallOptions
 
 
 class Cipher(Protocol):
@@ -54,11 +55,13 @@ class Provider(Protocol):
         """
         ...
 
-    def complete(self, prompt: Prompt) -> str:
+    def complete(self, prompt: Prompt, options: CallOptions | None = None) -> str:
         """Send the prompt and return the answer.
 
         Args:
             prompt: The request.
+            options: Model and reasoning effort for this call; `None` uses the provider's
+                model and sends no effort.
 
         Returns:
             The answered text, trimmed.
