@@ -13,6 +13,7 @@ class FakeDesktop:
         word=None,
         caret=None,
         can_activate=True,
+        fill_delay_ms=0,
     ):
         self.clipboard = clipboard
         self.copied = copied
@@ -21,6 +22,8 @@ class FakeDesktop:
         self.caret = caret  # where the text cursor is, or None
         self.word = word  # what Ctrl+C copies once the word before the cursor is selected
         self.copy_delay_ms = copy_delay_ms
+        self.fill_delay_ms = fill_delay_ms  # between emptying the clipboard and filling it
+        self.emptied = False
         self.modifiers_ms = modifiers_ms
         self.seq = 1
         self.now = 0
@@ -28,8 +31,15 @@ class FakeDesktop:
         self.calls = []
 
     def _tick(self):
-        if self.pending_copy_at is not None and self.now >= self.pending_copy_at:
+        if self.pending_copy_at is None or self.now < self.pending_copy_at:
+            return
+        if self.fill_delay_ms and not self.emptied:  # a copy empties the clipboard first
+            self.emptied = True
+            self.clipboard = None
+            self.seq += 1
+        if self.now >= self.pending_copy_at + self.fill_delay_ms:
             self.pending_copy_at = None
+            self.emptied = False
             self.clipboard = self.copied
             self.seq += 1
 
@@ -56,7 +66,7 @@ class FakeDesktop:
 
     def send_copy(self):
         self.calls.append(("send_copy", self.now))
-        if self.copied is not None:
+        if self.copied is not None and not self.modifiers_down():  # else it is not Ctrl+C
             self.pending_copy_at = self.now + self.copy_delay_ms
 
     def send_paste(self):

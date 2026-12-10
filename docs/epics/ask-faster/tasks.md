@@ -17,12 +17,14 @@ Merged into `master`:
 - [brunofinger/grifo#2](https://github.com/brunofinger/grifo/pull/2): T5, T6 and T7.
   PR 2 went in without T8, at the user's request.
 
-Committed, not pushed yet:
-- T8, on the branch `ask-faster-last-result` (from `master`).
-- T11 and T12, on the branch `ask-faster-ask-box` (on top of T8).
+Waiting in two pull requests, to merge in this order (only when the user asks):
+1. `ask-faster-last-result` → `master`: T8.
+2. `ask-faster-ask-box` → `ask-faster-last-result`: T11, T12 and the fix for "No text
+   selected" showing when there was a selection. Once the first is merged, its base must be
+   `master`.
 
 **The epic is done**: every task is finished and the end-to-end check passed on Windows.
-What is left: push and open the PRs when the user asks (T8 first, then T11 + T12).
+There is no next task planned: ask the user what comes next.
 
 Optional cleanup, only if the user asks:
 - Delete the merged branches `ask-faster-speed` and `ask-faster-ask`, local and on GitHub.
