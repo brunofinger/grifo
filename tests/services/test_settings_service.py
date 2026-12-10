@@ -171,6 +171,15 @@ def test_save_from_the_window_keeps_favorites_set_in_the_palette(make, path):
     assert config.load(path).favorites == ["ai_fix"]
 
 
+def test_save_prunes_favorites_of_actions_that_no_longer_exist(make, path):
+    svc = make()
+    svc.save(Settings(languages=["English", "French"]), None)
+    svc.set_favorites(["ai_translate:French", "ai_fix", "gone", "uppercase"])
+    svc.save(Settings(languages=["English"]), None)
+    assert config.load(path).favorites == ["ai_fix", "uppercase"]
+    assert svc.settings.favorites == ["ai_fix", "uppercase"]
+
+
 def test_save_writes_file_key_and_calls_on_saved(make, path, store):
     saved = []
     svc = make(on_saved=saved.append)

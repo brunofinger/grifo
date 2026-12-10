@@ -603,3 +603,48 @@ def test_hotkey_problem_switches_to_the_general_tab(make):
     w.show_hotkey_problem("Another program already uses this shortcut")
     assert w.tabs.currentWidget() is w.general_tab
     assert w.hotkey_error.isVisible()
+
+
+def test_actions_tab_lists_actions_with_unsaved_languages(make, qtbot):
+    w = make(settings=Settings(languages=["English"]))
+    assert "ai_translate:French" not in w.actions_tab.items
+    w.new_language.setText("French")
+    w.add_language_button.click()
+    w.tabs.setCurrentWidget(w.actions_tab)
+    item = w.actions_tab.items["ai_translate:French"]
+    assert item.isVisible() and not item.favorite
+
+
+def test_stars_save_at_once_and_are_not_unsaved_changes(make, qtbot, path, asks):
+    w = make()
+    w.tabs.setCurrentWidget(w.actions_tab)
+    qtbot.mouseClick(w.actions_tab.items["ai_fix"].star, Qt.MouseButton.LeftButton)
+    assert config.load(path).favorites == ["ai_fix"]
+    assert not w.has_unsaved_changes()
+    qtbot.mouseClick(w.cancel_button, Qt.MouseButton.LeftButton)
+    assert config.load(path).favorites == ["ai_fix"] and asks.count == 0
+
+
+def test_save_keeps_stars_and_drops_favorites_of_removed_languages(make, qtbot, path):
+    w = make(settings=Settings(languages=["English", "French"], favorites=["ai_fix"]))
+    w.tabs.setCurrentWidget(w.actions_tab)
+    qtbot.mouseClick(w.actions_tab.items["ai_translate:French"].star, Qt.MouseButton.LeftButton)
+    w.tabs.setCurrentWidget(w.general_tab)
+    w.languages.setCurrentRow(1)
+    w.remove_language_button.click()
+    qtbot.mouseClick(w.save_button, Qt.MouseButton.LeftButton)
+    assert config.load(path).favorites == ["ai_fix"]
+
+
+def test_coming_to_the_front_reloads_favorites_set_in_the_palette(make, qtbot):
+    from PySide6.QtCore import QEvent
+
+    w = make()
+    w._service.set_favorites(["uppercase"])  # Ctrl+D in the palette
+    assert not w.actions_tab.items["uppercase"].favorite
+    w.isActiveWindow = lambda: False  # going to the back: nothing to reload
+    w.changeEvent(QEvent(QEvent.Type.ActivationChange))
+    assert not w.actions_tab.items["uppercase"].favorite
+    w.isActiveWindow = lambda: True
+    w.changeEvent(QEvent(QEvent.Type.ActivationChange))
+    assert w.actions_tab.items["uppercase"].favorite

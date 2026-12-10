@@ -7,7 +7,7 @@ import logging
 import threading
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -26,7 +26,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from grifo.core.actions import ActionError
+from grifo.core.actions import Action, ActionError
+from grifo.core.catalog import all_actions
 from grifo.services.palette_service import USAGE_URL
 from grifo.services.settings_service import (
     API_KEY_ENV,
@@ -37,6 +38,7 @@ from grifo.services.settings_service import (
 )
 from grifo.services.worker import run_in_background
 from grifo.ui import theme
+from grifo.ui.settings.actions_tab import ActionsTab
 from grifo.ui.settings.welcome import ChatGPTWelcome
 
 log = logging.getLogger(__name__)
@@ -129,10 +131,13 @@ class SettingsWindow(QWidget):
         self.tabs = QTabWidget(objectName="settingsTabs")
         self.general_tab = self._page(common)
         self.ai_tab = self._build_ai_tab()
-        self.actions_tab = QWidget()
+        self.actions_tab = ActionsTab(
+            self._draft_actions, self._saved_favorites, self._service.set_favorites, self
+        )
         self.tabs.addTab(self.general_tab, "General")
         self.tabs.addTab(self.ai_tab, "AI")
         self.tabs.addTab(self.actions_tab, "Actions")
+        self.tabs.currentChanged.connect(self._tab_changed)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
@@ -140,6 +145,7 @@ class SettingsWindow(QWidget):
         layout.addWidget(self.save_error)
         layout.addLayout(bottom)
         self.setMinimumWidth(560)
+        self.resize(600, 640)
         if title_bar is not None:
             title_bar(int(self.winId()), theme.current().dark)
 
@@ -402,6 +408,41 @@ class SettingsWindow(QWidget):
         if row >= 0:
             del self._languages[row]
             self.languages.takeItem(row)
+
+    def _draft_actions(self) -> list[Action]:
+        """List every action with the languages as they are in the window (not saved).
+
+        Returns:
+            The actions, in palette order.
+        """
+        return all_actions(list(self._languages), self._service.settings.custom_actions)
+
+    def _saved_favorites(self) -> list[str]:
+        """Read the saved favorites (the palette's Ctrl+D may have changed them).
+
+        Returns:
+            Action keys, in palette order.
+        """
+        return self._service.settings.favorites
+
+    def _tab_changed(self, _index: int) -> None:
+        """Bring the Actions tab up to date when it is shown (languages may have changed).
+
+        Args:
+            _index: The new tab index (unused).
+        """
+        if self.tabs.currentWidget() is self.actions_tab:
+            self.actions_tab.refresh()
+
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802 (Qt name)
+        """Reload the favorites when the window comes to the front.
+
+        Args:
+            event: The change event.
+        """
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            self.actions_tab.refresh()
+        super().changeEvent(event)
 
     def draft(self) -> Settings:
         """Build the settings as they are in the window (not saved).

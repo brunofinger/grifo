@@ -2,7 +2,16 @@ import pytest
 from PySide6.QtGui import QColor
 
 from grifo.core.actions import default_actions
-from grifo.ui.icon import ACTION_ICONS, DEFAULT_ICON, ICON_DIR, icon_name, icon_pixmap
+from grifo.ui.icon import (
+    ACTION_ICONS,
+    DEFAULT_ICON,
+    ICON_DIR,
+    STAR,
+    STAR_FILLED,
+    UI_ICONS,
+    icon_name,
+    icon_pixmap,
+)
 
 
 def test_every_action_has_an_icon_file():
@@ -37,5 +46,14 @@ def test_icon_pixmap_draws_in_the_given_color(qapp, ratio):
 def test_core_icon_names_match_the_icon_files():
     from grifo.core.actions import DEFAULT_CUSTOM_ICON, ICON_NAMES
 
-    assert set(ICON_NAMES) == {p.stem for p in ICON_DIR.glob("*.svg")}
+    assert set(ICON_NAMES) == {p.stem for p in ICON_DIR.glob("*.svg")} - UI_ICONS
     assert DEFAULT_CUSTOM_ICON in ICON_NAMES
+
+
+def test_star_icons_exist_and_only_the_filled_one_is_solid(qapp):
+    def center_alpha(name):
+        return icon_pixmap(name, "#FF0000", 24).toImage().pixelColor(12, 12).alpha()
+
+    for name in (STAR, STAR_FILLED):
+        assert (ICON_DIR / f"{name}.svg").is_file()
+    assert center_alpha(STAR) == 0 and center_alpha(STAR_FILLED) == 255

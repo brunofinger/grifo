@@ -20,9 +20,6 @@ from PySide6.QtGui import (
     QCursor,
     QGuiApplication,
     QKeyEvent,
-    QPainter,
-    QPaintEvent,
-    QPixmap,
 )
 from PySide6.QtWidgets import (
     QFrame,
@@ -51,7 +48,7 @@ from grifo.core.textfilter import palette_actions
 from grifo.services.palette_service import CHATGPT_FOOTER, USAGE_URL
 from grifo.services.worker import run_in_background
 from grifo.ui import theme
-from grifo.ui.icon import icon_name, icon_pixmap
+from grifo.ui.icon import IconView, icon_name, icon_pixmap
 from grifo.ui.palette.result_view import ResultView
 
 log = logging.getLogger(__name__)
@@ -113,43 +110,6 @@ def place_within(anchor: QPoint, size: QSize, area: QRect) -> QPoint:
     x = min(max(x, area.left()), area.right() + 1 - size.width())
     y = min(max(y, area.top()), area.bottom() + 1 - size.height())
     return QPoint(x, y)
-
-
-class IconView(QWidget):
-    """A fixed-size widget that paints one icon pixmap (not a label, so row texts stay labels).
-
-    Attributes:
-        pixmap: The icon being shown.
-    """
-
-    def __init__(self, size: int):
-        """Create an empty icon area.
-
-        Args:
-            size: Width and height in device-independent pixels.
-        """
-        super().__init__(objectName="actionIcon")
-        self.setFixedSize(size, size)
-        self.pixmap = QPixmap()
-
-    def setPixmap(self, pixmap: QPixmap) -> None:  # noqa: N802 (Qt-style name)
-        """Show a new icon.
-
-        Args:
-            pixmap: The icon.
-        """
-        self.pixmap = pixmap
-        self.update()
-
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 (Qt name)
-        """Paint the icon.
-
-        Args:
-            event: The paint event.
-        """
-        painter = QPainter(self)
-        painter.drawPixmap(0, 0, self.pixmap)
-        painter.end()
 
 
 class ActionRow(QWidget):

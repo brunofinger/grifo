@@ -37,6 +37,7 @@ class Tokens:
         text: Body text.
         muted: Descriptions, captions and icons.
         danger: Error text.
+        favorite: The favorite star (gold, at least 3:1 against `bg` and `surface`).
         accent: Selected row and primary button.
         on_accent: Text on `accent`.
         accent_text: Links and focus lines, readable on `bg`.
@@ -51,6 +52,7 @@ class Tokens:
     text: str
     muted: str
     danger: str
+    favorite: str
     accent: str
     on_accent: str
     accent_text: str
@@ -66,6 +68,7 @@ _NEUTRALS = {
         "text": INK,
         "muted": "#6E675B",
         "danger": "#C42B1C",
+        "favorite": "#B97F00",
     },
     True: {
         "bg": "#1E1B18",
@@ -76,6 +79,7 @@ _NEUTRALS = {
         "text": "#F1ECE4",
         "muted": "#A89F91",
         "danger": "#FF99A4",
+        "favorite": "#F5C04A",
     },
 }
 
@@ -232,8 +236,18 @@ QToolTip {{ background: {t.surface}; color: {t.text}; border: 1px solid {t.borde
 }}
 #footer, #actionDescription, #apiHelp, #favoritesHint {{ font-size: 12px; }}
 #favoritesHint {{ padding: 0 4px; }}
-#favoriteStar {{ color: {t.accent}; font-size: 12px; }}
+#favoriteStar {{ color: {t.favorite}; font-size: 12px; }}
 QWidget[selected="true"] #favoriteStar {{ color: {t.on_accent}; }}
+#actionsList {{ background: {t.surface}; border: 1px solid {t.border}; border-radius: 8px; }}
+#actionsList > QWidget > QWidget {{ background: {t.surface}; }}
+#sectionLabel {{ color: {t.muted}; font-size: 12px; padding: 8px 4px 2px 4px; }}
+#noFavorites {{ color: {t.muted}; padding: 6px 4px; }}
+#favoriteToggle, #moveUp, #moveDown {{
+    background: transparent; border: none; border-radius: 4px; padding: 2px; color: {t.text};
+}}
+#favoriteToggle:hover, #moveUp:hover, #moveDown:hover {{ background: {t.hover}; }}
+#favoriteToggle:focus, #moveUp:focus, #moveDown:focus {{ border: 1px solid {t.accent_text}; }}
+#moveUp:disabled, #moveDown:disabled {{ color: {t.border}; }}
 #actionName, #blockLabel {{ font-weight: 600; }}
 #resultTitle, #welcomeTitle {{ font-weight: 600; font-size: 15px; }}
 #aiTag {{

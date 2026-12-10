@@ -20,6 +20,7 @@ from grifo.adapters.storage.config import Settings
 from grifo.adapters.storage.vault import API_KEY_ENV, SecretStore
 from grifo.adapters.windows.hotkey import parse_hotkey
 from grifo.core.actions import ActionError
+from grifo.core.catalog import all_actions, known_keys
 
 __all__ = ["API_KEY_ENV", "Settings", "SettingsService", "SignInOutcome", "add_language"]
 
@@ -184,8 +185,9 @@ class SettingsService:
     def save(self, new: Settings, api_key: str | None) -> None:
         """Save the settings and, unless it comes from the variable, the API key.
 
-        The account fields (email, client ID, welcome, host ID) are not taken from `new`:
-        only sign-in and sign-out change them.
+        The account fields (email, client ID, welcome, host ID) and the favorites are not
+        taken from `new`: only sign-in, sign-out and `set_favorites` change them. Favorites
+        of actions that no longer exist (e.g. a removed language) are dropped.
 
         Args:
             new: The settings from the window.
@@ -202,7 +204,9 @@ class SettingsService:
         """
         parse_hotkey(new.hotkey)
         hotkey = new.hotkey.strip()
-        previous = self.settings.hotkey
+        current = self.settings
+        previous = current.hotkey
+        known = known_keys(all_actions(list(new.languages), current.custom_actions))
         if self._register_hotkey is not None:
             problem = self._register_hotkey(hotkey)
             if problem is not None:
@@ -216,6 +220,7 @@ class SettingsService:
                 languages=list(new.languages),
                 hotkey=hotkey,
                 start_with_windows=new.start_with_windows,
+                favorites=[key for key in current.favorites if key in known],
             )
         except OSError:
             if self._register_hotkey is not None:

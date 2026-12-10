@@ -9,14 +9,22 @@ from functools import cache
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPaintEvent, QPixmap
 from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import QWidget
 
 from grifo.core.actions import TRANSLATE_PREFIX
 
 ACCENT = "#2f6fdf"
 ICON_DIR = Path(__file__).parent / "assets" / "icons"
 DEFAULT_ICON = "sparkles"
+STAR = "star"
+STAR_FILLED = "star-filled"
+ARROW_UP = "arrow-up"
+ARROW_DOWN = "arrow-down"
+UI_ICONS = frozenset(
+    {STAR, STAR_FILLED, ARROW_UP, ARROW_DOWN}
+)  # drawn by the interface, not offered for actions
 ACTION_ICONS = {
     "ai_fix": "sparkles",
     "ai_translate_all": "world",
@@ -108,3 +116,40 @@ def app_icon() -> QIcon:
         painter.end()
         icon.addPixmap(pixmap)
     return icon
+
+
+class IconView(QWidget):
+    """A fixed-size widget that paints one icon pixmap (not a label, so row texts stay labels).
+
+    Attributes:
+        pixmap: The icon being shown.
+    """
+
+    def __init__(self, size: int):
+        """Create an empty icon area.
+
+        Args:
+            size: Width and height in device-independent pixels.
+        """
+        super().__init__(objectName="actionIcon")
+        self.setFixedSize(size, size)
+        self.pixmap = QPixmap()
+
+    def setPixmap(self, pixmap: QPixmap) -> None:  # noqa: N802 (Qt-style name)
+        """Show a new icon.
+
+        Args:
+            pixmap: The icon.
+        """
+        self.pixmap = pixmap
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 (Qt name)
+        """Paint the icon.
+
+        Args:
+            event: The paint event.
+        """
+        painter = QPainter(self)
+        painter.drawPixmap(0, 0, self.pixmap)
+        painter.end()

@@ -525,8 +525,7 @@ def make_bare(qtbot, calls, backdrop=None):
 
 
 def test_each_action_row_has_an_icon(make):
-    from grifo.ui.icon import icon_name
-    from grifo.ui.palette.window import IconView
+    from grifo.ui.icon import IconView, icon_name
 
     w = make()
     for i, action in enumerate(ACTIONS):

@@ -94,7 +94,7 @@ Pure reorganization: no new behavior.
   - `show_hotkey_problem(message)` switches to the tab that shows the shortcut.
   - Manual: screenshots of the three tabs, light and dark, approved by the user.
 
-## T6 — Actions tab: list and favorites (`ui/settings/actions_tab.py`, `services/settings_service.py`)  ·  [ ]
+## T6 — Actions tab: list and favorites (`ui/settings/actions_tab.py`, `services/settings_service.py`)  ·  [x]
 Decided with the user: stars save at once (like Ctrl+D in the palette, through
 `SettingsService.set_favorites`), so Save, Cancel and "Save your changes?" are only about
 the other settings, and the palette and Settings never overwrite each other's favorites.
@@ -107,7 +107,7 @@ actions" below.
     readable in light and dark) for favorites, an empty muted star otherwise. Clicking it,
     or Space when it has focus, toggles the favorite and saves at once.
   - Favorites are shown first, in palette order, each with ↑/↓ buttons that reorder and
-    save at once; the first ↑ and the last ↓ do nothing.
+    save at once; the first ↑ and the last ↓ are disabled and do nothing.
   - Adding the language "French" in General shows "Translate to French" in the tab without
     saving.
   - With no favorites, the section shows "No favorites: the palette shows every action".
