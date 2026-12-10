@@ -241,7 +241,7 @@ no Settings UI needed).
   - Known limit: swapping two of Grifo's own shortcuts in one save reports a false "another
     program" failure; set one to something else first.
 
-## T11 — Docs, build and end-to-end check  ·  [ ]
+## T11 — Docs, build and end-to-end check  ·  [x]
 - Acceptance:
   - README: short sections "Custom actions", "Favorites" and "Action shortcuts", and the
     status line mentions this epic.
