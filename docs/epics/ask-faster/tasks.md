@@ -17,11 +17,10 @@ Merged into `master`:
 - [brunofinger/grifo#2](https://github.com/brunofinger/grifo/pull/2): T5, T6 and T7.
   PR 2 went in without T8, at the user's request.
 
-What is still missing, in this order (start each from `master` on a new branch, e.g.
-`ask-faster-last-result`):
-1. **T8 — in-memory last result** (spec below): `services/last_result.py`, a "Last result"
-   row at the top while the search is empty, and Ctrl+Z when the search has nothing to
-   undo. It is never written to disk.
+Committed on the branch `ask-faster-last-result` (from `master`), not pushed yet: T8.
+
+What is still missing, in this order:
+1. **T8**: push and open a PR when the user asks.
 2. **T11 — the {ask} box for shortcut runs** (spec below). Until it lands, an action's
    own shortcut runs `{ask}` actions with an empty answer; T11 should also stop that.
    Because it touches `adapters/windows/`, run `scripts/test-windows.ps1`.
@@ -255,7 +254,7 @@ goes back to the list with the search kept. Shortcut runs are T11.
   the action name, the field and "Enter to run · Esc to go back"; after Enter it says
   "Thinking…" and ignores Esc and a second Enter until the result shows.
 
-## T8 — In-memory last result (`services/last_result.py, ui/palette/window.py, app.py`)  ·  [ ]
+## T8 — In-memory last result (`services/last_result.py, ui/palette/window.py, app.py`)  ·  [x]
 Depends on: T4
 
 Add `services/last_result.py` with `LastResult` (`remember(title, result)`, `get()`,
@@ -278,6 +277,12 @@ rows; otherwise on the first action). Picking it, or Ctrl+Z in the search field 
   - a new `GrifoApp` (restart) has no last result; nothing about it is written under the
     config directory
   - a `MultiResult` is shown again with one Copy per item
+- Done: the row (key `LAST_KEY`, new Tabler icon `history`) says which action the result
+  came from, and works without selected text. A result that arrives after its palette was
+  closed is remembered too. Since the first action stays selected, step 7 of `brief.md`
+  "How to test at the end" needs Up then Enter (or Ctrl+Z), not just Enter.
+- Bug fixed on the way: a run that finished after its palette had been replaced and deleted
+  raised `RuntimeError` (test_bug_late_result_of_a_deleted_palette_does_not_raise).
 
 ## T9 — Speed and compatible effort in Settings → AI  ·  dropped
 Dropped on 2026-12-10 after measuring it. `scripts/bench_effort.py` timed 40 real calls on

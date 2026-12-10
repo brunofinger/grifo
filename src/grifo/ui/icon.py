@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPaintEvent, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
-from grifo.core.actions import ICON_NAMES, TRANSLATE_PREFIX, Action
+from grifo.core.actions import ICON_NAMES, LAST_KEY, TRANSLATE_PREFIX, Action
 
 ACCENT = "#2f6fdf"
 ICON_DIR = Path(__file__).parent / "assets" / "icons"
@@ -21,7 +21,9 @@ DEFAULT_ICON = "sparkles"
 STAR = "star"
 STAR_FILLED = "star-filled"
 GRIP = "grip-vertical"
-UI_ICONS = frozenset({STAR, STAR_FILLED, GRIP})  # drawn by the interface, not offered for actions
+HISTORY = "history"
+# Drawn by the interface, not offered for actions.
+UI_ICONS = frozenset({STAR, STAR_FILLED, GRIP, HISTORY})
 ACTION_ICONS = {
     "ai_fix": "sparkles",
     "ai_translate_all": "world",
@@ -34,6 +36,7 @@ ACTION_ICONS = {
     "lowercase": "letter-case-lower",
     "remove_line_breaks": "text-wrap-disabled",
     "web_search": "search",
+    LAST_KEY: HISTORY,
 }
 
 

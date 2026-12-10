@@ -41,6 +41,8 @@ class Action:
 CUSTOM_PREFIX = "custom:"
 # Key of the instruction typed in the palette ("Ask AI"); never part of the action list.
 ASK_KEY = "ai_ask"
+# Key of the palette's "Last result" row; it shows a stored result and runs nothing.
+LAST_KEY = "last_result"
 ASK_DESCRIPTION = "Ask AI"
 CLIPBOARD_EMPTY = "Copy something first: this action uses the clipboard"
 DEFAULT_CUSTOM_ICON = "sparkles"

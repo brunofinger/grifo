@@ -23,6 +23,7 @@ from grifo.adapters.storage.config import Settings
 from grifo.adapters.storage.vault import SecretStore
 from grifo.core.ports import Desktop
 from grifo.core.shortcuts import ACTION_PREFIX, PALETTE, THEN_REPLACE, bindings
+from grifo.services.last_result import LastResult
 from grifo.services.palette_service import PaletteService
 from grifo.services.settings_service import SettingsService
 from grifo.services.single_instance import SingleInstance
@@ -162,6 +163,7 @@ class GrifoApp(QObject):
 
     Attributes:
         hotkey_pressed: Emitted with the binding id when the user presses a shortcut.
+        last_result: The last text result of any palette, in memory until Grifo quits.
         palette: The open palette, if any.
         settings_window: The settings window, if it was opened.
     """
@@ -217,6 +219,7 @@ class GrifoApp(QObject):
             client,
             save_favorites=self.settings.set_favorites,
         )
+        self.last_result = LastResult()
         self.palette: PaletteWindow | None = None
         self.settings_window: SettingsWindow | None = None
         self._closed = False
@@ -368,6 +371,8 @@ class GrifoApp(QObject):
             favorites=service.favorites(),
             toggle_favorite=service.toggle_favorite,
             clipboard=clipboard,
+            last_result=self.last_result.get,
+            remember=self.last_result.remember,
         )
         if show:
             self.palette.show_near_cursor()
