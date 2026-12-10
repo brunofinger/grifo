@@ -55,6 +55,7 @@ class SettingsService:
         sign_in_fn: Callable[..., chatgpt_auth.SignInResult] = chatgpt_auth.sign_in,
         revoke_fn: Callable[[httpx.Client, SecretStore], None] = chatgpt_auth.revoke,
         on_saved: Callable[[Settings], None] | None = None,
+        register_hotkey: Callable[[str], str | None] | None = None,
     ):
         """Create the service and load the settings.
 
@@ -65,8 +66,11 @@ class SettingsService:
             environ: Environment variables (for `GRIFO_AI_API_KEY`).
             sign_in_fn: The sign-in flow (tests inject a fake).
             revoke_fn: The sign-out flow (tests inject a fake).
-            on_saved: Called with the saved settings (re-registers the shortcut and
-                applies "Start with Windows").
+            on_saved: Called with the saved settings (updates the tray and applies "Start
+                with Windows").
+            register_hotkey: Switches the global shortcut, keeping the old one on failure;
+                returns `None` or why it failed. `None` where there is no shortcut (demo,
+                tests).
         """
         self._store = store
         self._client = client
@@ -75,6 +79,7 @@ class SettingsService:
         self._sign_in = sign_in_fn
         self._revoke = revoke_fn
         self._on_saved = on_saved
+        self._register_hotkey = register_hotkey
         self._settings = config.load(path)
         self._lock = threading.Lock()
 
@@ -103,11 +108,15 @@ class SettingsService:
 
         Returns:
             The new settings.
+
+        Raises:
+            OSError: If the file cannot be written; the settings in memory stay as they were.
         """
         with self._lock:
-            self._settings = dataclasses.replace(self._settings, **changes)
-            config.save(self._settings, self._path)
-            return self._settings
+            updated = dataclasses.replace(self._settings, **changes)
+            config.save(updated, self._path)
+            self._settings = updated
+            return updated
 
     # --- API key -------------------------------------------------------------------------
 
@@ -168,20 +177,36 @@ class SettingsService:
             new: The settings from the window.
             api_key: The typed key; `None` leaves the saved key untouched.
 
+        The new shortcut is registered before anything is written: if it cannot be had,
+        nothing is saved and the current shortcut keeps working.
+
         Raises:
             ValueError: If the shortcut is invalid.
-            OSError: If the file cannot be written.
+            ActionError: If the shortcut could not be registered (e.g. another program
+                uses it); nothing was saved.
+            OSError: If the file cannot be written; the previous shortcut is restored.
         """
         parse_hotkey(new.hotkey)
-        saved = self._commit(
-            ai_provider=new.ai_provider,
-            chatgpt_model=new.chatgpt_model,
-            ai_base_url=new.ai_base_url.strip(),
-            ai_model=new.ai_model.strip(),
-            languages=list(new.languages),
-            hotkey=new.hotkey.strip(),
-            start_with_windows=new.start_with_windows,
-        )
+        hotkey = new.hotkey.strip()
+        previous = self.settings.hotkey
+        if self._register_hotkey is not None:
+            problem = self._register_hotkey(hotkey)
+            if problem is not None:
+                raise ActionError(problem)
+        try:
+            saved = self._commit(
+                ai_provider=new.ai_provider,
+                chatgpt_model=new.chatgpt_model,
+                ai_base_url=new.ai_base_url.strip(),
+                ai_model=new.ai_model.strip(),
+                languages=list(new.languages),
+                hotkey=hotkey,
+                start_with_windows=new.start_with_windows,
+            )
+        except OSError:
+            if self._register_hotkey is not None:
+                self._register_hotkey(previous)
+            raise
         if api_key is not None and not self.env_api_key():
             self._store.set_api_key(api_key)
         if self._on_saved is not None:

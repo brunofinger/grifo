@@ -496,10 +496,18 @@ class SettingsWindow(QWidget):
         self.test_status.setText(message)
 
     def _save(self) -> None:
-        """Save and close; on failure, say why and stay open."""
+        """Save and close; on failure, say why and stay open.
+
+        A shortcut that cannot be registered is shown next to the shortcut field, and
+        nothing is saved.
+        """
         key = None if self._service.env_api_key() else self.api_key.text()
         try:
             self._service.save(self.draft(), key)
+        except ActionError as exc:
+            self.save_error.hide()
+            self.show_hotkey_problem(str(exc))
+            return
         except (OSError, ValueError) as exc:
             self.save_error.setText(f"Could not save: {exc}")
             self.save_error.show()

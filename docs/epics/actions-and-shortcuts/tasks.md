@@ -169,16 +169,18 @@ Pure reorganization: no new behavior.
   - The fake listener triggering `"palette"` opens the palette as today; triggering
     `"action:ai_fix"` captures the selection and opens the palette in `run_now("ai_fix")`
     with `auto_replace` matching the saved `then`.
-  - Saving settings re-registers the whole set once.
-  - `hotkey_failed("action:ai_fix", msg)` → tray message containing "Ctrl+Shift+K" and "Fix
+  - Saving settings switches the whole set once, before writing; a taken action shortcut →
+    nothing saved, every old shortcut still works, and Settings stays open on the Actions tab
+    with "… is used by another program" on that row.
+  - At start, a failed `"action:ai_fix"` → tray message containing "Ctrl+Shift+K" and "Fix
     text", and Settings opens on the Actions tab with the row's problem shown; the palette
     shortcut failing still opens the General tab (first-version test unchanged).
   - `replace_with` waits for `modifiers_down()` to be false (up to 500 ms) before
     `send_paste`; the first-version call-order test is updated for the extra checks only.
   - On Windows (`scripts/test-windows.ps1`): two bindings register at once; a posted
     `WM_HOTKEY` with the second id calls `on_triggered` with its binding id; one taken
-    binding calls `on_failed` for it alone while the other still triggers; `stop` unregisters
-    everything.
+    binding is reported alone, keeps its old shortcut, and the other still triggers; `stop`
+    unregisters everything.
   - Manual on Windows: Ctrl+Shift+K with Replace selection fixes the text in Notepad; the
     palette shortcut keeps working at the same time.
 

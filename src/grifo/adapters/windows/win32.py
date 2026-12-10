@@ -442,70 +442,72 @@ _kernel32.GetCurrentThreadId.restype = wintypes.DWORD
 class HotkeyListener:
     """Registers a global shortcut with `RegisterHotKey` on its own message thread.
 
-    The callbacks run on that thread, not on the Qt main thread: the caller must hand
-    them over (for example, by emitting a Qt signal, which Qt queues across threads).
+    `on_triggered` runs on that thread, not on the Qt main thread: the caller must hand it
+    over (for example, by emitting a Qt signal, which Qt queues across threads).
     """
 
-    def __init__(self, on_triggered: Callable[[], None], on_failed: Callable[[str], None]):
+    def __init__(self, on_triggered: Callable[[], None]):
         """Create the listener (nothing is registered until `start`).
 
         Args:
             on_triggered: Called every time the user presses the shortcut.
-            on_failed: Called with a message for the user when the shortcut cannot be
-                registered (usually because another program already uses it).
         """
         self._on_triggered = on_triggered
-        self._on_failed = on_failed
         self._thread: threading.Thread | None = None
         self._thread_id = 0
+        self._active: tuple[int, int] | None = None
 
-    def start(self, hotkey: str) -> bool:
-        """Register the shortcut, replacing any previous one.
+    def start(self, hotkey: str) -> str | None:
+        """Switch to a shortcut, keeping the current one if the new one cannot be had.
+
+        The new shortcut is registered first, on a new thread; only then is the old one
+        released. Asking for the shortcut that is already active does nothing.
 
         Args:
             hotkey: Shortcut text, e.g. `ctrl+alt+space`.
 
         Returns:
-            `True` if the shortcut was registered; `False` if it failed (`on_failed` was
-            called).
+            `None` if the shortcut is active, or a message for the user if it could not be
+            registered (usually because another program already uses it).
 
         Raises:
             ValueError: If the shortcut text is invalid.
         """
-        modifiers, vk = parse_hotkey(hotkey)
-        self.stop()
+        parsed = parse_hotkey(hotkey)
+        if parsed == self._active and self._thread is not None:
+            return None
         ready = threading.Event()
-        result: list[bool] = []
-        thread = threading.Thread(
-            target=self._run, args=(modifiers, vk, ready, result), daemon=True
-        )
+        result: list[tuple[bool, int]] = []
+        thread = threading.Thread(target=self._run, args=(*parsed, ready, result), daemon=True)
         thread.start()
         ready.wait()
-        if not result[0]:
+        ok, thread_id = result[0]
+        if not ok:
             thread.join()
-            self._on_failed(
+            return (
                 f"Could not register the shortcut {hotkey}: another program is using it. "
                 "Choose another one in Settings."
             )
-            return False
-        self._thread = thread
-        return True
+        self.stop()
+        self._thread, self._thread_id, self._active = thread, thread_id, parsed
+        return None
 
-    def _run(self, modifiers: int, vk: int, ready: threading.Event, result: list[bool]) -> None:
-        """Message loop of the listener thread.
+    def _run(
+        self, modifiers: int, vk: int, ready: threading.Event, result: list[tuple[bool, int]]
+    ) -> None:
+        """Message loop of one registration's thread.
 
         Args:
             modifiers: `MOD_*` flags.
             vk: Virtual-key code.
             ready: Set once the registration result is known.
-            result: Receives whether the registration worked.
+            result: Receives whether the registration worked and this thread's ID.
         """
         msg = wintypes.MSG()
         # Create this thread's message queue so `stop` can post WM_QUIT to it.
         _user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, _PM_NOREMOVE)
-        self._thread_id = _kernel32.GetCurrentThreadId()
         ok = bool(_user32.RegisterHotKey(None, _HOTKEY_ID, modifiers, vk))
-        result.append(ok)
+        result.append((ok, _kernel32.GetCurrentThreadId()))
         ready.set()
         if not ok:
             return
@@ -517,13 +519,13 @@ class HotkeyListener:
             _user32.UnregisterHotKey(None, _HOTKEY_ID)
 
     def stop(self) -> None:
-        """Unregister the shortcut and end the thread (does nothing if not running)."""
+        """Unregister the shortcut and end its thread (does nothing if not running)."""
         thread = self._thread
         if thread is None:
             return
         _user32.PostThreadMessageW(self._thread_id, _WM_QUIT, 0, 0)
         thread.join(timeout=5)
-        self._thread = None
+        self._thread, self._active = None, None
 
 
 _dwmapi = ctypes.WinDLL("dwmapi")

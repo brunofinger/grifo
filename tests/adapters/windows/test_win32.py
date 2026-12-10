@@ -59,40 +59,68 @@ def test_input_struct_has_the_windows_size():
 _TEST_HOTKEY = "ctrl+alt+shift+f24"
 
 
+_OTHER_HOTKEY = "ctrl+alt+shift+f23"
+
+
 def test_hotkey_registers_and_stops():
     from grifo.adapters.windows.win32 import HotkeyListener
 
-    failures = []
-    listener = HotkeyListener(on_triggered=lambda: None, on_failed=failures.append)
+    listener = HotkeyListener(on_triggered=lambda: None)
     try:
-        assert listener.start(_TEST_HOTKEY) is True
-        assert listener.start(_TEST_HOTKEY) is True  # restarting replaces the registration
+        assert listener.start(_TEST_HOTKEY) is None
+        assert listener.start(_TEST_HOTKEY) is None  # already active: nothing to do
+        assert listener.start(_OTHER_HOTKEY) is None  # switches to the new one
+        probe = HotkeyListener(on_triggered=lambda: None)
+        try:
+            assert probe.start(_TEST_HOTKEY) is None  # the old one was released
+        finally:
+            probe.stop()
     finally:
         listener.stop()
     listener.stop()  # stopping twice is harmless
-    assert failures == []
 
 
-def test_hotkey_taken_calls_on_failed():
+def test_hotkey_taken_returns_the_message():
     from grifo.adapters.windows.win32 import HotkeyListener
 
-    first = HotkeyListener(on_triggered=lambda: None, on_failed=lambda m: None)
-    failures = []
-    second = HotkeyListener(on_triggered=lambda: None, on_failed=failures.append)
+    first = HotkeyListener(on_triggered=lambda: None)
+    second = HotkeyListener(on_triggered=lambda: None)
     try:
-        assert first.start(_TEST_HOTKEY)
-        assert second.start(_TEST_HOTKEY) is False
+        assert first.start(_TEST_HOTKEY) is None
+        message = second.start(_TEST_HOTKEY)
+        assert message is not None and _TEST_HOTKEY in message
     finally:
         first.stop()
         second.stop()
-    assert len(failures) == 1 and _TEST_HOTKEY in failures[0]
+
+
+def test_bug_taken_new_shortcut_keeps_the_old_one():
+    # Switching used to unregister the working shortcut before trying the new one.
+    import threading
+
+    from grifo.adapters.windows import win32
+
+    fired = threading.Event()
+    listener = win32.HotkeyListener(on_triggered=fired.set)
+    owner = win32.HotkeyListener(on_triggered=lambda: None)
+    probe = win32.HotkeyListener(on_triggered=lambda: None)
+    try:
+        assert listener.start(_TEST_HOTKEY) is None
+        assert owner.start(_OTHER_HOTKEY) is None
+        assert listener.start(_OTHER_HOTKEY) is not None
+        assert probe.start(_TEST_HOTKEY) is not None  # still held by `listener`
+        win32._user32.PostThreadMessageW(listener._thread_id, win32._WM_HOTKEY, win32._HOTKEY_ID, 0)
+        assert fired.wait(2)
+    finally:
+        for each in (listener, owner, probe):
+            each.stop()
 
 
 def test_hotkey_rejects_invalid_text():
     from grifo.adapters.windows.win32 import HotkeyListener
 
     with pytest.raises(ValueError):
-        HotkeyListener(lambda: None, lambda m: None).start("ctrl+")
+        HotkeyListener(lambda: None).start("ctrl+")
 
 
 def test_autostart_roundtrip():
@@ -115,9 +143,9 @@ def test_hotkey_message_calls_on_triggered():
     from grifo.adapters.windows import win32
 
     fired = threading.Event()
-    listener = win32.HotkeyListener(on_triggered=fired.set, on_failed=lambda m: None)
+    listener = win32.HotkeyListener(on_triggered=fired.set)
     try:
-        assert listener.start(_TEST_HOTKEY)
+        assert listener.start(_TEST_HOTKEY) is None
         # Post the message Windows would send, instead of pressing real keys.
         win32._user32.PostThreadMessageW(listener._thread_id, win32._WM_HOTKEY, win32._HOTKEY_ID, 0)
         assert fired.wait(2)

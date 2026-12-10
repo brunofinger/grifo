@@ -124,26 +124,29 @@ Add `format_hotkey(text) -> str` (normalized display text: `Ctrl+Shift+K`) — p
 Settings and the tray tooltip.
 
 ### adapters/windows/win32.py — `HotkeyListener`
-Today it registers one hotkey with id 1. It becomes:
+Today (since the "check before saving" fix) it holds one shortcut, `start(hotkey)` returns
+`None` or the failure message, a new shortcut is registered **before** the old one is
+released (a taken one keeps the old), and asking for the active one does nothing. It
+becomes:
 
 ```python
 class HotkeyListener:
-    def __init__(
-        self, on_triggered: Callable[[str], None], on_failed: Callable[[str, str], None]
-    ): ...
-    def start(self, bindings: dict[str, str]) -> list[str]:
-        """Register every binding on one message thread; return the ids that failed."""
+    def __init__(self, on_triggered: Callable[[str], None]): ...
+    def start(self, bindings: dict[str, str]) -> dict[str, str]:
+        """Switch to these bindings; return binding id -> message for those that failed."""
 
     def stop(self) -> None: ...
 ```
 - One thread, one message loop; each binding gets a numeric id (1, 2, …) mapped back to its
   binding id; `WM_HOTKEY` → `on_triggered(binding_id)`.
-- A binding that `RegisterHotKey` rejects calls `on_failed(binding_id, message)` and the
-  others stay registered (today a failure stops everything).
-- `start` replaces all previous registrations (calls `stop` first), so Save re-registers the
-  whole set.
+- Same rule as today, per binding: new or changed bindings are registered first; a binding
+  that `RegisterHotKey` rejects keeps its old shortcut (if it had one) and is reported in
+  the result; the others still switch. Unchanged bindings are left alone.
+- `SettingsService.save` calls it (through `register_hotkey`) **before** writing: any failure
+  → `ActionError`, nothing saved, Settings stays open with the problem on the right row.
 - Tests on Windows (`scripts/test-windows.ps1`): two bindings register; a posted `WM_HOTKEY`
-  with the second id calls back with its binding id; one taken binding fails alone.
+  with the second id calls back with its binding id; one taken binding fails alone and
+  keeps its old shortcut.
 
 ## Services
 
@@ -208,14 +211,16 @@ class HotkeyListener:
 ## app.py
 - `Listener` Protocol and `ListenerFactory` change to the new signatures; the fake in
   `tests/test_app.py` follows.
-- `hotkey_pressed = Signal(str)` carries the binding id; `hotkey_failed = Signal(str, str)`.
-- `_register()` builds `bindings(settings)` and calls `listener.start(...)`.
+- `hotkey_pressed = Signal(str)` carries the binding id (failures are return values now, so
+  there is no failure signal).
+- `register_hotkey` becomes `register_hotkeys(bindings) -> dict[str, str]`, used by `start()`
+  with `bindings(settings)` and by `SettingsService.save` before writing.
 - `on_hotkey(binding_id)`:
   - `"palette"` → today's behavior.
   - `"action:<key>"` → `capture_selection`, then `open_palette(text, run_now=key,
     auto_replace=(then == "replace"))`. Empty selection → the palette shows "No text
     selected — …" (same message as today).
-- `_hotkey_failed(binding_id, message)`: tray message naming the action ("Could not register
+- At start, `_hotkey_failed(binding_id, message)`: tray message naming the action ("Could not register
   Ctrl+Shift+K for Fix text: another program is using it."), and Settings opens on the tab
   with the problem.
 - Tray tooltip keeps showing only the palette shortcut.

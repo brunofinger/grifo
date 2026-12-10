@@ -64,7 +64,7 @@ def auth(store):
 
 @pytest.fixture
 def make(store, path, auth):
-    def _make(environ=None, on_saved=None):
+    def _make(environ=None, on_saved=None, register_hotkey=None):
         return SettingsService(
             store,
             httpx.Client(transport=httpx.MockTransport(api)),
@@ -73,6 +73,7 @@ def make(store, path, auth):
             sign_in_fn=auth.sign_in,
             revoke_fn=auth.revoke,
             on_saved=on_saved,
+            register_hotkey=register_hotkey,
         )
 
     return _make
@@ -107,6 +108,51 @@ def test_copies_include_the_action_lists(make, path):
     assert len(fresh.custom_actions) == 1
     assert fresh.favorites == ["ai_fix"]
     assert fresh.action_hotkeys == {"ai_fix": ActionHotkey("ctrl+shift+k")}
+
+
+def test_bug_taken_shortcut_is_not_saved(make, path, store):
+    saved = []
+    svc = make(on_saved=saved.append, register_hotkey=lambda hotkey: f"{hotkey} is taken")
+    with pytest.raises(ActionError, match="ctrl\\+shift\\+k is taken"):
+        svc.save(Settings(hotkey=" ctrl+shift+k ", ai_model="m"), "typed-key")
+    on_disk = config.load(path)
+    assert on_disk.hotkey == "ctrl+alt+space" and on_disk.ai_model == ""
+    assert svc.settings.hotkey == "ctrl+alt+space"
+    assert store.get_api_key({}) == "" and saved == []
+
+
+def test_shortcut_is_registered_before_the_file_is_written(make, path):
+    seen = []
+    svc = make(register_hotkey=lambda hotkey: seen.append((hotkey, config.load(path).hotkey)))
+    svc.save(Settings(hotkey=" ctrl+shift+k "), None)
+    assert seen == [("ctrl+shift+k", "ctrl+alt+space")]
+    assert config.load(path).hotkey == "ctrl+shift+k"
+
+
+def test_failed_write_goes_back_to_the_previous_shortcut(make, path, monkeypatch):
+    registered = []
+    svc = make(register_hotkey=lambda hotkey: registered.append(hotkey))
+
+    def broken(settings, target):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(config, "save", broken)
+    with pytest.raises(OSError):
+        svc.save(Settings(hotkey="ctrl+shift+k"), None)
+    assert registered == ["ctrl+shift+k", "ctrl+alt+space"]
+    assert svc.settings.hotkey == "ctrl+alt+space"
+
+
+def test_failed_write_without_a_listener_changes_nothing(make, monkeypatch):
+    svc = make()
+
+    def broken(settings, target):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(config, "save", broken)
+    with pytest.raises(OSError):
+        svc.save(Settings(hotkey="ctrl+shift+k"), None)
+    assert svc.settings.hotkey == "ctrl+alt+space"
 
 
 def test_save_writes_file_key_and_calls_on_saved(make, path, store):

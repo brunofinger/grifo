@@ -22,18 +22,24 @@ from tests.fakes import FakeDesktop
 
 
 class FakeListener:
-    def __init__(self, on_triggered, on_failed, ok=True):
-        self.on_triggered, self.on_failed, self.ok = on_triggered, on_failed, ok
-        self.started, self.stopped = [], 0
+    """Behaves like `win32.HotkeyListener`: a taken shortcut fails and keeps the old one."""
+
+    def __init__(self, on_triggered, taken=()):
+        self.on_triggered, self.taken = on_triggered, set(taken)
+        self.active, self.started, self.stopped = None, [], 0
 
     def start(self, hotkey):
         self.started.append(hotkey)
-        if not self.ok:
-            self.on_failed(f"Could not register the shortcut {hotkey}.")
-        return self.ok
+        if hotkey == self.active:
+            return None
+        if hotkey in self.taken:
+            return f"Could not register the shortcut {hotkey}."
+        self.active = hotkey
+        return None
 
     def stop(self):
         self.stopped += 1
+        self.active = None
 
 
 @pytest.fixture(autouse=True)
@@ -57,11 +63,12 @@ def client():
 def make(qtbot, store, client, tmp_path):
     made = []
 
-    def _make(desktop=None, ok=True, autostart=None):
+    def _make(desktop=None, ok=True, autostart=None, taken=()):
         holder = {}
+        taken = set(taken) | (set() if ok else {"ctrl+alt+space"})
 
-        def factory(on_triggered, on_failed):
-            holder["listener"] = FakeListener(on_triggered, on_failed, ok)
+        def factory(on_triggered):
+            holder["listener"] = FakeListener(on_triggered, taken)
             return holder["listener"]
 
         grifo = GrifoApp(
@@ -189,6 +196,46 @@ def test_editing_the_shortcut_clears_the_problem(make, qtbot):
     assert not window.hotkey_error.isVisible()
     window.hotkey.setText("ctrl+")
     assert window.hotkey_error.text() == "Invalid shortcut"
+
+
+def test_bug_saving_a_taken_shortcut_keeps_the_old_one(make, tmp_path):
+    # Save used to write a shortcut another program owned, unregister the working one
+    # first, and close Settings over the error: no shortcut worked, and the next start
+    # failed again, so the new shortcut looked like it had not been saved.
+    grifo = make(taken={"ctrl+shift+k"})
+    grifo.tray.notify = lambda message: None
+    grifo.start()
+    window = grifo.open_settings()
+    window.hotkey.setText("ctrl+shift+k")
+    window.save_button.click()
+    assert window.isVisible()
+    assert window.hotkey_error.isVisible() and "ctrl+shift+k" in window.hotkey_error.text()
+    assert grifo.listener.active == "ctrl+alt+space"
+    assert config.load(tmp_path / "settings.json").hotkey == "ctrl+alt+space"
+    assert grifo.tray.toolTip() == "Grifo — Ctrl+Alt+Space"
+
+
+def test_saving_a_free_shortcut_switches_to_it(make, tmp_path):
+    grifo = make()
+    grifo.start()
+    window = grifo.open_settings()
+    window.hotkey.setText("ctrl+shift+k")
+    window.save_button.click()
+    assert not window.isVisible()
+    assert grifo.listener.active == "ctrl+shift+k"
+    assert config.load(tmp_path / "settings.json").hotkey == "ctrl+shift+k"
+
+
+def test_saving_the_same_shortcut_retries_after_a_failed_start(make, qtbot):
+    # The other program was closed: saving without changes registers the shortcut now.
+    grifo = make(ok=False)
+    grifo.tray.notify = lambda message: None
+    grifo.start()
+    qtbot.waitUntil(lambda: grifo.settings_window is not None)
+    assert grifo.listener.active is None
+    grifo.listener.taken.clear()
+    grifo.settings_window.save_button.click()
+    assert grifo.listener.active == "ctrl+alt+space"
 
 
 def test_new_palette_replaces_the_open_one(make):
@@ -367,8 +414,8 @@ def test_run_demo_opens_palette(monkeypatch, qapp):
 
 
 def fake_parts(listeners):
-    def factory(on_triggered, on_failed):
-        listener = FakeListener(on_triggered, on_failed)
+    def factory(on_triggered):
+        listener = FakeListener(on_triggered)
         listeners.append(listener)
         return listener
 
