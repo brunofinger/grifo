@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import secrets
 import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -16,10 +17,21 @@ from grifo.adapters.ai.chatgpt import ChatGPTProvider
 from grifo.adapters.ai.compatible import CompatibleProvider
 from grifo.adapters.ai.factory import get_provider
 from grifo.adapters.storage import config
-from grifo.adapters.storage.config import Settings
+from grifo.adapters.storage.config import (
+    MAX_DESCRIPTION,
+    MAX_INSTRUCTIONS,
+    MAX_NAME,
+    Settings,
+)
 from grifo.adapters.storage.vault import API_KEY_ENV, SecretStore
 from grifo.adapters.windows.hotkey import parse_hotkey
-from grifo.core.actions import ActionError
+from grifo.core.actions import (
+    CUSTOM_PREFIX,
+    DEFAULT_CUSTOM_ICON,
+    ICON_NAMES,
+    ActionError,
+    CustomAction,
+)
 from grifo.core.catalog import all_actions, known_keys
 
 __all__ = ["API_KEY_ENV", "Settings", "SettingsService", "SignInOutcome", "add_language"]
@@ -132,6 +144,84 @@ class SettingsService:
             OSError: If the file cannot be written.
         """
         self._commit(favorites=list(favorites))
+
+    # --- custom actions (saved at once, like the stars) --------------------------------
+
+    def custom_actions(self) -> list[CustomAction]:
+        """List the saved custom actions.
+
+        Returns:
+            The custom actions, in creation order.
+        """
+        return self.settings.custom_actions
+
+    def add_custom_action(
+        self, name: str, description: str, instructions: str, icon: str
+    ) -> CustomAction:
+        """Create a custom action and save it at once.
+
+        Args:
+            name: Name shown in the list.
+            description: Text under the name; may be empty.
+            instructions: The task sent to the AI.
+            icon: Icon name.
+
+        Returns:
+            The new action, with a fresh id.
+
+        Raises:
+            ActionError: If the name or the instruction is blank.
+            OSError: If the file cannot be written.
+        """
+        current = self.custom_actions()
+        action = new_custom_action(name, description, instructions, icon, current)
+        self._commit(custom_actions=[*current, action])
+        return action
+
+    def update_custom_action(
+        self, action_id: str, name: str, description: str, instructions: str, icon: str
+    ) -> CustomAction:
+        """Change a custom action and save at once; it keeps its id and place.
+
+        Args:
+            action_id: The action's id.
+            name: New name.
+            description: New description.
+            instructions: New instruction.
+            icon: New icon name.
+
+        Returns:
+            The changed action.
+
+        Raises:
+            ActionError: If the action no longer exists, or the name or the instruction is
+                blank.
+            OSError: If the file cannot be written.
+        """
+        current = self.custom_actions()
+        if all(a.id != action_id for a in current):
+            raise ActionError("This action no longer exists.")
+        edited = _custom_action(action_id, name, description, instructions, icon)
+        self._commit(custom_actions=[edited if a.id == action_id else a for a in current])
+        return edited
+
+    def delete_custom_action(self, action_id: str) -> None:
+        """Delete a custom action with its star and its shortcut, at once.
+
+        Args:
+            action_id: The action's id; an unknown id does nothing.
+
+        Raises:
+            OSError: If the file cannot be written.
+        """
+        current = self.settings
+        if all(a.id != action_id for a in current.custom_actions):
+            return
+        self._commit(
+            custom_actions=[a for a in current.custom_actions if a.id != action_id],
+            favorites=[key for key in current.favorites if key != action_id],
+            action_hotkeys={k: v for k, v in current.action_hotkeys.items() if k != action_id},
+        )
 
     # --- API key -------------------------------------------------------------------------
 
@@ -331,3 +421,64 @@ def add_language(languages: list[str], text: str) -> list[str]:
     if not name or name.casefold() in {lang.casefold() for lang in languages}:
         return list(languages)
     return [*languages, name]
+
+
+def _custom_action(
+    action_id: str, name: str, description: str, instructions: str, icon: str
+) -> CustomAction:
+    """Build a custom action from what the user typed: trimmed, cut to size, checked.
+
+    Args:
+        action_id: The id.
+        name: The name.
+        description: The description.
+        instructions: The instruction.
+        icon: The icon name; an unknown one becomes the default.
+
+    Returns:
+        The action.
+
+    Raises:
+        ActionError: If the name or the instruction is blank.
+    """
+    name, instructions = name.strip()[:MAX_NAME], instructions.strip()[:MAX_INSTRUCTIONS]
+    if not name or not instructions:
+        raise ActionError("A custom action needs a name and an instruction.")
+    return CustomAction(
+        id=action_id,
+        name=name,
+        description=description.strip()[:MAX_DESCRIPTION],
+        instructions=instructions,
+        icon=icon if icon in ICON_NAMES else DEFAULT_CUSTOM_ICON,
+    )
+
+
+def new_custom_action(
+    name: str,
+    description: str,
+    instructions: str,
+    icon: str,
+    existing: list[CustomAction],
+    token: Callable[[], str] = lambda: secrets.token_hex(4),
+) -> CustomAction:
+    """Build a new custom action with an id no other action has.
+
+    Args:
+        name: The name.
+        description: The description.
+        instructions: The instruction.
+        icon: The icon name.
+        existing: The current custom actions (their ids are taken).
+        token: Makes 8 hex digits; tests inject one that clashes.
+
+    Returns:
+        The action, with id `custom:` + 8 hex digits.
+
+    Raises:
+        ActionError: If the name or the instruction is blank.
+    """
+    taken = {a.id for a in existing}
+    action_id = CUSTOM_PREFIX + token()
+    while action_id in taken:
+        action_id = CUSTOM_PREFIX + token()
+    return _custom_action(action_id, name, description, instructions, icon)

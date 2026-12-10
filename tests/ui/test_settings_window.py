@@ -648,3 +648,14 @@ def test_coming_to_the_front_reloads_favorites_set_in_the_palette(make, qtbot):
     w.isActiveWindow = lambda: True
     w.changeEvent(QEvent(QEvent.Type.ActivationChange))
     assert w.actions_tab.items["uppercase"].favorite
+
+
+def test_custom_actions_save_at_once_and_are_not_unsaved_changes(make, path, asks, qtbot):
+    from grifo.ui.settings.action_dialog import ActionFields
+
+    w = make()
+    w.actions_tab._ask_fields = lambda action, parent: ActionFields("Bullets", "", "Do it", "wand")
+    w.tabs.setCurrentWidget(w.actions_tab)
+    qtbot.mouseClick(w.actions_tab.new_button, Qt.MouseButton.LeftButton)
+    assert [a.name for a in config.load(path).custom_actions] == ["Bullets"]
+    assert not w.has_unsaved_changes()

@@ -1,7 +1,8 @@
 import logging
+import re
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, Qt, QTimer
 
 from grifo.core.catalog import all_actions
 from grifo.ui import theme
@@ -250,3 +251,171 @@ def test_all_favorites_hide_the_other_actions_heading(qtbot):
     qtbot.addWidget(tab)
     tab.show()
     assert not tab.others_title.isVisible() and not tab.no_favorites.isVisible()
+
+
+# --- custom actions ----------------------------------------------------------------------
+
+from grifo.adapters.storage import config  # noqa: E402
+from grifo.adapters.storage.config import Settings  # noqa: E402
+from grifo.adapters.storage.vault import PlainCipher, SecretStore  # noqa: E402
+from grifo.core.actions import CustomAction  # noqa: E402
+from grifo.services.settings_service import SettingsService  # noqa: E402
+from grifo.ui.settings.action_dialog import ActionFields  # noqa: E402
+
+
+class Asked:
+    """Scripted answers for the dialog and the delete question, and what was asked."""
+
+    def __init__(self):
+        self.fields = None
+        self.confirm = True
+        self.dialogs, self.questions = [], []
+
+    def ask_fields(self, action, parent):
+        self.dialogs.append(action)
+        return self.fields
+
+    def confirm_delete(self, question, parent):
+        self.questions.append(question)
+        return self.confirm
+
+
+@pytest.fixture
+def custom(qtbot, tmp_path):
+    path = tmp_path / "settings.json"
+    config.save(Settings(languages=["English"]), path)
+    service = SettingsService(
+        SecretStore(tmp_path / "vault", PlainCipher()), None, path, environ={}
+    )
+    asked = Asked()
+    tab = ActionsTab(
+        lambda: all_actions(["English"], service.settings.custom_actions),
+        lambda: service.settings.favorites,
+        service.set_favorites,
+        custom=service,
+        ask_fields=asked.ask_fields,
+        confirm_delete=asked.confirm_delete,
+    )
+    qtbot.addWidget(tab)
+    tab.show()
+    return tab, service, asked, path
+
+
+def add(tab, asked, name="Bullets", instructions="Make bullets", icon="list-details"):
+    asked.fields = ActionFields(name, "As a list", instructions, icon)
+    tab.new_action()
+    return next(k for k, item in tab.items.items() if item.action.name == name)
+
+
+def test_new_action_adds_a_row_saved_at_once(custom, qtbot):
+    tab, service, asked, path = custom
+    assert tab.new_button.isVisible()
+    qtbot.mouseClick(tab.new_button, Qt.MouseButton.LeftButton)  # cancelled: no answer
+    assert asked.dialogs == [None] and not service.custom_actions()
+    key = add(tab, asked)
+    assert re.fullmatch(r"custom:[0-9a-f]{8}", key)
+    item = tab.items[key]
+    assert item.isVisible() and item.tag is not None
+    assert item.edit_button.isVisible() and item.delete_button.isVisible()
+    assert config.load(path).custom_actions == [
+        CustomAction(key, "Bullets", "As a list", "Make bullets", "list-details")
+    ]
+
+
+def test_built_in_rows_have_no_edit_or_delete(custom):
+    tab, *_ = custom
+    assert tab.items["ai_fix"].edit_button is None and tab.items["uppercase"].delete_button is None
+
+
+def test_without_a_store_there_is_no_new_action_button(make):
+    tab, _ = make()
+    assert not tab.new_button.isVisible()
+
+
+def test_edit_opens_the_action_and_keeps_its_id(custom, qtbot):
+    tab, service, asked, path = custom
+    key = add(tab, asked)
+    old_row = tab.items[key]
+    asked.fields = ActionFields("Bullet list", "", "Make a bullet list", "wand")
+    qtbot.mouseClick(old_row.edit_button, Qt.MouseButton.LeftButton)
+    assert asked.dialogs[-1] == CustomAction(
+        key, "Bullets", "As a list", "Make bullets", "list-details"
+    )
+    saved = config.load(path).custom_actions
+    assert [(a.id, a.name, a.instructions, a.icon) for a in saved] == [
+        (key, "Bullet list", "Make a bullet list", "wand")
+    ]
+    assert tab.items[key] is not old_row and tab.items[key].action.name == "Bullet list"
+    assert not old_row.isVisible()
+
+
+def test_cancelled_edit_changes_nothing(custom):
+    tab, service, asked, path = custom
+    key = add(tab, asked)
+    asked.fields = None
+    tab.edit_action(key)
+    assert config.load(path).custom_actions[0].name == "Bullets"
+
+
+def test_edit_of_an_action_deleted_meanwhile_just_refreshes(custom):
+    tab, service, asked, _ = custom
+    key = add(tab, asked)
+    service.delete_custom_action(key)
+    tab.edit_action(key)
+    assert asked.dialogs == [None] and key not in tab.items
+
+
+def test_delete_asks_and_removes_the_row_and_its_star(custom, qtbot):
+    tab, service, asked, path = custom
+    key = add(tab, asked)
+    tab.toggle(key)
+    asked.confirm = False
+    qtbot.mouseClick(tab.items[key].delete_button, Qt.MouseButton.LeftButton)
+    assert asked.questions == ["Delete “Bullets”?"] and key in tab.items
+    asked.confirm = True
+    qtbot.mouseClick(tab.items[key].delete_button, Qt.MouseButton.LeftButton)
+    on_disk = config.load(path)
+    assert on_disk.custom_actions == [] and on_disk.favorites == []
+    assert key not in tab.items and tab.no_favorites.isVisible()
+
+
+def test_a_rejected_change_shows_why_and_a_good_one_clears_it(custom):
+    tab, service, asked, _ = custom
+    asked.fields = ActionFields("  ", "", "Make bullets", "wand")
+    tab.new_action()
+    assert tab.error.isVisible() and not service.custom_actions()
+    assert tab.error.text() == "A custom action needs a name and an instruction."
+    add(tab, asked)
+    assert not tab.error.isVisible()
+
+
+def test_a_failed_write_shows_could_not_save(custom, monkeypatch):
+    tab, service, asked, _ = custom
+
+    def fail(*args):
+        raise OSError("read-only disk")
+
+    monkeypatch.setattr(service, "add_custom_action", fail)
+    asked.fields = ActionFields("Bullets", "", "Make bullets", "wand")
+    tab.new_action()
+    assert tab.error.text() == "Could not save: read-only disk"
+
+
+def test_default_delete_question_is_a_message_box(qtbot):
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    def answer(button_text):
+        def press():
+            for widget in QApplication.topLevelWidgets():
+                if isinstance(widget, QMessageBox) and widget.isVisible():
+                    assert widget.text() == "Delete “Bullets”?"
+                    for button in widget.buttons():
+                        if button.text().replace("&", "") == button_text:
+                            button.click()
+
+        QTimer.singleShot(0, press)
+
+    answer("Delete")
+    assert ActionsTab._confirm_with_dialog("Delete “Bullets”?", None) is True
+    answer("Cancel")
+    assert ActionsTab._confirm_with_dialog("Delete “Bullets”?", None) is False

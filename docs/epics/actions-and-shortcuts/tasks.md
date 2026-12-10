@@ -126,23 +126,30 @@ way.
     set in the palette after the window opened.
   - The palette's ★ uses the same `favorite` color.
 
-## T7 — Custom action editor (`ui/settings/action_dialog.py`, `ui/icon.py`, `services/settings_service.py`)  ·  [ ]
+## T7 — Custom action editor (`ui/settings/action_dialog.py`, `ui/icon.py`, `services/settings_service.py`)  ·  [x]
+Decided: custom actions are saved when the dialog's Save (or the delete question) is
+confirmed, like the stars, not with the window's Save. A favorite or shortcut of a custom
+action then never points to an action that Cancel threw away.
 - Acceptance (pytest-qt):
-  - **New action** opens the dialog with empty fields; Save is disabled until Name and
-    Instruction are non-blank.
-  - The Icon combo lists `available_icons()` (every `.svg` in `ui/assets/icons`), with
-    "sparkles" selected by default.
-  - Saving adds a row to the Actions tab; `draft().custom_actions` has the new action with
-    an id matching `^custom:[0-9a-f]{8}$`.
+  - **New action** (top right of the Actions tab) opens the dialog with empty fields; Save
+    is disabled until Name and Instruction are non-blank.
+  - The Icon combo lists `available_icons()` (every `.svg` in `ui/assets/icons` but the
+    interface's own star and grip), with "sparkles" selected by default.
+  - Saving adds a row to the Actions tab and to the saved settings at once; the new
+    action's id matches `^custom:[0-9a-f]{8}$`. A blank name or instruction is refused by
+    the service ("A custom action needs a name and an instruction."), a failed write shows
+    "Could not save: …".
   - `new_custom_action` with a generator that clashes once retries and returns a different
     id.
-  - Edit on a custom row opens the dialog filled in; saving changes name/instruction and
-    keeps the id.
+  - Edit on a custom row opens the dialog filled in; saving changes name/instruction/icon
+    and keeps the id and the place in the list.
   - Delete asks "Delete “Bullets”?"; confirming removes the row, its star and its shortcut
-    from the draft; cancelling changes nothing.
+    from the saved settings; cancelling changes nothing.
   - Built-in rows have no Edit/Delete.
+  - Custom action changes do not count as unsaved changes of the window.
   - `icon_name(action)` returns `action.icon` when it is set and exists, otherwise the
     first-version key map (translations → "language").
+  - T10 note: deleting a custom action with a shortcut must also release that shortcut.
 
 ## T8 — Action shortcuts in Settings (`ui/settings/actions_tab.py`, `services/settings_service.py`)  ·  [ ]
 - Acceptance (pytest-qt):

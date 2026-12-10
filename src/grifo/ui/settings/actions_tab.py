@@ -1,7 +1,8 @@
 """The Settings "Actions" tab: every action, with a star to make it a favorite.
 
 Favorites come first, in the order the palette shows them, and are reordered by
-dragging. Stars and new orders are saved at once, like Ctrl+D in the palette, so they are not
+dragging. Custom actions are created with New action and have Edit and Delete. Stars,
+orders and custom actions are saved at once, like Ctrl+D in the palette, so they are not
 part of the window's Save and Cancel.
 """
 
@@ -9,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from typing import Protocol
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt
 from PySide6.QtGui import QIcon, QMouseEvent
@@ -16,13 +18,15 @@ from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
+    QPushButton,
     QScrollArea,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from grifo.core.actions import Action, Kind
+from grifo.core.actions import CUSTOM_PREFIX, Action, ActionError, CustomAction, Kind
 from grifo.ui import theme
 from grifo.ui.icon import (
     GRIP,
@@ -32,6 +36,7 @@ from grifo.ui.icon import (
     icon_name,
     icon_pixmap,
 )
+from grifo.ui.settings.action_dialog import ActionFields, ask_for_action
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +48,59 @@ NO_FAVORITES = "No favorites: the palette shows every action"
 ADD_FAVORITE = "Add to favorites"
 REMOVE_FAVORITE = "Remove from favorites"
 DRAG_HINT = "Drag to reorder"
+DELETE_QUESTION = "Delete “{name}”?"
+
+AskFields = Callable[[CustomAction | None, QWidget], ActionFields | None]
+ConfirmDelete = Callable[[str, QWidget], bool]
+
+
+class CustomActionStore(Protocol):
+    """Saves custom actions at once (the settings service)."""
+
+    def custom_actions(self) -> list[CustomAction]:
+        """List the saved custom actions.
+
+        Returns:
+            The custom actions.
+        """
+
+    def add_custom_action(
+        self, name: str, description: str, instructions: str, icon: str
+    ) -> CustomAction:
+        """Create and save a custom action.
+
+        Args:
+            name: Name.
+            description: Description.
+            instructions: Instruction.
+            icon: Icon name.
+
+        Returns:
+            The new action.
+        """
+
+    def update_custom_action(
+        self, action_id: str, name: str, description: str, instructions: str, icon: str
+    ) -> CustomAction:
+        """Change and save a custom action.
+
+        Args:
+            action_id: Its id.
+            name: Name.
+            description: Description.
+            instructions: Instruction.
+            icon: Icon name.
+
+        Returns:
+            The changed action.
+        """
+
+    def delete_custom_action(self, action_id: str) -> None:
+        """Delete a custom action with its star and shortcut.
+
+        Args:
+            action_id: Its id.
+        """
 
 
 class ActionItem(QWidget):
@@ -58,17 +116,22 @@ class ActionItem(QWidget):
         icon: Shows the action's icon.
         tag: The "AI" tag, or `None` for local actions.
         grip: The drag handle, shown only on favorites.
+        action: The action shown (a changed action gets a new row).
+        edit_button: Opens the editor, on custom actions only (else `None`).
+        delete_button: Deletes the action, on custom actions only (else `None`).
     """
 
-    def __init__(self, action: Action, tab: ActionsTab):
+    def __init__(self, action: Action, tab: ActionsTab, editable: bool = False):
         """Create the row.
 
         Args:
             action: The action shown.
-            tab: The tab that handles the star and the dragging.
+            tab: The tab that handles the star, the dragging and the edit buttons.
+            editable: Whether to show Edit and Delete (custom actions).
         """
         super().__init__(objectName="actionItem")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.action = action
         self.key = action.key
         self._tab = tab
         self.favorite = False
@@ -81,7 +144,7 @@ class ActionItem(QWidget):
         self.icon = IconView(ICON_SIZE)
         self.icon.setPixmap(
             icon_pixmap(
-                action.icon or icon_name(action.key),
+                icon_name(action),
                 theme.current().muted,
                 ICON_SIZE,
                 self.devicePixelRatioF(),
@@ -107,12 +170,44 @@ class ActionItem(QWidget):
         layout.addWidget(self.star, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(texts, 1)
+        self.edit_button: QPushButton | None = None
+        self.delete_button: QPushButton | None = None
+        if editable:
+            self.edit_button = self._link("Edit", self._edit)
+            self.delete_button = self._link("Delete", self._delete)
+            layout.addWidget(self.edit_button, 0, Qt.AlignmentFlag.AlignVCenter)
+            layout.addWidget(self.delete_button, 0, Qt.AlignmentFlag.AlignVCenter)
         self.tag: QLabel | None = None
         if action.kind == Kind.AI:
             self.tag = QLabel("AI", objectName="aiTag")
             layout.addWidget(self.tag, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self.grip, 0, Qt.AlignmentFlag.AlignVCenter)
         self.set_favorite(False)
+
+    @staticmethod
+    def _link(text: str, slot: Callable[[], None]) -> QPushButton:
+        """Make a small link-style button.
+
+        Args:
+            text: The button text.
+            slot: Called on click (a bound method, so the row is not kept alive).
+
+        Returns:
+            The button.
+        """
+        button = QPushButton(text)
+        button.setProperty("link", True)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.clicked.connect(slot)
+        return button
+
+    def _edit(self) -> None:
+        """Open the editor for this custom action."""
+        self._tab.edit_action(self.key)
+
+    def _delete(self) -> None:
+        """Ask to delete this custom action."""
+        self._tab.delete_action(self.key)
 
     def set_favorite(self, favorite: bool) -> None:
         """Show the row as a favorite (filled gold star, drag grip) or not.
@@ -222,6 +317,8 @@ class ActionsTab(QWidget):
     Attributes:
         body: The widget inside the scroll area that holds the rows.
         items: The row of each action shown, by key.
+        new_button: Creates a custom action.
+        error: Says why a custom action could not be saved.
         favorites_title: The "Favorites" heading.
         no_favorites: Shown instead of favorites when there are none.
         others_title: The "All other actions" heading.
@@ -233,6 +330,9 @@ class ActionsTab(QWidget):
         load_favorites: Callable[[], list[str]],
         save_favorites: Callable[[list[str]], None],
         parent: QWidget | None = None,
+        custom: CustomActionStore | None = None,
+        ask_fields: AskFields | None = None,
+        confirm_delete: ConfirmDelete | None = None,
     ):
         """Create the tab and show the current actions.
 
@@ -242,11 +342,19 @@ class ActionsTab(QWidget):
             load_favorites: Reads the saved favorites.
             save_favorites: Saves a new favorite list at once; may raise `OSError`.
             parent: The parent widget.
+            custom: Creates, changes and deletes custom actions (saved at once); without
+                it there is no New action button and no Edit/Delete.
+            ask_fields: Shows the custom action dialog; defaults to the real one (tests
+                inject the answer).
+            confirm_delete: Asks "Delete “<name>”?"; defaults to a message box.
         """
         super().__init__(parent)
         self._actions = actions
         self._load_favorites = load_favorites
         self._save_favorites = save_favorites
+        self._custom = custom
+        self._ask_fields = ask_fields or ask_for_action
+        self._confirm_delete = confirm_delete or self._confirm_with_dialog
         self._favorites: list[str] = []
         self.items: dict[str, ActionItem] = {}
         self._pressed: str | None = None
@@ -263,8 +371,19 @@ class ActionsTab(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(self.body)
+        self.new_button = QPushButton("New action")
+        self.new_button.clicked.connect(self.new_action)
+        self.new_button.setVisible(custom is not None)
+        self.error = QLabel(objectName="saveError")
+        self.error.setWordWrap(True)
+        self.error.hide()
+        top = QHBoxLayout()
+        top.addWidget(self.error)
+        top.addStretch(1)
+        top.addWidget(self.new_button)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
+        layout.addLayout(top)
         layout.addWidget(scroll)
         self.refresh()
 
@@ -308,6 +427,94 @@ class ActionsTab(QWidget):
             return
         favorites[at], favorites[to] = favorites[to], favorites[at]
         self._store(favorites)
+
+    def new_action(self) -> None:
+        """Ask for a new custom action and save it."""
+        fields = self._ask_fields(None, self.window())
+        if fields is not None:
+            self._change(
+                self._custom.add_custom_action,
+                fields.name,
+                fields.description,
+                fields.instructions,
+                fields.icon,
+            )
+
+    def edit_action(self, key: str) -> None:
+        """Open a custom action in the dialog and save the changes.
+
+        Args:
+            key: The custom action's id.
+        """
+        action = next((a for a in self._custom.custom_actions() if a.id == key), None)
+        if action is None:
+            self.refresh()
+            return
+        fields = self._ask_fields(action, self.window())
+        if fields is not None:
+            self._change(
+                self._custom.update_custom_action,
+                key,
+                fields.name,
+                fields.description,
+                fields.instructions,
+                fields.icon,
+            )
+
+    def delete_action(self, key: str) -> None:
+        """Ask, then delete a custom action with its star and its shortcut.
+
+        Args:
+            key: The custom action's id.
+        """
+        name = self.items[key].action.name
+        if self._confirm_delete(DELETE_QUESTION.format(name=name), self.window()):
+            self._change(self._custom.delete_custom_action, key)
+
+    def _change(self, operation: Callable[..., object], *args: str) -> None:
+        """Run a custom action change, then show the list as saved.
+
+        Args:
+            operation: The settings service method.
+            *args: Its arguments.
+        """
+        try:
+            operation(*args)
+        except ActionError as exc:
+            self._show_error(str(exc))
+        except OSError as exc:
+            self._show_error(f"Could not save: {exc}")
+        else:
+            self.error.hide()
+        self.refresh()
+
+    def _show_error(self, message: str) -> None:
+        """Show why a change was not saved.
+
+        Args:
+            message: The reason.
+        """
+        self.error.setText(message)
+        self.error.show()
+
+    @staticmethod
+    def _confirm_with_dialog(question: str, parent: QWidget) -> bool:
+        """Ask in a message box (Delete or Cancel).
+
+        Args:
+            question: The question.
+            parent: The window to center on.
+
+        Returns:
+            Whether the user chose Delete.
+        """
+        box = QMessageBox(QMessageBox.Icon.Question, "Grifo — Settings", question, parent=parent)
+        delete = box.addButton("Delete", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        chosen = box.clickedButton() is delete
+        box.deleteLater()
+        return chosen
 
     def press(self, key: str, y: int) -> None:
         """Remember a press on a favorite; it becomes a drag once the mouse moves enough.
@@ -386,14 +593,16 @@ class ActionsTab(QWidget):
         favorites = [key for key in self._favorites if key in actions]
         others = [key for key in actions if key not in favorites]
         for key in list(self.items):
-            if key not in actions:
+            if actions.get(key) != self.items[key].action:  # gone, or edited
                 gone = self.items.pop(key)
                 gone.hide()
-                gone.deleteLater()
+                gone.deleteLater()  # later: its own Edit button may be running this
+        editable = self._custom is not None
         for key, action in actions.items():
             if key not in self.items:
-                self.items[key] = ActionItem(action, self)
-                self.items[key].setParent(self.body)
+                item = ActionItem(action, self, editable and key.startswith(CUSTOM_PREFIX))
+                item.setParent(self.body)
+                self.items[key] = item
         while self._rows.count():
             self._rows.takeAt(0)
         self._rows.addWidget(self.favorites_title)

@@ -131,7 +131,7 @@ class ActionRow(QWidget):
             favorite: Whether to show the favorite star.
         """
         super().__init__()
-        self.icon_name = action.icon or icon_name(action.key)
+        self.icon_name = icon_name(action)
         self.icon = IconView(ICON_SIZE)
         name = QLabel(action.name, objectName="actionName")
         self.description = QLabel(action.description, objectName="actionDescription")

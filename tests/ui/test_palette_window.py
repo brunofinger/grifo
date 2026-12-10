@@ -531,7 +531,7 @@ def test_each_action_row_has_an_icon(make):
     for i, action in enumerate(ACTIONS):
         row = w.list.itemWidget(w.list.item(i))
         assert isinstance(row.icon, IconView) and not row.icon.pixmap.isNull()
-        assert row.icon_name == icon_name(action.key)
+        assert row.icon_name == icon_name(action)
     w.repaint()  # paints the icons
 
 

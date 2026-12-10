@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPaintEvent, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
-from grifo.core.actions import TRANSLATE_PREFIX
+from grifo.core.actions import ICON_NAMES, TRANSLATE_PREFIX, Action
 
 ACCENT = "#2f6fdf"
 ICON_DIR = Path(__file__).parent / "assets" / "icons"
@@ -37,18 +37,30 @@ ACTION_ICONS = {
 }
 
 
-def icon_name(key: str) -> str:
+def icon_name(action: Action) -> str:
     """Choose the icon for an action.
 
     Args:
-        key: The action key.
+        action: The action.
 
     Returns:
-        The icon file name without `.svg` ("language" for every translation).
+        The icon file name without `.svg`: the action's own icon when it has a known one,
+        otherwise the built-in choice by key ("language" for every translation).
     """
-    if key.startswith(TRANSLATE_PREFIX):
+    if action.icon in ICON_NAMES:
+        return action.icon
+    if action.key.startswith(TRANSLATE_PREFIX):
         return "language"
-    return ACTION_ICONS.get(key, DEFAULT_ICON)
+    return ACTION_ICONS.get(action.key, DEFAULT_ICON)
+
+
+def available_icons() -> list[str]:
+    """List the icons a custom action can use (every icon file but the interface's own).
+
+    Returns:
+        Icon names, sorted.
+    """
+    return sorted(p.stem for p in ICON_DIR.glob("*.svg") if p.stem not in UI_ICONS)
 
 
 @cache

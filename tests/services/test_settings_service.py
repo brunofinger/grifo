@@ -328,3 +328,91 @@ def test_test_connection_chatgpt_signed_out(make):
 )
 def test_add_language(languages, text, expected):
     assert add_language(languages, text) == expected
+
+
+# --- custom actions ----------------------------------------------------------------------
+
+import re  # noqa: E402
+
+from grifo.core.actions import CustomAction  # noqa: E402
+from grifo.core.shortcuts import ActionHotkey  # noqa: E402
+from grifo.services.settings_service import new_custom_action  # noqa: E402
+
+
+def test_new_custom_action_trims_and_gets_a_custom_id():
+    action = new_custom_action(
+        " Bullets ", " As a list ", " Turn into bullets ", "list-details", []
+    )
+    assert re.fullmatch(r"custom:[0-9a-f]{8}", action.id)
+    assert (action.name, action.description, action.instructions, action.icon) == (
+        "Bullets",
+        "As a list",
+        "Turn into bullets",
+        "list-details",
+    )
+
+
+def test_new_custom_action_retries_when_the_id_is_taken():
+    tokens = iter(["aaaaaaaa", "aaaaaaaa", "bbbbbbbb"])
+    taken = [CustomAction("custom:aaaaaaaa", "Old", "", "x")]
+    action = new_custom_action("New", "", "Do it", "wand", taken, token=lambda: next(tokens))
+    assert action.id == "custom:bbbbbbbb"
+
+
+@pytest.mark.parametrize(("name", "instructions"), [("", "Do it"), ("  ", "Do it"), ("N", " ")])
+def test_new_custom_action_needs_a_name_and_an_instruction(name, instructions):
+    with pytest.raises(ActionError, match="needs a name and an instruction"):
+        new_custom_action(name, "", instructions, "wand", [])
+
+
+def test_unknown_icon_falls_back_and_long_texts_are_cut():
+    action = new_custom_action("N" * 99, "D" * 999, "I" * 9999, "no-such-icon", [])
+    assert action.icon == "sparkles"
+    assert (len(action.name), len(action.description), len(action.instructions)) == (
+        60,
+        120,
+        4000,
+    )
+
+
+def test_add_custom_action_saves_at_once(make, path):
+    svc = make()
+    action = svc.add_custom_action("Bullets", "", "Turn into bullets", "list-details")
+    assert config.load(path).custom_actions == [action]
+    assert svc.custom_actions() == [action]
+
+
+def test_update_custom_action_keeps_the_id_and_position(make, path):
+    svc = make()
+    first = svc.add_custom_action("A", "", "Do A", "wand")
+    second = svc.add_custom_action("B", "", "Do B", "wand")
+    edited = svc.update_custom_action(first.id, " A2 ", "new", " Do A2 ", "bulb")
+    assert edited == CustomAction(first.id, "A2", "new", "Do A2", "bulb")
+    assert config.load(path).custom_actions == [edited, second]
+
+
+def test_update_of_an_unknown_custom_action_fails(make):
+    with pytest.raises(ActionError, match="no longer exists"):
+        make().update_custom_action("custom:00000000", "A", "", "Do", "wand")
+
+
+def test_delete_custom_action_drops_its_star_and_shortcut(make, path):
+    svc = make()
+    action = svc.add_custom_action("Bullets", "", "Turn into bullets", "wand")
+    svc.set_favorites(["ai_fix", action.id])
+    svc._commit(
+        action_hotkeys={action.id: ActionHotkey("ctrl+shift+b"), "ai_fix": ActionHotkey("alt+f")}
+    )
+    svc.delete_custom_action(action.id)
+    on_disk = config.load(path)
+    assert on_disk.custom_actions == [] and on_disk.favorites == ["ai_fix"]
+    assert list(on_disk.action_hotkeys) == ["ai_fix"]
+    svc.delete_custom_action(action.id)  # already gone: nothing happens
+
+
+def test_save_keeps_favorites_of_custom_actions(make, path):
+    svc = make()
+    action = svc.add_custom_action("Bullets", "", "Turn into bullets", "wand")
+    svc.set_favorites([action.id])
+    svc.save(svc.settings, None)
+    assert config.load(path).favorites == [action.id]

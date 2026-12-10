@@ -38,7 +38,7 @@ from grifo.services.settings_service import (
 )
 from grifo.services.worker import run_in_background
 from grifo.ui import theme
-from grifo.ui.settings.actions_tab import ActionsTab
+from grifo.ui.settings.actions_tab import ActionsTab, AskFields, ConfirmDelete
 from grifo.ui.settings.welcome import ChatGPTWelcome
 
 log = logging.getLogger(__name__)
@@ -78,6 +78,8 @@ class SettingsWindow(QWidget):
         open_url: Callable[[str], None],
         title_bar: Callable[[int, bool], None] | None = None,
         ask_to_save: Callable[[], str] | None = None,
+        ask_fields: AskFields | None = None,
+        confirm_delete: ConfirmDelete | None = None,
     ):
         """Build the window from the current settings.
 
@@ -88,6 +90,9 @@ class SettingsWindow(QWidget):
             ask_to_save: Asks what to do with unsaved changes when the window is closed;
                 returns `save`, `discard` or `cancel`. Defaults to a message box (tests
                 inject an answer).
+            ask_fields: Shows the custom action dialog; defaults to the real one.
+            confirm_delete: Asks before deleting a custom action; defaults to a message
+                box.
         """
         super().__init__(objectName="settings")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -132,7 +137,13 @@ class SettingsWindow(QWidget):
         self.general_tab = self._page(common)
         self.ai_tab = self._build_ai_tab()
         self.actions_tab = ActionsTab(
-            self._draft_actions, self._saved_favorites, self._service.set_favorites, self
+            self._draft_actions,
+            self._saved_favorites,
+            self._service.set_favorites,
+            self,
+            custom=self._service,
+            ask_fields=ask_fields,
+            confirm_delete=confirm_delete,
         )
         self.tabs.addTab(self.general_tab, "General")
         self.tabs.addTab(self.ai_tab, "AI")
