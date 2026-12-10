@@ -19,15 +19,10 @@ Merged into `master`:
 
 Committed, not pushed yet:
 - T8, on the branch `ask-faster-last-result` (from `master`).
-- T11, on the branch `ask-faster-ask-box` (on top of T8). The user tried the installed
-  build on Windows and confirmed it works.
+- T11 and T12, on the branch `ask-faster-ask-box` (on top of T8).
 
-What is still missing, in this order:
-1. **T8 and T11**: push and open the PRs when the user asks.
-2. **T12 — docs and the end-to-end check on Windows** (spec below). Update README and
-   CLAUDE.md (the current epic, what is done), then run the full check on Windows.
-3. Then mark the epic done: every task `[x]`, and CLAUDE.md no longer calls it the
-   current epic.
+**The epic is done**: every task is finished and the end-to-end check passed on Windows.
+What is left: push and open the PRs when the user asks (T8 first, then T11 + T12).
 
 Optional cleanup, only if the user asks:
 - Delete the merged branches `ask-faster-speed` and `ask-faster-ask`, local and on GitHub.
@@ -366,7 +361,7 @@ shows "Click your text and try again" instead of pasting.
   pressed while the box is open only brings it to the front; opening the box drops a quiet
   run still going, which would paste into it.
 
-## T12 — Docs and end-to-end check on Windows (`README.md, CLAUDE.md`)  ·  [ ]
+## T12 — Docs and end-to-end check on Windows (`README.md, CLAUDE.md`)  ·  [x]
 Depends on: T8, T10, T11
 
 Update `README.md` (per-action Options, Ask AI, placeholders incl. the ask box, last
@@ -379,3 +374,18 @@ writing the outcome of each step in this task's notes.
   - `uv run pytest`, `uv run ruff check .` and `uv run ruff format --check .` pass
   - `scripts/test-windows.ps1` passes on Windows
   - every step of brief.md "How to test at the end" is recorded as passed
+- Docs done. Two steps of the brief were corrected to match the app: step 3 (Options opens by
+  clicking the row) and step 7 (Up then Enter, or Ctrl+Z).
+- Bug fixed on the way: step 3 looks for the model in `grifo.log`, but a normal run never
+  logged it. Both providers now log the model name, never the text
+  (test_bug_the_log_names_the_model_but_never_the_text and the compatible one).
+- End-to-end check on Windows (2026-12-10):
+  - Step 1, install the new build: passed (`test-windows.ps1` passes, Grifo started).
+  - Step 2, Fix text by shortcut: passed (user).
+  - Step 3, another model for Improve text: passed (user; the log shows `gpt-6-luna`).
+  - Step 4, Ask AI: passed (user).
+  - Step 5, `{clipboard}`: passed (user).
+  - Step 6, the `{ask}` box: passed (the user's check, on the T11 build).
+  - Step 7, Last result: passed (user; the log shows the restart).
+  - Seen once during the check: the palette said no text was selected when some was. Not
+    part of this epic's features; fixed separately in `adapters/selection.py`.

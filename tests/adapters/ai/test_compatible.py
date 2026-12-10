@@ -319,3 +319,12 @@ def test_compatible_reset_effort_memory():
     compatible.reset_effort_memory()
     provider.complete(PROMPT, CallOptions(None, "low"))
     assert "reasoning_effort" in q.bodies()[-1]
+
+
+def test_bug_the_log_names_the_compatible_model_but_never_the_text(caplog):
+    caplog.set_level("INFO")
+    q = Queue(httpx.Response(200, json=ok_body("ANSWER")))
+    make_effort(q).complete(Prompt("INSTRUCTIONS", "SELECTED"), CallOptions("llama-fast"))
+    assert "Asking the compatible API, model llama-fast" in caplog.text
+    for text in ("INSTRUCTIONS", "SELECTED", "ANSWER"):
+        assert text not in caplog.text

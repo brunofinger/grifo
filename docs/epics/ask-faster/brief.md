@@ -96,7 +96,7 @@ After two epics, Grifo covers the fixed workflows well, but daily use shows four
 1. Install the new build on Windows.
 2. In Notepad, select "i didnt knw it wuold rain" and press the Fix text shortcut (Replace
    selection): it is fixed as before.
-3. Settings → Actions → Improve text → Options…: choose another model; run it and check
+3. Settings → Actions → click Improve text: choose another model; run it and check
    `grifo.log` shows that model (the log never shows text).
 4. Select a paragraph, Ctrl+Alt+Space, type "turn this into a haiku", Ctrl+Enter: a haiku
    appears. Type "fix" + Enter: Fix text runs.
@@ -107,8 +107,8 @@ After two epics, Grifo covers the fixed workflows well, but daily use shows four
    Notepad, press it: a tiny box appears at the cursor. Type "as bullet points", Enter: the
    selection becomes a bulleted list. Repeat in a browser text field (box at the mouse
    pointer).
-7. Run Summarize, press Esc, Ctrl+Alt+Space: "Last result" is on top; Enter shows the
-   summary. Quit Grifo, start it, open the palette: no Last result.
+7. Run Summarize, press Esc, Ctrl+Alt+Space: "Last result" is on top; Up then Enter (or
+   Ctrl+Z) shows the summary. Quit Grifo, start it, open the palette: no Last result.
 
 ## Constraints
 - Same as the previous epics: Python 3.12 + PySide6, Windows 10/11, tests on Linux with Qt

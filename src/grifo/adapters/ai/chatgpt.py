@@ -369,6 +369,7 @@ class ChatGPTProvider:
         effort = options.effort if options else None
         if effort and _NO_EFFORT.rejects(model):
             effort = None
+        log.info("Asking ChatGPT, model %s", model)
         token = self._access_token()
         retried: set[str] = set()
         while True:

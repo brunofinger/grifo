@@ -11,6 +11,16 @@ pasted straight over the selection.
 >
 > Actions and shortcuts: custom actions, favorites and a global shortcut per action
 > (T0–T11). Planning in [`docs/epics/actions-and-shortcuts/`](docs/epics/actions-and-shortcuts/).
+>
+> Ask, faster: a model per action, Ask AI, placeholders and the last result. Planning in
+> [`docs/epics/ask-faster/`](docs/epics/ask-faster/).
+
+## Ask AI
+Type any instruction in the palette's search, such as "turn this into a haiku", and press
+**Ctrl+Enter**: the AI gets it together with the selected text. The same thing is the last
+row of the list, **Ask AI**. Plain **Enter** still runs the selected action, and runs Ask AI
+only when no action matches. The instruction is used once; to keep it, create a custom
+action.
 
 ## Custom actions
 Settings → Actions → **New action**: give it a name, an icon and the instruction for the AI
@@ -18,14 +28,34 @@ Settings → Actions → **New action**: give it a name, an icon and the instruc
 built-in ones and runs through the AI you chose in Settings → AI. Edit or delete it from its
 row.
 
+## Placeholders
+The instruction of a custom action can use:
+- `{clipboard}` — what you had copied before selecting the text. With "Write a short reply
+  covering: {clipboard}", copy your notes, select the message and run it. Your clipboard is
+  kept. It also works in an instruction typed for Ask AI.
+- `{ask}` — Grifo asks you for a short text each time. "Rewrite this {ask}" can become
+  "Rewrite this as bullet points". Picked in the palette, the action asks there; run from its
+  own shortcut, it asks in a tiny box at the text cursor. **Enter** runs it, **Esc** cancels.
+
+## Last result
+Closed the palette too soon? Open it again and pick **Last result**, the first row while the
+search is empty, or press **Ctrl+Z** when there is no typing to undo. It shows the result
+again, with Copy and Replace, without calling the AI. Only the latest result is kept, in
+memory, until Grifo quits; it is never written to disk.
+
 ## Favorites
 Star the actions you use most (in Settings → Actions, or with **Ctrl+D** on a palette row).
 The palette then opens with only your favorites, in your order; type to search every
 action. Reorder them by dragging the grip, or with **Alt+Up/Down** on a star.
 
+## Options
+In Settings → Actions, click an action to open its options:
+- **Model** — the AI model this action uses. **Default** follows the AI tab. The choice is
+  kept separately for ChatGPT and for the compatible API. Local actions have no model.
+- **Shortcut** and **Then** — see below.
+
 ## Action shortcuts
-Give any action its own global shortcut (Settings → Actions → **Set shortcut**) and choose
-what happens next:
+Give any action its own global shortcut in its options and choose what happens next:
 - **Replace selection** — the text is changed in place. Only a tiny progress bar shows above
   the text cursor while it runs; nothing takes the focus. With nothing selected, the action
   runs on the word just typed, so a "Fix text" shortcut fixes a misspelled word as you type.
@@ -114,16 +144,17 @@ src/grifo/
 ```
 Rules: Google-style docstrings on every function, unit tests for all new code and a
 regression test for every fixed bug. Details in
-[`docs/epics/first-version/plan.md`](docs/epics/first-version/plan.md) and
-[`docs/epics/actions-and-shortcuts/plan.md`](docs/epics/actions-and-shortcuts/plan.md).
+[`docs/epics/first-version/plan.md`](docs/epics/first-version/plan.md),
+[`docs/epics/actions-and-shortcuts/plan.md`](docs/epics/actions-and-shortcuts/plan.md) and
+[`docs/epics/ask-faster/plan.md`](docs/epics/ask-faster/plan.md).
 
 ## Known limitations
 - Programs running as administrator don't receive Grifo's simulated Ctrl+C/Ctrl+V (the
   palette opens with no text).
 - With nothing selected, some editors (VS Code) copy the whole line, so an action shortcut
   works on the line instead of the word just typed.
-- Browsers and Electron programs don't report their text cursor: the progress bar shows
-  above the mouse pointer instead.
+- Browsers and Electron programs don't report their text cursor: the progress bar and
+  the `{ask}` box show above the mouse pointer instead.
 
 ## License
 GPL-3.0 — see [LICENSE](LICENSE).
