@@ -12,12 +12,27 @@ T5–T8 · **PR 3 Ask box and docs** T11–T12.
 
 ## Status (handoff, 2026-12-10)
 
-- **PR 1** (T1–T4, T10) is merged into `master`:
-  [brunofinger/grifo#1](https://github.com/brunofinger/grifo/pull/1).
-- **PR 2** is in progress on the local branch `ask-faster-ask`, which has not been pushed
-  yet. T5 (`ada6ff3`), T6 (`1d9cad1`) and T7 (`df26758`) are committed.
-- **Next: T8**, the in-memory last result. Then push `ask-faster-ask` and open PR 2
-  (T5–T8). After that, PR 3: T11 (the {ask} box for shortcut runs), then T12.
+Merged into `master`:
+- [brunofinger/grifo#1](https://github.com/brunofinger/grifo/pull/1): T1–T4 and T10.
+- [brunofinger/grifo#2](https://github.com/brunofinger/grifo/pull/2): T5, T6 and T7.
+  PR 2 went in without T8, at the user's request.
+
+What is still missing, in this order (start each from `master` on a new branch, e.g.
+`ask-faster-last-result`):
+1. **T8 — in-memory last result** (spec below): `services/last_result.py`, a "Last result"
+   row at the top while the search is empty, and Ctrl+Z when the search has nothing to
+   undo. It is never written to disk.
+2. **T11 — the {ask} box for shortcut runs** (spec below). Until it lands, an action's
+   own shortcut runs `{ask}` actions with an empty answer; T11 should also stop that.
+   Because it touches `adapters/windows/`, run `scripts/test-windows.ps1`.
+3. **T12 — docs and the end-to-end check on Windows** (spec below). Update README and
+   CLAUDE.md (the current epic, what is done), then run the full check on Windows.
+4. Then mark the epic done: every task `[x]`, and CLAUDE.md no longer calls it the
+   current epic.
+
+Optional cleanup, only if the user asks:
+- Delete the merged branches `ask-faster-speed` and `ask-faster-ask`, local and on GitHub.
+- Delete the old local branch `actions-and-shortcuts`, whose remote is gone.
 
 Workflow the user wants:
 - One task at a time: implement it, stage it, and let the user review before
@@ -29,7 +44,6 @@ Workflow the user wants:
   the PR. There is no CI, so the local checks are the only checks.
 
 Things learned along the way:
-- An action's own shortcut still runs `{ask}` actions with an empty answer until T11.
 - Testing end to end in `tests/test_app.py`:
   - set `grifo.palette_service._factory` to return a fake provider (see
     `RecordingProvider`); the fake needs `check_ready()`.
