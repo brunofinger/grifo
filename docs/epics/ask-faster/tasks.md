@@ -21,10 +21,10 @@ Merged into `master`:
   "No text selected" showing when there was a selection.
 
 **The epic is done**: every task is finished and merged, and the end-to-end check passed on
-Windows. There is no next task planned: ask the user what comes next.
+Windows. The next epic is [`../screen-text/`](../screen-text/tasks.md).
 
-After the epic, on the branch `selected-row-contrast`: the texts of the selected palette row
-and of the "Thinking…" row of a shortcut run were hard or impossible to read.
+After the epic, [brunofinger/grifo#5](https://github.com/brunofinger/grifo/pull/5) (merged)
+made the selected palette row and the "Thinking…" row of a shortcut run readable.
 
 Optional cleanup, only if the user asks:
 - Delete the merged branches `ask-faster-speed`, `ask-faster-ask`, `ask-faster-last-result`
