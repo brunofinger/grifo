@@ -74,7 +74,7 @@ def client():
 def make(qtbot, store, client, tmp_path):
     made = []
 
-    def _make(desktop=None, ok=True, autostart=None, taken=()):
+    def _make(desktop=None, ok=True, autostart=None, taken=(), recognizer=None):
         holder = {}
         taken = set(taken) | (set() if ok else {"ctrl+alt+space"})
 
@@ -88,6 +88,7 @@ def make(qtbot, store, client, tmp_path):
             desktop=desktop,
             listener_factory=factory,
             autostart=autostart,
+            recognizer=recognizer,
             config_file=tmp_path / "settings.json",
             open_url=lambda url: None,
             copy=lambda text: None,
@@ -643,6 +644,9 @@ def test_windows_parts_uses_win32(monkeypatch):
         "grifo.adapters.windows.autostart.set_autostart",
         lambda enabled, command: calls.append((enabled, command)),
     )
+    ocr = types.ModuleType("grifo.adapters.windows.ocr")
+    ocr.WindowsTextRecognizer = lambda: "recognizer"
+    monkeypatch.setitem(sys.modules, "grifo.adapters.windows.ocr", ocr)
     import grifo.adapters.windows as windows_pkg
 
     monkeypatch.setattr("grifo.adapters.windows.effects.windows_build", lambda: 0)
@@ -650,6 +654,7 @@ def test_windows_parts_uses_win32(monkeypatch):
     monkeypatch.setattr(windows_pkg, "win32", fake, raising=False)
     parts = app.windows_parts()
     assert parts.desktop == "desktop" and parts.listener_factory == "listener-class"
+    assert parts.recognizer == "recognizer"
     parts.autostart(True)
     assert calls == [(True, f'"{sys.executable}" -m grifo')]
     assert parts.effects.popup(1, False) is False  # not Windows 11 here: build 0
@@ -1041,3 +1046,42 @@ def test_a_new_ask_box_replaces_the_old_one_and_quitting_deletes_it(make, tmp_pa
     assert not shiboken6.isValid(first) and second.isVisible()
     grifo.quit()
     assert not shiboken6.isValid(second) and grifo.ask_box is None
+
+
+# --- text from the screen ----------------------------------------------------------------
+
+
+class FakeRecognizer:
+    def __init__(self, error=None):
+        self.error = error
+
+    def languages(self):
+        if self.error is not None:
+            raise self.error
+        return [("en-US", "English"), ("pt-BR", "Portuguese")]
+
+
+def test_settings_lists_the_languages_windows_can_read(make):
+    box = make(recognizer=FakeRecognizer()).open_settings().text_language
+    assert [box.itemData(i) for i in range(box.count())] == ["", "en-US", "pt-BR"]
+
+
+def test_settings_open_when_the_languages_cannot_be_listed(make):
+    window = make(recognizer=FakeRecognizer(OSError("no WinRT"))).open_settings()
+    assert window.isVisible() and window.text_language.count() == 1
+    assert not window.text_language_help.isVisible()
+
+
+def test_taken_text_from_screen_shortcut_is_reported_at_start(make, tmp_path):
+    config.save(Settings(screen_hotkey="ctrl+shift+o"), tmp_path / "settings.json")
+    grifo = make(taken={"ctrl+shift+o"})
+    grifo.start()
+    assert grifo.listener.active == {"palette": "ctrl+alt+space"}
+    assert "used by another program" in grifo.settings_window.screen_hotkey_error.text()
+
+
+def test_text_from_screen_shortcut_does_not_open_the_palette(make):
+    desktop = FakeDesktop()
+    grifo = make(desktop=desktop)
+    grifo.on_hotkey("screen_text")
+    assert grifo.palette is None and desktop.calls == []

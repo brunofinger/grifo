@@ -33,9 +33,18 @@ from grifo.core.actions import (
     CustomAction,
 )
 from grifo.core.catalog import all_actions, known_keys
-from grifo.core.shortcuts import PALETTE, ActionHotkey, binding_id, bindings, conflicts
+from grifo.core.shortcuts import (
+    PALETTE,
+    SCREEN_TEXT,
+    ActionHotkey,
+    binding_id,
+    bindings,
+    conflicts,
+)
 
 __all__ = ["API_KEY_ENV", "Settings", "SettingsService", "SignInOutcome", "add_language"]
+
+SCREEN_TEXT_NAME = "Text from screen"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -311,8 +320,8 @@ class SettingsService:
             ValueError: If the palette shortcut is invalid.
             HotkeyError: If a shortcut could not be registered (another program uses it),
                 with the message for each; nothing was saved.
-            ActionError: If an action shortcut is invalid or already used; nothing was
-                saved.
+            ActionError: If the "Text from screen" shortcut or an action's is invalid or
+                already used; nothing was saved.
             OSError: If the file cannot be written; the previous shortcut is restored.
         """
         parse_hotkey(new.hotkey)
@@ -330,11 +339,10 @@ class SettingsService:
             for key, value in new.action_models.items()
             if key in known and (models := {p: m.strip() for p, m in value.items() if m.strip()})
         }
-        names = {binding_id(a.key): a.name for a in actions}
         problems = {b: p for b, p in self.hotkey_problems(new).items() if b != PALETTE}
         if problems:  # the window blocks Save first; this is the safety net
             bid, problem = next(iter(problems.items()))
-            raise ActionError(f"{names[bid]}: {problem}")
+            raise ActionError(f"{self._binding_names(new)[bid]}: {problem}")
         wanted = dataclasses.replace(new, hotkey=hotkey, action_hotkeys=action_hotkeys)
         failures = self._register(bindings(wanted))
         if failures:
@@ -352,6 +360,8 @@ class SettingsService:
                 favorites=[key for key in current.favorites if key in known],
                 action_hotkeys=action_hotkeys,
                 action_models=action_models,
+                screen_hotkey=new.screen_hotkey.strip(),
+                ocr_language=new.ocr_language,
             )
         except OSError:
             self._register(bindings(current))
@@ -372,6 +382,19 @@ class SettingsService:
         """
         return self._register_hotkeys(wanted) if self._register_hotkeys is not None else {}
 
+    def _binding_names(self, settings: Settings) -> dict[str, str]:
+        """Name everything that can have a shortcut, for messages.
+
+        Args:
+            settings: The settings (for the translation languages).
+
+        Returns:
+            Binding id → action name, "Text from screen" or "the palette".
+        """
+        actions = all_actions(list(settings.languages), self.settings.custom_actions)
+        names = {binding_id(a.key): a.name for a in actions}
+        return names | {PALETTE: "the palette", SCREEN_TEXT: SCREEN_TEXT_NAME}
+
     def _hotkey_names(self, settings: Settings) -> dict[str, tuple[str, str]]:
         """Name every binding of some settings, for messages.
 
@@ -379,11 +402,9 @@ class SettingsService:
             settings: The settings.
 
         Returns:
-            Binding id → (action name or "the palette", shortcut text).
+            Binding id → (name from `_binding_names`, shortcut text).
         """
-        actions = all_actions(list(settings.languages), self.settings.custom_actions)
-        names = {binding_id(a.key): a.name for a in actions}
-        names[PALETTE] = "the palette"
+        names = self._binding_names(settings)
         return {bid: (names.get(bid, bid), text) for bid, text in bindings(settings).items()}
 
     def failure_messages(self, failures: dict[str, str], settings: Settings) -> dict[str, str]:
@@ -430,7 +451,7 @@ class SettingsService:
         )
 
     def hotkey_problems(self, draft: Settings) -> dict[str, str]:
-        """Check every shortcut of the window: the palette's and the actions'.
+        """Check every shortcut of the window.
 
         Args:
             draft: The settings as they are in the window.
@@ -440,9 +461,7 @@ class SettingsService:
             the palette shortcut), for each shortcut with a problem. Shortcuts of actions
             that no longer exist are ignored.
         """
-        actions = all_actions(list(draft.languages), self.settings.custom_actions)
-        names = {binding_id(a.key): a.name for a in actions}
-        names[PALETTE] = "the palette"
+        names = self._binding_names(draft)
         wanted = {bid: text for bid, text in bindings(draft).items() if bid in names}
         problems = {
             bid: "Invalid shortcut" for bid, text in wanted.items() if not self.valid_hotkey(text)

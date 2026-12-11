@@ -26,6 +26,7 @@ class ActionHotkey:
 
 
 PALETTE = "palette"
+SCREEN_TEXT = "screen_text"
 ACTION_PREFIX = "action:"
 
 
@@ -34,10 +35,12 @@ class HotkeySettings(Protocol):
 
     Attributes:
         hotkey: The palette shortcut.
+        screen_hotkey: The shortcut of "Text from screen"; blank means none.
         action_hotkeys: Action key → its shortcut.
     """
 
     hotkey: str
+    screen_hotkey: str
     action_hotkeys: Mapping[str, ActionHotkey]
 
 
@@ -57,13 +60,16 @@ def bindings(settings: HotkeySettings) -> dict[str, str]:
     """List every global shortcut to register.
 
     Args:
-        settings: The settings (the palette shortcut and the action shortcuts).
+        settings: The settings (the palette, "Text from screen" and action shortcuts).
 
     Returns:
-        Binding id → shortcut text, trimmed: the palette first, then each action that has
-        a shortcut, in settings order. Actions with a blank shortcut are left out.
+        Binding id → shortcut text, trimmed: the palette first, then "Text from screen",
+        then each action, in settings order. Except for the palette, blank shortcuts are
+        left out.
     """
     found = {PALETTE: settings.hotkey.strip()}
+    if settings.screen_hotkey.strip():
+        found[SCREEN_TEXT] = settings.screen_hotkey.strip()
     for key, action_hotkey in settings.action_hotkeys.items():
         if action_hotkey.hotkey.strip():
             found[binding_id(key)] = action_hotkey.hotkey.strip()

@@ -10,9 +10,17 @@ from grifo.adapters.ai.chatgpt_auth import AuthError, SignInResult
 from grifo.adapters.storage import config
 from grifo.adapters.storage.config import Settings
 from grifo.adapters.storage.vault import ChatGPTTokens, PlainCipher, SecretStore
+from grifo.core.screen import NO_OCR_LANGUAGE
+from grifo.core.shortcuts import PALETTE, SCREEN_TEXT, ActionHotkey
 from grifo.services.settings_service import SettingsService
 from grifo.ui.settings.welcome import BODY, TITLE, ChatGPTWelcome
-from grifo.ui.settings.window import ENV_KEY_TEXT, UNSAVED_TEXT, WAITING, SettingsWindow
+from grifo.ui.settings.window import (
+    ENV_KEY_TEXT,
+    ONE_LANGUAGE_HELP,
+    UNSAVED_TEXT,
+    WAITING,
+    SettingsWindow,
+)
 
 MODELS = [
     {"slug": "gpt-5", "display_name": "GPT-5", "visibility": "list"},
@@ -98,7 +106,7 @@ def make(qtbot, store, path, auth, fake_api, urls, asks):
         asks.count += 1
         return asks.answer
 
-    def _make(environ=None, settings=None):
+    def _make(environ=None, settings=None, text_languages=None):
         if settings is not None:
             config.save(settings, path)
         service = SettingsService(
@@ -109,7 +117,7 @@ def make(qtbot, store, path, auth, fake_api, urls, asks):
             sign_in_fn=auth.sign_in,
             revoke_fn=auth.revoke,
         )
-        w = SettingsWindow(service, urls.append, ask_to_save=ask)
+        w = SettingsWindow(service, urls.append, ask_to_save=ask, text_languages=text_languages)
         qtbot.addWidget(w)
         w.show()
         return w
@@ -750,3 +758,85 @@ def test_no_action_problems_keeps_the_current_tab(make):
     w.tabs.setCurrentWidget(w.ai_tab)
     w.show_hotkey_problems({})
     assert w.tabs.currentWidget() is w.ai_tab
+
+
+# --- text from the screen ----------------------------------------------------------------
+
+ENGLISH, PORTUGUESE = ("en-US", "English (United States)"), ("pt-BR", "Portuguese (Brazil)")
+
+
+def language_choices(w):
+    return [w.text_language.itemText(i) for i in range(w.text_language.count())]
+
+
+def test_text_from_screen_settings_are_saved(make, path):
+    w = make(text_languages=[ENGLISH, PORTUGUESE])
+    assert w.screen_hotkey.text() == "" and not w.has_unsaved_changes()
+    assert language_choices(w) == ["Automatic", ENGLISH[1], PORTUGUESE[1]]
+    assert w.text_language.currentText() == "Automatic"
+    assert not w.text_language_help.isVisible()
+    w.text_language.setCurrentIndex(2)
+    assert w.has_unsaved_changes()
+    w.text_language.setCurrentIndex(0)
+    w.screen_hotkey.setText(" ctrl+shift+o ")
+    assert w.has_unsaved_changes()
+    w.text_language.setCurrentIndex(2)
+    w.save_button.click()
+    saved = config.load(path)
+    assert saved.screen_hotkey == "ctrl+shift+o" and saved.ocr_language == "pt-BR"
+
+
+def test_saved_text_from_screen_settings_are_shown(make):
+    saved = Settings(screen_hotkey="ctrl+shift+o", ocr_language="PT-br")
+    w = make(settings=saved, text_languages=[ENGLISH, PORTUGUESE])
+    assert w.screen_hotkey.text() == "ctrl+shift+o"
+    assert w.text_language.currentText() == PORTUGUESE[1] and w.text_language.count() == 3
+
+
+@pytest.mark.parametrize(
+    ("installed", "help_text"), [([ENGLISH], ONE_LANGUAGE_HELP), ([], NO_OCR_LANGUAGE)]
+)
+def test_few_text_languages_say_how_to_add_one(make, installed, help_text):
+    w = make(text_languages=installed)
+    assert w.text_language_help.isVisible() and w.text_language_help.text() == help_text
+
+
+@pytest.mark.parametrize(
+    ("installed", "shown"), [([ENGLISH], "pt-BR (not installed)"), (None, "pt-BR")]
+)
+def test_a_missing_text_language_is_kept(make, path, installed, shown):
+    w = make(settings=Settings(ocr_language="pt-BR"), text_languages=installed)
+    assert w.text_language.currentText() == shown
+    w.save_button.click()
+    assert config.load(path).ocr_language == "pt-BR"
+
+
+def test_text_from_screen_shortcut_problems_block_save(make):
+    w = make(settings=Settings(action_hotkeys={"ai_fix": ActionHotkey("ctrl+shift+k")}))
+    w.screen_hotkey.setText("ctrl+")
+    assert w.screen_hotkey_error.isVisible() and not w.save_button.isEnabled()
+    assert w.screen_hotkey_error.text() == "Invalid shortcut"
+    w.screen_hotkey.setText("ctrl+alt+space")
+    assert w.screen_hotkey_error.text() == "Already used by the palette"
+    assert w.hotkey_error.text() == "Already used by Text from screen"
+    w.screen_hotkey.setText("ctrl+shift+k")
+    assert w.screen_hotkey_error.text() == "Already used by Fix text"
+    problem = w.actions_tab.items["ai_fix"].problem
+    assert problem.text() == "Already used by Text from screen"
+    assert not w.hotkey_error.isVisible() and not w.save_button.isEnabled()
+    w.screen_hotkey.clear()
+    assert w.save_button.isEnabled() and not w.screen_hotkey_error.isVisible()
+
+
+def test_refused_text_from_screen_shortcut_is_shown_by_its_field(make):
+    w = make()
+    w.screen_hotkey.setText("ctrl+shift+o")
+    w.tabs.setCurrentWidget(w.ai_tab)
+    w.show_hotkey_problems({SCREEN_TEXT: "taken", "action:ai_fix": "taken too"})
+    assert w.tabs.currentWidget() is w.general_tab
+    assert w.screen_hotkey_error.isVisible() and w.screen_hotkey_error.text() == "taken"
+    assert w.screen_hotkey.selectedText() == "ctrl+shift+o"
+    assert not w.hotkey_error.isVisible() and w.save_button.isEnabled()
+    assert w.actions_tab.items["ai_fix"].problem.text() == "taken too"
+    w.show_hotkey_problems({PALETTE: "taken", SCREEN_TEXT: "taken"})
+    assert w.hotkey_error.isVisible() and w.screen_hotkey_error.isVisible()

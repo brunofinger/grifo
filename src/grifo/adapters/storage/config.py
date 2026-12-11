@@ -13,6 +13,7 @@ import tempfile
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, fields
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,7 @@ MAX_DESCRIPTION = 120
 MAX_INSTRUCTIONS = 4000
 MAX_HOTKEY = 60
 MAX_MODEL = 120
+MAX_LANGUAGE_TAG = 60
 
 
 @dataclass
@@ -61,6 +63,9 @@ class Settings:
             effort (only some servers accept it).
         action_models: Model override of each action that has one, by action key and
             then by provider (`chatgpt` or `compatible`).
+        screen_hotkey: Global shortcut of "Text from screen"; empty means none.
+        ocr_language: Tag of the language text on the screen is read in (e.g. `pt-BR`);
+            empty means Automatic, the first one Windows can read.
     """
 
     ai_provider: str = "chatgpt"
@@ -80,6 +85,8 @@ class Settings:
     speed: str = DEFAULT_SPEED
     compatible_effort: bool = False
     action_models: dict[str, dict[str, str]] = field(default_factory=dict)
+    screen_hotkey: str = ""
+    ocr_language: str = ""
 
 
 def config_path(environ: Mapping[str, str] = os.environ, platform: str = sys.platform) -> Path:
@@ -273,6 +280,8 @@ _CLEANERS: dict[str, Callable[[Any], Any]] = {
     "action_hotkeys": _clean_action_hotkeys,
     "speed": _clean_speed,
     "action_models": _clean_action_models,
+    "screen_hotkey": partial(_text, limit=MAX_HOTKEY),
+    "ocr_language": partial(_text, limit=MAX_LANGUAGE_TAG),
 }
 
 

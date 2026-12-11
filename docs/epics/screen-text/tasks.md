@@ -11,8 +11,9 @@ Delivery (see `plan.md`): **PR 1 Text from the screen** T1–T5 · **PR 2 Read a
 T6–T8.
 
 ## Status (handoff, 2026-12-10)
-The user approved the plan. On the branch `screen-text-epic`: T1 is done. Nothing in the app
-uses it yet, so there is nothing to try. Next: T2.
+The user approved the plan. On the branch `screen-text-epic`: T1 and T2 are done. Settings
+has the new fields, but the shortcut does nothing until T5, so there is nothing to install yet.
+Next: T3.
 
 How the user works, and what was learned about the tests, is in the Status section of
 [`../ask-faster/tasks.md`](../ask-faster/tasks.md): one task at a time, stage it for review,
@@ -35,7 +36,7 @@ Depends on: —
   `core/screen.py`, so it is tested on Linux. The Windows tests read
   `tests/adapters/windows/invoice.pgm.gz`, never the real screen.
 
-## T2 — Shortcut and settings (`core/shortcuts.py, adapters/storage/config.py, services/settings_service.py, ui/settings/window.py`)  ·  [ ]
+## T2 — Shortcut and settings (`core/shortcuts.py, adapters/storage/config.py, services/settings_service.py, ui/settings/window.py`)  ·  [x]
 Depends on: T1
 - Acceptance:
   - an old `config.json` loads with `screen_hotkey == ""`, `ocr_language == ""`; both
@@ -45,6 +46,11 @@ Depends on: T1
     one taken by another program, and the old one keeps working
   - Text language lists Automatic and the installed languages; with only one it says how to
     add another
+- Done: the fields are in their own "Text from screen" group in General. `GrifoApp` reads the
+  language list from the recognizer (8 ms on the user's PC, which has only `en-US`) and gives
+  it to the window. A saved language that is no longer installed stays in the list, marked
+  "(not installed)". `on_hotkey` ignores `screen_text`: T5 replaces that early return and its
+  test (`test_text_from_screen_shortcut_does_not_open_the_palette`).
 
 ## T3 — Screen picker (`ui/capture/screen_picker.py`)  ·  [ ]
 Depends on: T1

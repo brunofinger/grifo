@@ -1,11 +1,20 @@
 from types import SimpleNamespace
 
 from grifo.adapters.windows.hotkey import parse_hotkey
-from grifo.core.shortcuts import PALETTE, ActionHotkey, binding_id, bindings, conflicts
+from grifo.core.shortcuts import (
+    PALETTE,
+    SCREEN_TEXT,
+    ActionHotkey,
+    binding_id,
+    bindings,
+    conflicts,
+)
 
 
-def settings(hotkey="ctrl+alt+space", **action_hotkeys):
-    return SimpleNamespace(hotkey=hotkey, action_hotkeys=action_hotkeys)
+def settings(hotkey="ctrl+alt+space", screen_hotkey="", **action_hotkeys):
+    return SimpleNamespace(
+        hotkey=hotkey, screen_hotkey=screen_hotkey, action_hotkeys=action_hotkeys
+    )
 
 
 def test_binding_id_prefixes_the_action_key():
@@ -55,3 +64,13 @@ def test_invalid_text_is_skipped_not_raised():
         {"palette": "ctrl+alt+space", "action:a": "ctrl+", "action:b": "nonsense"}, parse_hotkey
     )
     assert found == {}
+
+
+def test_text_from_screen_is_bound_only_with_a_shortcut():
+    s = settings(screen_hotkey=" ctrl+shift+o ", ai_fix=ActionHotkey("ctrl+shift+k"))
+    assert list(bindings(s).items()) == [
+        ("palette", "ctrl+alt+space"),
+        ("screen_text", "ctrl+shift+o"),
+        ("action:ai_fix", "ctrl+shift+k"),
+    ]
+    assert SCREEN_TEXT not in bindings(settings(screen_hotkey="  "))

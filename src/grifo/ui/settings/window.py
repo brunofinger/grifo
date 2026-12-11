@@ -28,10 +28,12 @@ from PySide6.QtWidgets import (
 
 from grifo.core.actions import Action, ActionError
 from grifo.core.catalog import all_actions
-from grifo.core.shortcuts import ACTION_PREFIX, PALETTE
+from grifo.core.screen import NO_OCR_LANGUAGE
+from grifo.core.shortcuts import ACTION_PREFIX, PALETTE, SCREEN_TEXT
 from grifo.services.palette_service import USAGE_URL
 from grifo.services.settings_service import (
     API_KEY_ENV,
+    SCREEN_TEXT_NAME,
     HotkeyError,
     Settings,
     SettingsService,
@@ -50,6 +52,11 @@ WAITING = "Waiting for sign-in in the browser…"
 ENV_KEY_TEXT = f"Using the {API_KEY_ENV} environment variable"
 UNSAVED_TEXT = "Save your changes to the settings?"
 API_HELP = "Any OpenAI-compatible API, e.g. https://api.openai.com/v1 or http://localhost:11434/v1"
+AUTOMATIC = "Automatic"
+ONE_LANGUAGE_HELP = (
+    "To read another language better, add it in Windows Settings → Time & language → "
+    "Language & region."
+)
 
 
 def _message(exc: Exception) -> str:
@@ -83,6 +90,7 @@ class SettingsWindow(QWidget):
         ask_fields: AskFields | None = None,
         confirm_delete: ConfirmDelete | None = None,
         ask_options: AskOptions | None = None,
+        text_languages: list[tuple[str, str]] | None = None,
     ):
         """Build the window from the current settings.
 
@@ -97,6 +105,8 @@ class SettingsWindow(QWidget):
             confirm_delete: Asks before deleting a custom action; defaults to a message
                 box.
             ask_options: Shows an action's Options dialog; defaults to the real one.
+            text_languages: The `(tag, name)` of each language Windows can read from the
+                screen; `None` when they cannot be known (outside Windows).
         """
         super().__init__(objectName="settings")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -120,6 +130,7 @@ class SettingsWindow(QWidget):
         self.chatgpt_box = self._build_chatgpt()
         self.compatible_box = self._build_compatible(current)
         common = self._build_common(current)
+        screen_text = self._build_screen_text(current, text_languages)
 
         self.test_button = QPushButton("Test connection")
         self.test_button.clicked.connect(self._test)
@@ -138,7 +149,7 @@ class SettingsWindow(QWidget):
         bottom.addWidget(self.cancel_button)
 
         self.tabs = QTabWidget(objectName="settingsTabs")
-        self.general_tab = self._page(common)
+        self.general_tab = self._page(common, screen_text)
         self.ai_tab = self._build_ai_tab()
         self.actions_tab = ActionsTab(
             self._draft_actions,
@@ -350,6 +361,49 @@ class SettingsWindow(QWidget):
         form.addRow("", self.start_with_windows)
         return box
 
+    def _build_screen_text(
+        self, current: Settings, installed: list[tuple[str, str]] | None
+    ) -> QGroupBox:
+        """Build the "Text from screen" section: its shortcut and the language to read in.
+
+        Args:
+            current: Current settings.
+            installed: The `(tag, name)` of each language Windows can read, or `None`.
+
+        Returns:
+            The section.
+        """
+        box = QGroupBox(SCREEN_TEXT_NAME)
+        self.screen_hotkey = QLineEdit(
+            current.screen_hotkey, placeholderText="None. E.g. ctrl+shift+o"
+        )
+        self.screen_hotkey.textChanged.connect(self._check_hotkey)
+        self.screen_hotkey_error = QLabel(objectName="hotkeyError")
+        self.screen_hotkey_error.setWordWrap(True)
+        self.screen_hotkey_error.hide()
+        self.text_language = QComboBox()
+        self.text_language.addItem(AUTOMATIC, "")
+        for tag, name in installed or []:
+            self.text_language.addItem(name, tag)
+        saved = current.ocr_language
+        tags = [self.text_language.itemData(i).lower() for i in range(self.text_language.count())]
+        if saved.lower() not in tags:  # kept: it may be installed again
+            missing = saved if installed is None else f"{saved} (not installed)"
+            self.text_language.addItem(missing, saved)
+            tags.append(saved.lower())
+        self.text_language.setCurrentIndex(tags.index(saved.lower()))
+        self.text_language_help = QLabel(objectName="apiHelp")
+        self.text_language_help.setWordWrap(True)
+        if installed is not None and len(installed) < 2:
+            self.text_language_help.setText(ONE_LANGUAGE_HELP if installed else NO_OCR_LANGUAGE)
+        form = QFormLayout(box)
+        form.addRow("Shortcut", self.screen_hotkey)
+        form.addRow("", self.screen_hotkey_error)
+        form.addRow("Text language", self.text_language)
+        form.addRow("", self.text_language_help)
+        form.setRowVisible(self.text_language_help, bool(self.text_language_help.text()))
+        return box
+
     # --- state -----------------------------------------------------------------------------
 
     def provider_key(self) -> str:
@@ -402,36 +456,50 @@ class SettingsWindow(QWidget):
     def _check_hotkey(self) -> None:
         """Show every shortcut problem where it belongs and disable Save while any remains.
 
-        The palette's problem ("Invalid shortcut", "Already used by Fix text") is shown
-        next to its field, the actions' under their rows in the Actions tab.
+        The problems of the palette and of "Text from screen" ("Invalid shortcut", "Already
+        used by Fix text") are shown by their fields, the actions' under their rows in the
+        Actions tab.
         """
         problems = self._service.hotkey_problems(self.draft())
+        self.save_button.setEnabled(not problems)
         palette = problems.pop(PALETTE, None)
         self.hotkey_error.setText(palette or "")
         self.hotkey_error.setVisible(palette is not None)
+        screen = problems.pop(SCREEN_TEXT, None)
+        self.screen_hotkey_error.setText(screen or "")
+        self.screen_hotkey_error.setVisible(screen is not None)
         self.actions_tab.show_problems(
             {bid.removeprefix(ACTION_PREFIX): message for bid, message in problems.items()}
         )
-        self.save_button.setEnabled(palette is None and not problems)
 
     def show_hotkey_problem(self, message: str) -> None:
-        """Say next to the shortcut that it could not be registered (Save stays enabled).
+        """Say next to the palette shortcut why it was refused (Save stays enabled).
 
         Args:
             message: Why, e.g. another program already uses the shortcut.
         """
-        self.hotkey_error.setText(message)
         self.hotkey_error.setWordWrap(True)
-        self.hotkey_error.show()
+        self._point_at(self.hotkey, self.hotkey_error, message)
+
+    def _point_at(self, field: QLineEdit, error: QLabel, message: str) -> None:
+        """Show a problem of a shortcut of the General tab and select the shortcut.
+
+        Args:
+            field: The shortcut field.
+            error: Its error label.
+            message: What is wrong.
+        """
+        error.setText(message)
+        error.show()
         self.tabs.setCurrentWidget(self.general_tab)
-        self.hotkey.setFocus()
-        self.hotkey.selectAll()
+        field.setFocus()
+        field.selectAll()
 
     def show_hotkey_problems(self, problems: dict[str, str]) -> None:
         """Show shortcuts Windows refused, each where it is set (Save stays enabled).
 
-        The palette's goes next to its field in General; the actions' under their rows,
-        and the Actions tab is shown when the palette shortcut is fine.
+        Those of the palette and "Text from screen" go by their fields in General; the
+        actions' under their rows, and the Actions tab is shown when General has none.
 
         Args:
             problems: Binding id → message, e.g. "Ctrl+Shift+K is used by another program."
@@ -439,12 +507,14 @@ class SettingsWindow(QWidget):
         actions = {
             bid.removeprefix(ACTION_PREFIX): message
             for bid, message in problems.items()
-            if bid != PALETTE
+            if bid not in (PALETTE, SCREEN_TEXT)
         }
         self.actions_tab.show_problems(actions)
+        if SCREEN_TEXT in problems:
+            self._point_at(self.screen_hotkey, self.screen_hotkey_error, problems[SCREEN_TEXT])
         if PALETTE in problems:
             self.show_hotkey_problem(problems[PALETTE])
-        elif actions:
+        if actions and len(actions) == len(problems):
             self.tabs.setCurrentWidget(self.actions_tab)
 
     def _add_language(self) -> None:
@@ -520,6 +590,8 @@ class SettingsWindow(QWidget):
             start_with_windows=self.start_with_windows.isChecked(),
             action_hotkeys=self.actions_tab.hotkeys(),
             action_models=self.actions_tab.action_models(),
+            screen_hotkey=self.screen_hotkey.text(),
+            ocr_language=self.text_language.currentData(),
         )
 
     # --- actions -------------------------------------------------------------------------
@@ -697,6 +769,8 @@ class SettingsWindow(QWidget):
             "ai_model": self.ai_model.text().strip(),
             "languages": tuple(self._languages),
             "hotkey": self.hotkey.text().strip(),
+            "screen_hotkey": self.screen_hotkey.text().strip(),
+            "ocr_language": self.text_language.currentData(),
             "action_hotkeys": tuple(
                 (key, value.hotkey.strip(), value.then)
                 for key, value in sorted(self.actions_tab.hotkeys().items())

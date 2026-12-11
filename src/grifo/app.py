@@ -22,8 +22,8 @@ from grifo.adapters.storage import config
 from grifo.adapters.storage.config import Settings
 from grifo.adapters.storage.vault import SecretStore
 from grifo.core.actions import Action, ActionError
-from grifo.core.ports import Desktop
-from grifo.core.shortcuts import ACTION_PREFIX, PALETTE, THEN_REPLACE, bindings
+from grifo.core.ports import Desktop, TextRecognizer
+from grifo.core.shortcuts import ACTION_PREFIX, PALETTE, SCREEN_TEXT, THEN_REPLACE, bindings
 from grifo.services.last_result import LastResult
 from grifo.services.palette_service import PaletteService
 from grifo.services.settings_service import SettingsService
@@ -98,12 +98,14 @@ class WindowsParts:
         listener_factory: Builds the shortcut listener from its callback.
         autostart: Turns "Start with Windows" on or off.
         effects: Acrylic and title bar effects, if available.
+        recognizer: Reads the text of images, if available.
     """
 
     desktop: Desktop
     listener_factory: ListenerFactory
     autostart: Callable[[bool], None]
     effects: Effects | None = None
+    recognizer: TextRecognizer | None = None
 
 
 def autostart_command(frozen: bool, executable: str) -> str:
@@ -124,11 +126,12 @@ def windows_parts() -> WindowsParts:
     """Load the Windows implementations (import only on Windows).
 
     Returns:
-        The desktop, the listener factory and the autostart switch.
+        Every piece, ready to use.
     """
     from grifo.adapters.windows import win32
     from grifo.adapters.windows.autostart import set_autostart
     from grifo.adapters.windows.effects import WindowEffects, windows_build
+    from grifo.adapters.windows.ocr import WindowsTextRecognizer
 
     command = autostart_command(bool(getattr(sys, "frozen", False)), sys.executable)
     build = windows_build()
@@ -137,6 +140,7 @@ def windows_parts() -> WindowsParts:
         listener_factory=win32.HotkeyListener,
         autostart=lambda enabled: set_autostart(enabled, command),
         effects=WindowEffects(build, win32.dwm_set_attribute, win32.dwm_extend_frame),
+        recognizer=WindowsTextRecognizer(),
     )
 
 
@@ -183,6 +187,7 @@ class GrifoApp(QObject):
         listener_factory: ListenerFactory | None = None,
         autostart: Callable[[bool], None] | None = None,
         effects: Effects | None = None,
+        recognizer: TextRecognizer | None = None,
         config_file: Path | None = None,
         open_url: Callable[[str], None] = open_url,
         copy: Callable[[str], None] = copy_text,
@@ -197,6 +202,7 @@ class GrifoApp(QObject):
             listener_factory: Builds the shortcut listener; `None` disables the shortcut.
             autostart: Applies "Start with Windows"; `None` outside Windows.
             effects: Windows 11 window effects; `None` keeps the solid look.
+            recognizer: Reads the text of images; `None` outside Windows.
             config_file: Settings file; defaults to the standard path.
             open_url: Opens an address in the browser.
             copy: Puts text on the clipboard.
@@ -206,6 +212,7 @@ class GrifoApp(QObject):
         self._desktop = desktop
         self._autostart = autostart
         self._effects = effects
+        self._recognizer = recognizer
         self._open_url = open_url
         self._copy = copy
         self._quit_app = quit_app
@@ -302,9 +309,12 @@ class GrifoApp(QObject):
         shortcut only brings it back to the front: the selection would be read from it.
 
         Args:
-            binding: The binding id: `palette`, or `action:<key>` for an action's own
-                shortcut. With nothing selected, an action runs on the word just typed.
+            binding: The binding id: `palette`, `screen_text`, or `action:<key>` for an
+                action's own shortcut. With nothing selected, an action runs on the word
+                just typed.
         """
+        if binding == SCREEN_TEXT:
+            return  # the screen picker comes with T5 of docs/epics/screen-text
         if self.ask_box is not None and self.ask_box.isVisible():
             self.ask_box.take_focus()
             return
@@ -457,6 +467,20 @@ class GrifoApp(QObject):
             self.palette.show_near_cursor()
         return self.palette
 
+    def _text_languages(self) -> list[tuple[str, str]] | None:
+        """List the languages Windows can read from the screen, for Settings.
+
+        Returns:
+            `(tag, name)` pairs, the user's first; `None` when they cannot be known.
+        """
+        if self._recognizer is None:
+            return None
+        try:
+            return self._recognizer.languages()
+        except OSError as exc:
+            log.warning("Could not list the text languages: %s", type(exc).__name__)
+            return None
+
     def open_settings(self) -> SettingsWindow:
         """Show the settings window, reusing it while it is open.
 
@@ -470,6 +494,7 @@ class GrifoApp(QObject):
                 self.settings,
                 self._open_url,
                 title_bar=self._effects.title_bar if self._effects is not None else None,
+                text_languages=self._text_languages(),
             )
         self.settings_window.show()
         self.settings_window.raise_()
@@ -609,6 +634,7 @@ def run_windows(parts: WindowsParts | None = None) -> int:
             listener_factory=parts.listener_factory,
             autostart=parts.autostart,
             effects=parts.effects,
+            recognizer=parts.recognizer,
         )
         holder.append(grifo)
         grifo.start()
