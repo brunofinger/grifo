@@ -17,6 +17,7 @@ from grifo.core.actions import (
     LabeledText,
     MultiResult,
     OpenUrlResult,
+    SpeakResult,
     TextResult,
     default_actions,
 )
@@ -24,6 +25,7 @@ from grifo.core.request import Request
 from grifo.core.screen import NO_TEXT_FOUND
 from grifo.services.last_result import LastResult
 from grifo.services.palette_service import CHATGPT_FOOTER
+from grifo.services.speech import NO_VOICE, NOTHING_TO_READ, Speaker
 from grifo.ui.palette import result_view
 from grifo.ui.palette.window import (
     FAVORITES_HINT,
@@ -37,6 +39,7 @@ from grifo.ui.palette.window import (
     place_within,
     strip_text,
 )
+from tests.voices import FakeEngine, State
 
 ACTIONS = default_actions(["English", "Spanish"])
 
@@ -75,6 +78,7 @@ def make(qtbot, calls):
         toggle=True,
         clipboard=None,
         from_screen=False,
+        speaker=None,
     ):
         calls.favorites = list(favorites or [])
 
@@ -101,6 +105,7 @@ def make(qtbot, calls):
             last_result=calls.last.get,
             remember=calls.last.remember,
             from_screen=from_screen,
+            speaker=speaker,
         )
         qtbot.addWidget(w)
         w.show()
@@ -776,7 +781,7 @@ def test_run_now_shows_only_the_running_action_then_the_result(make, calls, qtbo
 def hidden(qtbot, calls):
     """A palette as an action shortcut set to "Replace selection" makes it: never shown."""
 
-    def _hidden(text="helo ", replace=None):
+    def _hidden(text="helo ", replace=None, speaker=None):
         w = PaletteWindow(
             actions=ACTIONS,
             text=text,
@@ -787,6 +792,7 @@ def hidden(qtbot, calls):
             open_settings=lambda: None,
             last_result=calls.last.get,
             remember=calls.last.remember,
+            speaker=speaker,
         )
         qtbot.addWidget(w)
         return w
@@ -1318,6 +1324,112 @@ def test_the_strip_says_the_text_came_from_the_screen(make):
 def test_no_text_on_the_screen_has_nothing_to_copy(make, text):
     w = make(text=text, from_screen=True)
     assert w.strip.text() == NO_TEXT_FOUND and COPY_KEY not in w.visible_keys()
+
+
+# --- read aloud ---------------------------------------------------------------------
+
+
+@pytest.fixture
+def engine(qapp):
+    return FakeEngine()
+
+
+@pytest.fixture
+def speaker(engine):
+    return Speaker(lambda: engine)
+
+
+def said(engine):
+    return [text for text, _ in engine.said]
+
+
+def test_read_aloud_speaks_and_closes_the_palette(make, qtbot, calls, speaker, engine):
+    calls.outcome = SpeakResult("some text")
+    w = make(speaker=speaker)
+    run_action(w, qtbot, "Read aloud")
+    qtbot.waitUntil(lambda: not w.isVisible())
+    assert said(engine) == ["some text"] and speaker.speaking  # it goes on
+    assert calls.replace == [] and calls.copy == [] and calls.last.get() is None
+
+
+def test_read_aloud_again_on_the_same_text_stops(make, qtbot, calls, speaker, engine):
+    calls.outcome = SpeakResult("some text")
+    speaker.speak("some text")
+    w = make(speaker=speaker)
+    run_action(w, qtbot, "Read aloud")
+    qtbot.waitUntil(lambda: not w.isVisible())
+    assert not speaker.speaking and len(engine.said) == 1
+
+
+def test_read_aloud_runs_quietly_without_showing_the_palette(hidden, qtbot, calls, speaker, engine):
+    calls.outcome = SpeakResult("some text")
+    w = hidden(speaker=speaker)
+    w.run_quietly("read_aloud", ANCHOR)
+    qtbot.waitUntil(lambda: bool(engine.said))
+    assert not w.isVisible() and w.busy_bar is None and calls.replace == []
+
+
+def test_the_palette_says_why_it_cannot_read_aloud(hidden, qtbot, calls):
+    calls.outcome = SpeakResult("some text")
+    w = hidden(speaker=Speaker(lambda: None))
+    w.run_quietly("read_aloud", ANCHOR)
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    assert w.isVisible() and w.result_view.message.text() == NO_VOICE
+
+
+def test_a_result_can_be_read_aloud_and_stopped(make, qtbot, calls, speaker, engine):
+    w = make(speaker=speaker)
+    w.show_result("Summarize", TextResult("short version"))
+    button = w.result_view.speak_button
+    assert button.text() == "Read aloud"
+    assert button_texts(w.result_view) == ["Copy", "Replace", "Back"]
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+    assert said(engine) == ["short version"] and button.text() == "Stop reading"
+    assert w.isVisible()
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+    assert not speaker.speaking and button.text() == "Read aloud"
+    button.click()
+    engine.become(State.Speaking)
+    engine.become(State.Ready)  # the text ended
+    assert button.text() == "Read aloud"
+
+
+def test_a_result_shown_while_speaking_can_stop_it(make, speaker, engine):
+    speaker.speak("another text")
+    w = make(speaker=speaker)
+    w.show_result("Summarize", TextResult("short version"))
+    assert w.result_view.speak_button.text() == "Stop reading"
+    w.result_view.speak_button.click()
+    assert not speaker.speaking and said(engine) == ["another text"]
+
+
+@pytest.mark.parametrize(
+    "outcome", [MultiResult([LabeledText("English", "Hello")]), ActionError("no")]
+)
+def test_only_a_text_result_can_be_read_aloud(make, speaker, outcome):
+    w = make(speaker=speaker)
+    w.show_result("Other", outcome)
+    assert w.result_view.speak_button is None
+
+
+def test_a_result_without_words_says_so(make, speaker):
+    w = make(speaker=speaker)
+    w.show_result("Uppercase", TextResult("..."))
+    w.result_view.speak_button.click()
+    assert w.result_view.message.text() == NOTHING_TO_READ
+    assert w.result_view.title.text() == "Uppercase"
+
+
+def test_a_closed_result_does_not_follow_the_speech(make, qtbot, speaker, engine):
+    w = make(speaker=speaker)
+    w.show_result("Summarize", TextResult("short version"))
+    w.result_view.speak_button.click()
+    w.close()
+    w.deleteLater()
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    engine.become(State.Speaking)
+    engine.become(State.Ready)
+    assert not speaker.speaking
 
 
 # --- readable rows ----------------------------------------------------------------

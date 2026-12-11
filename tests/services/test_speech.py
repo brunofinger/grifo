@@ -1,7 +1,6 @@
 import logging
 
 import pytest
-from PySide6.QtCore import QLocale, QObject, Signal
 from PySide6.QtTextToSpeech import QTextToSpeech
 
 from grifo.core.actions import ActionError
@@ -13,60 +12,7 @@ from grifo.services.speech import (
     Speaker,
     windows_engine,
 )
-
-State = QTextToSpeech.State
-
-
-class FakeVoice:
-    def __init__(self, name, locale):
-        self._name, self._locale = name, QLocale(locale)
-
-    def name(self):
-        return self._name
-
-    def locale(self):
-        return self._locale
-
-
-DAVID = FakeVoice("Microsoft David", "en_US")
-MARIA = FakeVoice("Microsoft Maria", "pt_BR")
-
-
-class FakeEngine(QObject):
-    """Behaves like the `winrt` engine, without a sound; the test moves it along."""
-
-    stateChanged = Signal(QTextToSpeech.State)  # noqa: N815 (Qt name)
-    errorOccurred = Signal(QTextToSpeech.ErrorReason, str)  # noqa: N815 (Qt name)
-
-    def __init__(self, voices=(DAVID, MARIA), state=State.Ready):
-        super().__init__()
-        self.voices, self.current, self._state = list(voices), DAVID, state
-        self.said, self.stops = [], 0
-
-    def state(self):
-        return self._state
-
-    def allVoices(self, locale):  # noqa: N802 (Qt name)
-        assert locale is None
-        return self.voices
-
-    def voice(self):
-        return self.current
-
-    def setVoice(self, voice):  # noqa: N802 (Qt name)
-        self.current = voice
-
-    def say(self, text):
-        self.said.append((text, self.current.name()))
-
-    def stop(self):
-        self.stops += 1
-        if self._state == State.Speaking:
-            self.become(State.Ready)
-
-    def become(self, state):
-        self._state = state
-        self.stateChanged.emit(state)
+from tests.voices import FakeEngine, State
 
 
 @pytest.fixture
@@ -76,7 +22,9 @@ def engine(qapp):
 
 @pytest.fixture
 def speaker(engine):
-    s = Speaker(lambda: engine)
+    chosen = [""]
+    s = Speaker(lambda: engine, lambda: chosen[0])
+    s.chosen = chosen
     s.changes, s.failures = [], []
     s.speaking_changed.connect(s.changes.append)
     s.failed.connect(s.failures.append)
@@ -93,9 +41,28 @@ def test_the_engine_starts_once_on_first_use(engine):
     speaker = Speaker(make)
     speaker.stop()
     assert made == [] and not speaker.speaking
-    speaker.voices()
     speaker.speak("hi")
+    speaker.speak("again")
     assert made == [True]
+
+
+def test_a_voice_just_added_is_listed_unless_it_is_speaking(qapp):
+    made = []
+
+    def make():
+        made.append(FakeEngine())
+        return made[-1]
+
+    speaker = Speaker(make)
+    speaker.voices()
+    speaker.voices()
+    assert len(made) == 2
+    speaker.speak("hi")
+    speaker.voices()
+    assert len(made) == 2 and speaker.speaking
+    made[-1].become(State.Speaking)
+    made[-1].become(State.Ready)
+    assert not speaker.speaking
 
 
 def test_voices_are_listed_with_their_language(speaker):
@@ -106,10 +73,13 @@ def test_voices_are_listed_with_their_language(speaker):
 
 
 def test_speaks_with_the_chosen_voice_or_the_default(speaker, engine):
-    speaker.speak("um", "Microsoft Maria")
-    speaker.speak("two", "Microsoft Gone")
-    speaker.speak("três", "Microsoft Maria")
-    speaker.speak("four")
+    for text, speaker.chosen[0] in (
+        ("um", "Microsoft Maria"),
+        ("two", "Microsoft Gone"),
+        ("três", "Microsoft Maria"),
+        ("four", ""),
+    ):
+        speaker.speak(text)
     assert engine.said == [
         ("um", "Microsoft Maria"),
         ("two", "Microsoft David"),
@@ -138,6 +108,16 @@ def test_a_second_text_replaces_the_first(speaker, engine):
     engine.become(State.Speaking)
     engine.become(State.Ready)
     assert not speaker.speaking
+
+
+def test_toggling_the_same_text_stops_and_another_replaces_it(speaker, engine):
+    speaker.toggle("one")
+    speaker.toggle("two")
+    assert speaker.speaking and [text for text, _ in engine.said] == ["one", "two"]
+    speaker.toggle("two")
+    assert not speaker.speaking
+    speaker.toggle("two")  # once stopped, it can be read again
+    assert speaker.speaking and len(engine.said) == 3
 
 
 @pytest.mark.parametrize("started", [True, False])
@@ -219,10 +199,12 @@ def test_no_engine_works(installed):
 
 def test_it_works_with_a_real_qt_engine(qtbot):
     """Qt's own "mock" engine makes no sound; it proves the calls exist as used here."""
-    speaker = Speaker(lambda: QTextToSpeech("mock"))
+    chosen = [""]
+    speaker = Speaker(lambda: QTextToSpeech("mock"), lambda: chosen[0])
     (name, shown), *others = speaker.voices()
+    chosen[0] = others[-1][0]
     assert others and shown.startswith(f"{name} — ")
-    speaker.speak("one two", others[-1][0])
+    speaker.speak("one two")
     assert speaker.speaking and speaker._engine.voice().name() == others[-1][0]
     qtbot.waitUntil(lambda: not speaker.speaking)
     speaker.speak("one two three four five six seven")

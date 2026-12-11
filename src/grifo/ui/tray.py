@@ -30,6 +30,7 @@ class Tray(QSystemTrayIcon):
 
     Attributes:
         menu: The context menu.
+        stop_action: "Stop reading", shown only while a text is read aloud.
     """
 
     def __init__(
@@ -37,6 +38,7 @@ class Tray(QSystemTrayIcon):
         hotkey: str,
         on_open: Callable[[], None],
         on_screen_text: Callable[[], None],
+        on_stop_reading: Callable[[], None],
         on_settings: Callable[[], None],
         on_quit: Callable[[], None],
     ):
@@ -46,6 +48,7 @@ class Tray(QSystemTrayIcon):
             hotkey: The current shortcut, for the tooltip.
             on_open: Opens the palette.
             on_screen_text: Lets the user pick text from the screen.
+            on_stop_reading: Stops reading aloud.
             on_settings: Opens the settings.
             on_quit: Quits Grifo.
         """
@@ -53,6 +56,8 @@ class Tray(QSystemTrayIcon):
         self.menu = QMenu()
         self.menu.addAction("Open palette", on_open)
         self.menu.addAction("Text from screen", on_screen_text)
+        self.stop_action = self.menu.addAction("Stop reading", on_stop_reading)
+        self.stop_action.setVisible(False)
         self.menu.addAction("Settings", on_settings)
         self.menu.addSeparator()
         self.menu.addAction("Quit", on_quit)
@@ -83,6 +88,14 @@ class Tray(QSystemTrayIcon):
             hotkey: Shortcut text.
         """
         self.setToolTip(f"Grifo — {pretty_hotkey(hotkey)}")
+
+    def set_speaking(self, speaking: bool) -> None:
+        """Offer "Stop reading" only while there is something to stop.
+
+        Args:
+            speaking: Whether a text is being read aloud.
+        """
+        self.stop_action.setVisible(speaking)
 
     def notify(self, message: str) -> None:
         """Show a balloon message from the tray.

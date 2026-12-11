@@ -14,6 +14,7 @@ from typing import Protocol
 import httpx
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
+from PySide6.QtTextToSpeech import QTextToSpeech
 from PySide6.QtWidgets import QApplication
 
 from grifo import __version__
@@ -21,7 +22,7 @@ from grifo.adapters.selection import Capture, capture_selection, capture_selecti
 from grifo.adapters.storage import config
 from grifo.adapters.storage.config import Settings
 from grifo.adapters.storage.vault import SecretStore
-from grifo.core.actions import Action, ActionError
+from grifo.core.actions import SPEAK_KEY, Action, ActionError
 from grifo.core.ports import Desktop, TextRecognizer
 from grifo.core.screen import ScreenImage
 from grifo.core.shortcuts import ACTION_PREFIX, PALETTE, SCREEN_TEXT, THEN_REPLACE, bindings
@@ -30,6 +31,7 @@ from grifo.services.palette_service import PaletteService
 from grifo.services.screen_text import ScreenTextService
 from grifo.services.settings_service import SCREEN_TEXT_NAME, SettingsService
 from grifo.services.single_instance import SingleInstance
+from grifo.services.speech import Speaker, windows_engine
 from grifo.services.worker import run_in_background
 from grifo.ui.capture.screen_picker import ScreenPicker
 from grifo.ui.icon import app_icon
@@ -175,6 +177,7 @@ class GrifoApp(QObject):
 
     Attributes:
         hotkey_pressed: Emitted with the binding id when the user presses a shortcut.
+        speaker: Reads text aloud; goes on after the palette closes.
         last_result: The last text result of any palette, in memory until Grifo quits.
         palette: The open palette, if any.
         ask_box: The last `{ask}` box of an action shortcut, if any (maybe closed).
@@ -195,6 +198,7 @@ class GrifoApp(QObject):
         autostart: Callable[[bool], None] | None = None,
         effects: Effects | None = None,
         recognizer: TextRecognizer | None = None,
+        make_engine: Callable[[], QTextToSpeech | None] = windows_engine,
         config_file: Path | None = None,
         open_url: Callable[[str], None] = open_url,
         copy: Callable[[str], None] = copy_text,
@@ -210,6 +214,7 @@ class GrifoApp(QObject):
             autostart: Applies "Start with Windows"; `None` outside Windows.
             effects: Windows 11 window effects; `None` keeps the solid look.
             recognizer: Reads the text of images; `None` outside Windows.
+            make_engine: Starts the speech engine on first use.
             config_file: Settings file; defaults to the standard path.
             open_url: Opens an address in the browser.
             copy: Puts text on the clipboard.
@@ -237,6 +242,7 @@ class GrifoApp(QObject):
             save_favorites=self.settings.set_favorites,
         )
         self.screen_text = ScreenTextService(lambda: self.settings.settings, recognizer)
+        self.speaker = Speaker(make_engine, lambda: self.settings.settings.voice)
         self.last_result = LastResult()
         self.palette: PaletteWindow | None = None
         self.ask_box: AskBox | None = None
@@ -248,9 +254,12 @@ class GrifoApp(QObject):
             self.settings.settings.hotkey,
             on_open=self.open_palette_from_tray,
             on_screen_text=self.pick_text_from_tray,
+            on_stop_reading=self.speaker.stop,
             on_settings=self.open_settings,
             on_quit=self.quit,
         )
+        self.speaker.speaking_changed.connect(self.tray.set_speaking)
+        self.speaker.failed.connect(self.tray.notify)
         self.hotkey_pressed.connect(self.on_hotkey)
         self._listener = (
             listener_factory(self.hotkey_pressed.emit) if listener_factory is not None else None
@@ -319,11 +328,18 @@ class GrifoApp(QObject):
         shortcut only brings it back to the front: the selection would be read from it.
         While the screen picker is open, shortcuts do nothing, for the same reason.
 
+        Read aloud's own shortcut stops a text being read. It never shows the palette, and
+        reads only a selection: taking the word just typed would leave it selected.
+
         Args:
             binding: The binding id: `palette`, `screen_text`, or `action:<key>` for an
                 action's own shortcut. With nothing selected, an action runs on the word
                 just typed.
         """
+        key = binding.removeprefix(ACTION_PREFIX)
+        if key == SPEAK_KEY and self.speaker.speaking:
+            self.speaker.stop()
+            return
         if self.picker is not None:
             return
         if self.ask_box is not None and self.ask_box.isVisible():
@@ -332,14 +348,14 @@ class GrifoApp(QObject):
         if binding == SCREEN_TEXT:
             self.pick_text()
             return
-        key = binding.removeprefix(ACTION_PREFIX)
         if binding == PALETTE or key == binding:
             captured = self._capture(capture_selection)
             self.open_palette(captured.text, clipboard=captured.clipboard)
             return
         shortcut = self.settings.settings.action_hotkeys.get(key)
-        captured = self._capture(capture_selection_or_word)
-        quiet = shortcut is not None and shortcut.then == THEN_REPLACE
+        speak = key == SPEAK_KEY
+        captured = self._capture(capture_selection if speak else capture_selection_or_word)
+        quiet = speak or (shortcut is not None and shortcut.then == THEN_REPLACE)
         action = next((a for a in self.palette_service.actions() if a.key == key), None)
         if (
             self._desktop is not None
@@ -569,6 +585,7 @@ class GrifoApp(QObject):
             last_result=self.last_result.get,
             remember=self.last_result.remember,
             from_screen=from_screen,
+            speaker=self.speaker,
         )
         if show:
             self.palette.show_near_cursor()
@@ -588,6 +605,7 @@ class GrifoApp(QObject):
                 self._open_url,
                 title_bar=self._effects.title_bar if self._effects is not None else None,
                 text_languages=self.screen_text.languages(),
+                voices=self.speaker.voices(),
             )
         self.settings_window.show()
         self.settings_window.raise_()
@@ -595,7 +613,7 @@ class GrifoApp(QObject):
         return self.settings_window
 
     def close_windows(self) -> None:
-        """Close and delete every window and the tray icon.
+        """Close and delete every window and the tray icon, and stop reading aloud.
 
         Qt widgets must be destroyed while the `QApplication` still exists: left to the
         interpreter's exit, they are destroyed after it and Grifo crashes on the way out.
@@ -618,6 +636,8 @@ class GrifoApp(QObject):
         self.settings_window = None
         if not self._closed:
             self._closed = True
+            self.speaker.stop()
+            self.speaker.deleteLater()  # with its engine, which must not outlive Qt either
             self.tray.dispose()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 

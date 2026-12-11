@@ -13,9 +13,9 @@ T6–T8.
 ## Status (handoff, 2026-12-10)
 The user approved the plan. On the branch `screen-text-epic`: T1 to T5 are done and tested by
 the user on their Windows ("everything works"). They are on the branch `screen-text-epic`, not
-pushed: PR 1 waits for the user to ask. T6 is done on the
-branch `read-aloud` (PR 2): the voice works, but the palette does not use it until T7, so
-nothing new is installed. Next: T7.
+pushed: PR 1 waits for the user to ask. T6 and T7 are done on the
+branch `read-aloud` (PR 2, not pushed), and the user tested Read aloud on their Windows ("it
+works"). Next: T8.
 
 How the user works, and what was learned about the tests, is in the Status section of
 [`../ask-faster/tasks.md`](../ask-faster/tasks.md): one task at a time, stage it for review,
@@ -123,7 +123,7 @@ Depends on: —
 - Until T7 the palette lists Read aloud but answers "Something went wrong": do not install T6
   alone.
 
-## T7 — Read aloud in the app (`ui/palette/`, `ui/tray.py`, `ui/settings/window.py`, `app.py`)  ·  [ ]
+## T7 — Read aloud in the app (`ui/palette/`, `ui/tray.py`, `ui/settings/window.py`, `app.py`)  ·  [x]
 Depends on: T6
 - Acceptance:
   - running it from the palette or its shortcut (either Then) speaks, pastes nothing and
@@ -132,6 +132,13 @@ Depends on: T6
   - a text result has a Read aloud button; pressed again, it stops
   - the tray shows "Stop reading" only while speaking; quitting Grifo stops the speech
   - Voice in Settings lists Automatic and the installed voices, and is saved
+- Done. From the palette, Read aloud on the text being spoken stops it, and on another text
+  replaces it. Its shortcut always runs quietly (with "Show result" the palette would flash and
+  take the focus) and reads only a selection, not the word just typed, which would stay
+  selected. A result's button stops whatever is being read. Settings asks Windows for the voices
+  each time it opens, so a new one needs no restart. The Settings window is 80 px taller.
+- Checked on the user's PC with the real engine at volume 0: speak, stop from the tray, quit
+  while speaking. The user then tested the installed app with sound on 2026-12-10: it works.
 
 ## T8 — Docs and end-to-end check on Windows (`README.md, CLAUDE.md`)  ·  [ ]
 Depends on: T5, T7

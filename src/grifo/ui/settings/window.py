@@ -40,6 +40,7 @@ from grifo.services.settings_service import (
     SignInOutcome,
     add_language,
 )
+from grifo.services.speech import NO_VOICE
 from grifo.services.worker import run_in_background
 from grifo.ui import theme
 from grifo.ui.settings.actions_tab import ActionsTab, AskFields, AskOptions, ConfirmDelete
@@ -53,6 +54,9 @@ ENV_KEY_TEXT = f"Using the {API_KEY_ENV} environment variable"
 UNSAVED_TEXT = "Save your changes to the settings?"
 API_HELP = "Any OpenAI-compatible API, e.g. https://api.openai.com/v1 or http://localhost:11434/v1"
 AUTOMATIC = "Automatic"
+VOICE_HELP = (
+    "To hear another language, add its voice in Windows Settings → Time & language → Speech."
+)
 ONE_LANGUAGE_HELP = (
     "To read another language better, add it in Windows Settings → Time & language → "
     "Language & region."
@@ -91,6 +95,7 @@ class SettingsWindow(QWidget):
         confirm_delete: ConfirmDelete | None = None,
         ask_options: AskOptions | None = None,
         text_languages: list[tuple[str, str]] | None = None,
+        voices: list[tuple[str, str]] | None = None,
     ):
         """Build the window from the current settings.
 
@@ -107,6 +112,8 @@ class SettingsWindow(QWidget):
             ask_options: Shows an action's Options dialog; defaults to the real one.
             text_languages: The `(tag, name)` of each language Windows can read from the
                 screen; `None` when they cannot be known (outside Windows).
+            voices: The `(id, name)` of each voice that can read aloud; `None` when they
+                cannot be known.
         """
         super().__init__(objectName="settings")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -131,6 +138,7 @@ class SettingsWindow(QWidget):
         self.compatible_box = self._build_compatible(current)
         common = self._build_common(current)
         screen_text = self._build_screen_text(current, text_languages)
+        read_aloud = self._build_read_aloud(current, voices)
 
         self.test_button = QPushButton("Test connection")
         self.test_button.clicked.connect(self._test)
@@ -149,7 +157,7 @@ class SettingsWindow(QWidget):
         bottom.addWidget(self.cancel_button)
 
         self.tabs = QTabWidget(objectName="settingsTabs")
-        self.general_tab = self._page(common, screen_text)
+        self.general_tab = self._page(common, screen_text, read_aloud)
         self.ai_tab = self._build_ai_tab()
         self.actions_tab = ActionsTab(
             self._draft_actions,
@@ -178,7 +186,7 @@ class SettingsWindow(QWidget):
         layout.addWidget(self.save_error)
         layout.addLayout(bottom)
         self.setMinimumWidth(560)
-        self.resize(600, 640)
+        self.resize(600, 720)
         if title_bar is not None:
             title_bar(int(self.winId()), theme.current().dark)
 
@@ -333,6 +341,7 @@ class SettingsWindow(QWidget):
         """
         box = QGroupBox("Languages and shortcut")
         self.languages = QListWidget(objectName="languages")
+        self.languages.setMinimumHeight(72)  # three languages
         self.languages.setMaximumHeight(110)
         self.languages.addItems(self._languages)
         self.new_language = QLineEdit(placeholderText="Add a language, e.g. French")
@@ -381,17 +390,7 @@ class SettingsWindow(QWidget):
         self.screen_hotkey_error = QLabel(objectName="hotkeyError")
         self.screen_hotkey_error.setWordWrap(True)
         self.screen_hotkey_error.hide()
-        self.text_language = QComboBox()
-        self.text_language.addItem(AUTOMATIC, "")
-        for tag, name in installed or []:
-            self.text_language.addItem(name, tag)
-        saved = current.ocr_language
-        tags = [self.text_language.itemData(i).lower() for i in range(self.text_language.count())]
-        if saved.lower() not in tags:  # kept: it may be installed again
-            missing = saved if installed is None else f"{saved} (not installed)"
-            self.text_language.addItem(missing, saved)
-            tags.append(saved.lower())
-        self.text_language.setCurrentIndex(tags.index(saved.lower()))
+        self.text_language = self._installed_choice(current.ocr_language, installed)
         self.text_language_help = QLabel(objectName="apiHelp")
         self.text_language_help.setWordWrap(True)
         if installed is not None and len(installed) < 2:
@@ -403,6 +402,50 @@ class SettingsWindow(QWidget):
         form.addRow("", self.text_language_help)
         form.setRowVisible(self.text_language_help, bool(self.text_language_help.text()))
         return box
+
+    def _build_read_aloud(
+        self, current: Settings, installed: list[tuple[str, str]] | None
+    ) -> QGroupBox:
+        """Build the "Read aloud" section: the voice.
+
+        Args:
+            current: Current settings.
+            installed: The `(id, name)` of each voice, or `None`.
+
+        Returns:
+            The section.
+        """
+        box = QGroupBox("Read aloud")
+        self.voice = self._installed_choice(current.voice, installed)
+        self.voice_help = QLabel(NO_VOICE if installed == [] else VOICE_HELP, objectName="apiHelp")
+        self.voice_help.setWordWrap(True)
+        form = QFormLayout(box)
+        form.addRow("Voice", self.voice)
+        form.addRow("", self.voice_help)
+        return box
+
+    @staticmethod
+    def _installed_choice(saved: str, installed: list[tuple[str, str]] | None) -> QComboBox:
+        """Build a list of Automatic and what Windows has installed.
+
+        Args:
+            saved: The id saved in the settings; `""` is Automatic. It stays in the list
+                when it is not installed: it may be installed again.
+            installed: `(id, name)` pairs, or `None` when they cannot be known.
+
+        Returns:
+            The list, with the saved one selected (whatever its capitals).
+        """
+        choice = QComboBox()
+        choice.addItem(AUTOMATIC, "")
+        for key, name in installed or []:
+            choice.addItem(name, key)
+        keys = [choice.itemData(i).lower() for i in range(choice.count())]
+        if saved.lower() not in keys:
+            choice.addItem(saved if installed is None else f"{saved} (not installed)", saved)
+            keys.append(saved.lower())
+        choice.setCurrentIndex(keys.index(saved.lower()))
+        return choice
 
     # --- state -----------------------------------------------------------------------------
 
@@ -592,6 +635,7 @@ class SettingsWindow(QWidget):
             action_models=self.actions_tab.action_models(),
             screen_hotkey=self.screen_hotkey.text(),
             ocr_language=self.text_language.currentData(),
+            voice=self.voice.currentData(),
         )
 
     # --- actions -------------------------------------------------------------------------
@@ -771,6 +815,7 @@ class SettingsWindow(QWidget):
             "hotkey": self.hotkey.text().strip(),
             "screen_hotkey": self.screen_hotkey.text().strip(),
             "ocr_language": self.text_language.currentData(),
+            "voice": self.voice.currentData(),
             "action_hotkeys": tuple(
                 (key, value.hotkey.strip(), value.then)
                 for key, value in sorted(self.actions_tab.hotkeys().items())

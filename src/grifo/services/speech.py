@@ -50,15 +50,23 @@ class Speaker(QObject):
     speaking_changed = Signal(bool)
     failed = Signal(str)
 
-    def __init__(self, make_engine: Callable[[], QTextToSpeech | None] = windows_engine):
+    def __init__(
+        self,
+        make_engine: Callable[[], QTextToSpeech | None] = windows_engine,
+        voice: Callable[[], str] = str,
+    ):
         """Create the speaker; the engine starts on first use.
 
         Args:
             make_engine: Starts the speech engine, or returns `None` when there is none
                 (tests inject a fake).
+            voice: Returns the id of the voice chosen in Settings (read on every text); `""`,
+                or one no longer installed, uses the default voice of Windows.
         """
         super().__init__()
         self._make_engine = make_engine
+        self._voice = voice
+        self._text = ""
         self._engine: QTextToSpeech | None = None
         self._default: QVoice | None = None
         self._speaking = False
@@ -91,22 +99,39 @@ class Speaker(QObject):
     def voices(self) -> list[tuple[str, str]]:
         """List the installed voices, for Settings.
 
+        The engine starts again (unless it is speaking), so it sees a voice just added.
+
         Returns:
             `(id, name shown)` pairs, e.g. `("Microsoft Zira", "Microsoft Zira — English
             (United States)")`; empty when there are none.
         """
+        if self._engine is not None and not self._speaking:
+            self._engine.deleteLater()
+            self._engine = None
         engine = self._ready_engine()
         if engine is None:
             return []
         return [(v.name(), f"{v.name()} — {_language(v.locale())}") for v in engine.allVoices(None)]
 
-    def speak(self, text: str, voice: str = "") -> None:
+    def toggle(self, text: str) -> None:
+        """Speak a text, or stop when it is the one being spoken.
+
+        Args:
+            text: The text.
+
+        Raises:
+            ActionError: If the text has nothing to read, or Windows has no voice.
+        """
+        if self._speaking and text == self._text:
+            self.stop()
+        else:
+            self.speak(text)
+
+    def speak(self, text: str) -> None:
         """Speak a text, replacing the one being spoken.
 
         Args:
             text: The text.
-            voice: The id of the voice (from `voices`); `""`, or one no longer installed,
-                uses the default voice of Windows.
 
         Raises:
             ActionError: If the text has nothing to read, or Windows has no voice.
@@ -116,10 +141,12 @@ class Speaker(QObject):
         engine = self._ready_engine()
         if engine is None:
             raise ActionError(NO_VOICE)
+        voice = self._voice()
         chosen = next((v for v in engine.allVoices(None) if v.name() == voice), self._default)
         engine.stop()
         if chosen is not None and chosen != engine.voice():
             engine.setVoice(chosen)
+        self._text = text
         self._preparing = True
         self._set_speaking(True)
         engine.say(text)
@@ -139,6 +166,7 @@ class Speaker(QObject):
         """
         if speaking != self._speaking:
             self._speaking = speaking
+            self._text = self._text if speaking else ""
             self.speaking_changed.emit(speaking)
 
     def _state_changed(self, state: QTextToSpeech.State) -> None:
