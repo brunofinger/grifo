@@ -69,6 +69,7 @@ class Settings:
             empty means Automatic, the first one Windows can read.
         voice: Name of the voice that reads aloud (e.g. `Microsoft Zira`); empty means
             Automatic, the default voice of Windows.
+        bar_enabled: Whether the selection bar shows over text selected with the mouse.
     """
 
     ai_provider: str = "chatgpt"
@@ -91,6 +92,7 @@ class Settings:
     screen_hotkey: str = ""
     ocr_language: str = ""
     voice: str = ""
+    bar_enabled: bool = True
 
 
 def config_path(environ: Mapping[str, str] = os.environ, platform: str = sys.platform) -> Path:

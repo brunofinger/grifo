@@ -156,6 +156,17 @@ class SettingsService:
         """
         self._commit(favorites=list(favorites))
 
+    def set_bar_enabled(self, enabled: bool) -> None:
+        """Turn the selection bar on or off at once (the tray's check item).
+
+        Args:
+            enabled: Whether the bar shows.
+
+        Raises:
+            OSError: If the file cannot be written.
+        """
+        self._commit(bar_enabled=enabled)
+
     # --- custom actions (saved at once, like the stars) --------------------------------
 
     def custom_actions(self) -> list[CustomAction]:

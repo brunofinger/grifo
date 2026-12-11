@@ -13,7 +13,7 @@ from typing import Protocol
 
 import httpx
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QGuiApplication
+from PySide6.QtGui import QCursor, QDesktopServices, QGuiApplication
 from PySide6.QtTextToSpeech import QTextToSpeech
 from PySide6.QtWidgets import QApplication
 
@@ -22,8 +22,10 @@ from grifo.adapters.selection import Capture, capture_selection, capture_selecti
 from grifo.adapters.storage import config
 from grifo.adapters.storage.config import Settings
 from grifo.adapters.storage.vault import SecretStore
-from grifo.core.actions import SPEAK_KEY, Action, ActionError
-from grifo.core.ports import Desktop, TextRecognizer
+from grifo.core.actions import ASK_KEY, COPY_KEY, SPEAK_KEY, Action, ActionError
+from grifo.core.bar import ASK_NAME, bar_items, default_bar
+from grifo.core.gesture import DOWN, MODS_UP, UP, Gesture, GestureTracker, MouseEvent
+from grifo.core.ports import Desktop, InputWatcher, TextRecognizer
 from grifo.core.screen import ScreenImage
 from grifo.core.shortcuts import ACTION_PREFIX, PALETTE, SCREEN_TEXT, THEN_REPLACE, bindings
 from grifo.services.last_result import LastResult
@@ -33,10 +35,11 @@ from grifo.services.settings_service import SCREEN_TEXT_NAME, SettingsService
 from grifo.services.single_instance import SingleInstance
 from grifo.services.speech import Speaker, windows_engine
 from grifo.services.worker import run_in_background
+from grifo.ui.bar.selection_bar import SelectionBar
 from grifo.ui.capture.screen_picker import ScreenPicker
 from grifo.ui.icon import app_icon
 from grifo.ui.palette.ask_box import AskBox
-from grifo.ui.palette.busy_bar import BusyBar, anchor_for
+from grifo.ui.palette.busy_bar import BusyBar, anchor_for, logical_point
 from grifo.ui.palette.window import UNEXPECTED, PaletteWindow
 from grifo.ui.settings.window import SettingsWindow
 from grifo.ui.theme import Theme
@@ -106,6 +109,7 @@ class WindowsParts:
         autostart: Turns "Start with Windows" on or off.
         effects: Acrylic and title bar effects, if available.
         recognizer: Reads the text of images, if available.
+        input_watcher: Watches the mouse and keyboard for the selection bar, if available.
     """
 
     desktop: Desktop
@@ -113,6 +117,7 @@ class WindowsParts:
     autostart: Callable[[bool], None]
     effects: Effects | None = None
     recognizer: TextRecognizer | None = None
+    input_watcher: InputWatcher | None = None
 
 
 def autostart_command(frozen: bool, executable: str) -> str:
@@ -138,6 +143,7 @@ def windows_parts() -> WindowsParts:
     from grifo.adapters.windows import win32
     from grifo.adapters.windows.autostart import set_autostart
     from grifo.adapters.windows.effects import WindowEffects, windows_build
+    from grifo.adapters.windows.input_watch import WindowsInputWatcher
     from grifo.adapters.windows.ocr import WindowsTextRecognizer
 
     command = autostart_command(bool(getattr(sys, "frozen", False)), sys.executable)
@@ -148,6 +154,7 @@ def windows_parts() -> WindowsParts:
         autostart=lambda enabled: set_autostart(enabled, command),
         effects=WindowEffects(build, win32.dwm_set_attribute, win32.dwm_extend_frame),
         recognizer=WindowsTextRecognizer(),
+        input_watcher=WindowsInputWatcher(),
     )
 
 
@@ -172,11 +179,13 @@ def copy_text(text: str) -> None:
 class GrifoApp(QObject):
     """Everything that runs while Grifo is in the tray.
 
-    The shortcut listener calls back on its own thread; its callback only emits
-    `hotkey_pressed`, which Qt delivers on the main thread.
+    The shortcut listener and the input watcher call back on their own threads; their
+    callbacks only emit signals, which Qt delivers on the main thread.
 
     Attributes:
         hotkey_pressed: Emitted with the binding id when the user presses a shortcut.
+        mouse_seen: Emitted with each `MouseEvent` from the input watcher.
+        key_seen: Emitted with the kind of each key event the input watcher reports.
         speaker: Reads text aloud; goes on after the palette closes.
         last_result: The last text result of any palette, in memory until Grifo quits.
         palette: The open palette, if any.
@@ -184,9 +193,12 @@ class GrifoApp(QObject):
         settings_window: The settings window, if it was opened.
         picker: The screen picker, while it is open (or about to open).
         reading_bar: The progress bar, while the text of the screen is read.
+        bar: The selection bar, once it was shown.
     """
 
     hotkey_pressed = Signal(str)
+    mouse_seen = Signal(object)
+    key_seen = Signal(str)
 
     def __init__(
         self,
@@ -198,6 +210,7 @@ class GrifoApp(QObject):
         autostart: Callable[[bool], None] | None = None,
         effects: Effects | None = None,
         recognizer: TextRecognizer | None = None,
+        input_watcher: InputWatcher | None = None,
         make_engine: Callable[[], QTextToSpeech | None] = windows_engine,
         config_file: Path | None = None,
         open_url: Callable[[str], None] = open_url,
@@ -214,6 +227,8 @@ class GrifoApp(QObject):
             autostart: Applies "Start with Windows"; `None` outside Windows.
             effects: Windows 11 window effects; `None` keeps the solid look.
             recognizer: Reads the text of images; `None` outside Windows.
+            input_watcher: Watches the mouse and keyboard for the selection bar; `None`
+                leaves the bar out.
             make_engine: Starts the speech engine on first use.
             config_file: Settings file; defaults to the standard path.
             open_url: Opens an address in the browser.
@@ -249,6 +264,12 @@ class GrifoApp(QObject):
         self.settings_window: SettingsWindow | None = None
         self.picker: ScreenPicker | None = None
         self.reading_bar: BusyBar | None = None
+        self.bar: SelectionBar | None = None
+        self._watcher = input_watcher
+        self._watching = False
+        self._tracker = (
+            GestureTracker(input_watcher.double_click_ms()) if input_watcher is not None else None
+        )
         self._closed = False
         self.tray = Tray(
             self.settings.settings.hotkey,
@@ -257,17 +278,23 @@ class GrifoApp(QObject):
             on_stop_reading=self.speaker.stop,
             on_settings=self.open_settings,
             on_quit=self.quit,
+            bar_enabled=self.settings.settings.bar_enabled,
+            on_bar=self.set_bar_enabled if input_watcher is not None else None,
         )
         self.speaker.speaking_changed.connect(self.tray.set_speaking)
         self.speaker.failed.connect(self.tray.notify)
         self.hotkey_pressed.connect(self.on_hotkey)
+        self.mouse_seen.connect(self.on_mouse)
+        self.key_seen.connect(self.on_key)
         self._listener = (
             listener_factory(self.hotkey_pressed.emit) if listener_factory is not None else None
         )
 
     def start(self) -> None:
-        """Show the tray icon and register every shortcut."""
+        """Show the tray icon, register every shortcut and watch for selections."""
         self.tray.show()
+        if self.settings.settings.bar_enabled:
+            self._watch(True)
         current = self.settings.settings
         failures = self.register_hotkeys(bindings(current))
         if failures:
@@ -366,6 +393,169 @@ class GrifoApp(QObject):
             self._ask_then_run(self._desktop, action, captured, quiet)
         else:
             self._run_action(key, captured, self._anchor() if quiet else None)
+
+    # --- selection bar -----------------------------------------------------------------
+
+    def _watch(self, on: bool) -> None:
+        """Start or stop watching the mouse and keyboard.
+
+        Args:
+            on: Whether to watch.
+        """
+        watcher = self._watcher
+        if watcher is None or on == self._watching:
+            return
+        if not on:
+            watcher.stop()
+            self._watching = False
+            self.dismiss_bar()
+            return
+        try:
+            watcher.start(self.mouse_seen.emit, self.key_seen.emit)
+        except OSError as exc:
+            log.warning("Could not start the selection bar: %s", type(exc).__name__)
+            self.tray.notify("Could not start the selection bar.")
+            return
+        self._watching = True
+
+    def set_bar_enabled(self, enabled: bool) -> None:
+        """Turn the selection bar on or off and save it (the tray item).
+
+        Args:
+            enabled: Whether the bar shows.
+        """
+        try:
+            self.settings.set_bar_enabled(enabled)
+        except OSError as exc:
+            log.warning("Could not save the selection bar setting: %s", type(exc).__name__)
+        self._watch(enabled)
+
+    def on_mouse(self, event: MouseEvent) -> None:
+        """Follow the mouse: hide the bar on a click elsewhere, show it after a selection.
+
+        Args:
+            event: The event from the input watcher.
+        """
+        bar = self.bar
+        if event.kind != UP and bar is not None and bar.isVisible():
+            on_bar = event.kind == DOWN and bar.contains(logical_point(event.x, event.y))
+            if not on_bar:
+                bar.dismiss()
+        assert self._tracker is not None  # events only come from the watcher
+        gesture = self._tracker.feed(event)
+        if gesture is not None:
+            self._show_bar(gesture)
+
+    def on_key(self, kind: str) -> None:
+        """Follow the keys: hide the bar on a key, show it after a keyboard selection.
+
+        Letting Shift or Ctrl go does not hide the bar: a Shift+click ends with it.
+
+        Args:
+            kind: The kind of key event (`SELECT_KEY`, `OTHER_KEY` or `MODS_UP`).
+        """
+        if kind != MODS_UP:
+            self.dismiss_bar()
+        assert self._tracker is not None  # events only come from the watcher
+        gesture = self._tracker.feed_key(kind)
+        if gesture is not None:
+            self._show_bar(gesture)
+
+    def dismiss_bar(self) -> None:
+        """Hide the selection bar, if it is shown."""
+        if self.bar is not None:
+            self.bar.dismiss()
+
+    def _bar_allowed(self) -> bool:
+        """Tell whether the bar may show now.
+
+        Returns:
+            `False` while a Grifo window has the focus (text selected in Grifo itself), the
+            screen picker or an ask box is open, or the bar is off.
+        """
+        if not self.settings.settings.bar_enabled or self.picker is not None:
+            return False
+        if self.ask_box is not None and self.ask_box.isVisible():
+            return False
+        return QApplication.activeWindow() is None
+
+    def _show_bar(self, gesture: Gesture) -> None:
+        """Show the bar where a selection ended.
+
+        A keyboard selection has no mouse point: the bar goes above the text cursor, or
+        the mouse pointer when the program reports no caret (most browsers).
+
+        Args:
+            gesture: Where and how the selection ended.
+        """
+        if not self._bar_allowed():
+            return
+        if self.bar is None:
+            self.bar = SelectionBar()
+            self.bar.picked.connect(self.on_bar_picked)
+            self.bar.more.connect(self.on_bar_more)
+        current = self.settings.settings
+        items = bar_items(default_bar(current.languages), self.palette_service.actions())
+        if gesture.x is None or gesture.y is None:
+            anchor = self._anchor()
+        else:
+            anchor = logical_point(gesture.x, gesture.y)
+        self.bar.show_items(items, anchor)
+
+    def on_bar_picked(self, key: str) -> None:
+        """Run what the clicked icon stands for on the selection.
+
+        The bar never took the focus, so the selection is still there to copy.
+
+        Args:
+            key: The item's key.
+        """
+        captured = self._capture(capture_selection)
+        if key == COPY_KEY:
+            if captured.text:
+                self._copy(captured.text)
+            return
+        if key == ASK_KEY:
+            self._ask_from_bar(captured)
+            return
+        self._run_action(key, captured, None)
+
+    def on_bar_more(self) -> None:
+        """Open the palette with the selection (the bar's **…**)."""
+        captured = self._capture(capture_selection)
+        self.open_palette(captured.text, clipboard=captured.clipboard)
+
+    def _ask_from_bar(self, captured: Capture) -> None:
+        """Ask for an instruction next to the bar, then show the AI's answer in the palette.
+
+        Args:
+            captured: The selected text and the user's clipboard.
+        """
+        desktop = self._desktop
+        previous = desktop.foreground_window() if desktop is not None else 0
+        anchor = QCursor.pos()
+
+        def answered(typed: str) -> None:
+            """Give the focus back (so Replace pastes in the right place) and run.
+
+            Args:
+                typed: The instruction.
+            """
+            palette_text = captured.text
+            if desktop is not None and not desktop.activate_window(previous):
+                log.warning("Could not give the focus back before Ask AI")
+                palette = self.open_palette(palette_text, clipboard=captured.clipboard)
+                palette.show_result(ASK_NAME, ActionError(FOCUS_LOST))
+                return
+            palette = self.open_palette(palette_text, clipboard=captured.clipboard)
+            palette.run_now(ASK_KEY, typed=typed)
+
+        if self.ask_box is not None:
+            self.ask_box.deleteLater()
+        self.ask_box = AskBox(ASK_NAME, answered)
+        self.ask_box.show_at(anchor)
+
+    # --- text from the screen ----------------------------------------------------------
 
     def pick_text_from_tray(self) -> None:
         """Let the user pick text from the screen, from the tray menu."""
@@ -631,9 +821,13 @@ class GrifoApp(QObject):
         if self.settings_window is not None:
             self.settings_window.close_quietly()  # quitting does not ask about edits
             self.settings_window.deleteLater()
+        if self.bar is not None:
+            self.bar.close()
+            self.bar.deleteLater()
         self.palette = None
         self.ask_box = None
         self.settings_window = None
+        self.bar = None
         if not self._closed:
             self._closed = True
             self.speaker.stop()
@@ -645,6 +839,7 @@ class GrifoApp(QObject):
         """Unregister the shortcut, delete the windows and tray, and leave the event loop."""
         if self._listener is not None:
             self._listener.stop()
+        self._watch(False)
         self.close_windows()
         self._quit_app()
 
@@ -750,6 +945,7 @@ def run_windows(parts: WindowsParts | None = None) -> int:
             autostart=parts.autostart,
             effects=parts.effects,
             recognizer=parts.recognizer,
+            input_watcher=parts.input_watcher,
         )
         holder.append(grifo)
         grifo.start()

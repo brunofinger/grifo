@@ -31,8 +31,10 @@ GRIP = "grip-vertical"
 HISTORY = "history"
 COPY = "copy"
 VOLUME = "volume"
+MORE = "dots"
+ASK = "message"
 # Drawn by the interface, not offered for actions.
-UI_ICONS = frozenset({STAR, STAR_FILLED, GRIP, HISTORY, COPY, VOLUME})
+UI_ICONS = frozenset({STAR, STAR_FILLED, GRIP, HISTORY, COPY, VOLUME, MORE, ASK})
 ACTION_ICONS = {
     "ai_fix": "sparkles",
     "ai_translate_all": "world",

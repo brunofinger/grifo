@@ -65,6 +65,7 @@ omit = [
     # Runs only on Windows; covered by the manual/Windows tests (see tasks.md).
     "*/grifo/adapters/windows/win32.py",
     "*/grifo/adapters/windows/ocr.py",
+    "*/grifo/adapters/windows/input_watch.py",
     "*/grifo/__main__.py",
 ]
 

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Protocol, runtime_checkable
 
+from grifo.core.gesture import MouseEvent
 from grifo.core.prompts import Prompt
 from grifo.core.request import CallOptions
 from grifo.core.screen import ScreenImage
@@ -108,6 +110,40 @@ class TextRecognizer(Protocol):
         Raises:
             ActionError: With the message for the user when it cannot be read.
         """
+        ...
+
+
+class InputWatcher(Protocol):
+    """Watches the mouse and keyboard of the whole desktop, to show the selection bar.
+
+    It only tells the *kind* of a key event (`core.gesture.key_kind`), never which key, so
+    no typing can be recorded.
+    """
+
+    def double_click_ms(self) -> int:
+        """Read the system's double-click time.
+
+        Returns:
+            The longest time between the two presses of a double click, in milliseconds.
+        """
+        ...
+
+    def start(self, on_mouse: Callable[[MouseEvent], None], on_key: Callable[[str], None]) -> None:
+        """Start watching (does nothing if already watching).
+
+        Both callbacks run on the watcher's own thread and must return at once (for
+        example, by emitting a Qt signal).
+
+        Args:
+            on_mouse: Called with each left-button event, or an `OTHER` event for another
+                button or the wheel.
+            on_key: Called with the kind of each key event that says something
+                (`SELECT_KEY`, `OTHER_KEY` or `MODS_UP`).
+        """
+        ...
+
+    def stop(self) -> None:
+        """Stop watching and remove the hooks (does nothing if not watching)."""
         ...
 
 

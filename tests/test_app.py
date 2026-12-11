@@ -76,8 +76,11 @@ def client():
 def make(qtbot, store, client, tmp_path):
     made = []
 
-    def _make(desktop=None, ok=True, autostart=None, taken=(), recognizer=None, engine=None):
+    def _make(
+        desktop=None, ok=True, autostart=None, taken=(), recognizer=None, engine=None, watcher=None
+    ):
         holder = {}
+        copied = []
         taken = set(taken) | (set() if ok else {"ctrl+alt+space"})
 
         def factory(on_triggered):
@@ -94,9 +97,11 @@ def make(qtbot, store, client, tmp_path):
             make_engine=lambda: engine,
             config_file=tmp_path / "settings.json",
             open_url=lambda url: None,
-            copy=lambda text: None,
+            copy=copied.append,
+            input_watcher=watcher,
         )
         grifo.listener = holder["listener"]
+        grifo.copied = copied
         made.append(grifo)
         return grifo
 
@@ -650,6 +655,9 @@ def test_windows_parts_uses_win32(monkeypatch):
     ocr = types.ModuleType("grifo.adapters.windows.ocr")
     ocr.WindowsTextRecognizer = lambda: "recognizer"
     monkeypatch.setitem(sys.modules, "grifo.adapters.windows.ocr", ocr)
+    watch = types.ModuleType("grifo.adapters.windows.input_watch")
+    watch.WindowsInputWatcher = lambda: "watcher"
+    monkeypatch.setitem(sys.modules, "grifo.adapters.windows.input_watch", watch)
     import grifo.adapters.windows as windows_pkg
 
     monkeypatch.setattr("grifo.adapters.windows.effects.windows_build", lambda: 0)
@@ -657,7 +665,7 @@ def test_windows_parts_uses_win32(monkeypatch):
     monkeypatch.setattr(windows_pkg, "win32", fake, raising=False)
     parts = app.windows_parts()
     assert parts.desktop == "desktop" and parts.listener_factory == "listener-class"
-    assert parts.recognizer == "recognizer"
+    assert parts.recognizer == "recognizer" and parts.input_watcher == "watcher"
     parts.autostart(True)
     assert calls == [(True, f'"{sys.executable}" -m grifo')]
     assert parts.effects.popup(1, False) is False  # not Windows 11 here: build 0
@@ -1407,3 +1415,262 @@ def test_the_text_read_aloud_reaches_neither_the_log_nor_the_disk(
     assert "private" not in caplog.text
     files = [p for p in tmp_path.rglob("*") if p.is_file()]
     assert not any(b"private" in p.read_bytes() for p in files)
+
+
+# --- selection bar ------------------------------------------------------------------
+
+
+def _bar_app(make, desktop=None, **kw):
+    from tests.fakes import FakeInputWatcher
+
+    watcher = FakeInputWatcher(**kw)
+    grifo = make(
+        desktop=desktop or FakeDesktop(clipboard="old", copied="selected"), watcher=watcher
+    )
+    grifo.start()
+    return grifo, watcher
+
+
+def _bar_keys(grifo):
+    return [b.toolTip() for b in grifo.bar.buttons]
+
+
+def test_a_selection_shows_the_bar_with_the_default_actions(make):
+    grifo, watcher = _bar_app(make)
+    assert watcher.watching and grifo.tray.bar_action.isChecked()
+    assert grifo.tray.bar_action.isVisible()
+    watcher.select()
+    assert grifo.bar.isVisible()
+    assert _bar_keys(grifo) == [
+        "Fix text",
+        "Translate to English",
+        "Ask AI",
+        "Search Google",
+        "Copy",
+        "More actions",
+    ]
+    assert grifo.bar.geometry().bottom() < 100  # above the selection
+
+
+def test_a_plain_click_shows_no_bar(make):
+    from grifo.core.gesture import DOWN, UP, MouseEvent
+
+    grifo, watcher = _bar_app(make)
+    watcher.on_mouse(MouseEvent(DOWN, 100, 100, 0, ibeam=True))
+    watcher.on_mouse(MouseEvent(UP, 100, 100, 50))
+    assert grifo.bar is None
+
+
+@pytest.mark.parametrize("how", ["key", "wheel", "click elsewhere"])
+def test_the_bar_hides_on_a_key_the_wheel_or_a_click_elsewhere(make, how):
+    from grifo.core.gesture import DOWN, OTHER, MouseEvent
+
+    grifo, watcher = _bar_app(make)
+    watcher.select()
+    if how == "key":
+        watcher.press_key()
+    elif how == "wheel":
+        watcher.on_mouse(MouseEvent(OTHER, 0, 0, 200))
+    else:
+        watcher.on_mouse(MouseEvent(DOWN, 700, 500, 200))
+    assert not grifo.bar.isVisible()
+
+
+def test_a_press_on_the_bar_keeps_it(make):
+    from grifo.core.gesture import DOWN, MouseEvent
+
+    grifo, watcher = _bar_app(make)
+    watcher.select()
+    center = grifo.bar.geometry().center()
+    watcher.on_mouse(MouseEvent(DOWN, center.x(), center.y(), 200))
+    assert grifo.bar.isVisible()
+
+
+def test_the_bar_hides_by_itself(make, qtbot):
+    grifo, watcher = _bar_app(make)
+    watcher.select()
+    grifo.bar.hide_timer.setInterval(10)
+    grifo.bar.hide_timer.start()
+    qtbot.waitUntil(lambda: not grifo.bar.isVisible())
+
+
+def test_clicking_fix_text_runs_it_on_the_selection(make, qtbot):
+    grifo, watcher = _bar_app(make)
+    provider = _recording(grifo)
+    watcher.select()
+    grifo.bar.buttons[0].click()
+    assert not grifo.bar.isVisible()
+    qtbot.waitUntil(lambda: grifo.palette is not None and grifo.palette.result_view is not None)
+    assert "selected" in str(provider.prompts[0])
+
+
+def test_clicking_copy_copies_the_selection(make):
+    grifo, watcher = _bar_app(make)
+    watcher.select()
+    grifo.bar.buttons[4].click()
+    assert grifo.copied == ["selected"] and grifo.palette is None
+
+
+def test_copy_with_nothing_selected_copies_nothing(make):
+    grifo, watcher = _bar_app(make, desktop=FakeDesktop(clipboard="old"))
+    watcher.select()
+    grifo.bar.buttons[4].click()
+    assert grifo.copied == []
+
+
+def test_more_opens_the_palette_with_the_selection(make):
+    grifo, watcher = _bar_app(make)
+    watcher.select()
+    grifo.bar.buttons[-1].click()
+    assert grifo.palette.isVisible() and grifo.palette._text == "selected"
+
+
+def test_ask_ai_from_the_bar_asks_then_shows_the_answer(make, qtbot):
+    from PySide6.QtCore import Qt
+
+    desktop = FakeDesktop(clipboard="old", copied="selected")
+    grifo, watcher = _bar_app(make, desktop=desktop)
+    provider = _recording(grifo)
+    watcher.select()
+    grifo.bar.buttons[2].click()
+    assert grifo.ask_box.isVisible() and grifo.palette is None
+    watcher.select()  # selecting while the box is open shows no bar
+    assert not grifo.bar.isVisible()
+    grifo.ask_box.field.setText("make it a haiku")
+    QTest.keyClick(grifo.ask_box.field, Qt.Key.Key_Return)
+    assert ("activate_window", desktop.foreground) in desktop.calls
+    qtbot.waitUntil(lambda: grifo.palette.result_view is not None)
+    sent = str(provider.prompts[0])
+    assert "make it a haiku" in sent and "selected" in sent
+
+
+def test_ask_ai_from_the_bar_runs_nothing_if_the_focus_cannot_go_back(make):
+    from PySide6.QtCore import Qt
+
+    desktop = FakeDesktop(copied="selected", can_activate=False)
+    grifo, watcher = _bar_app(make, desktop=desktop)
+    provider = _recording(grifo)
+    watcher.select()
+    grifo.bar.buttons[2].click()
+    grifo.ask_box.field.setText("shorter")
+    QTest.keyClick(grifo.ask_box.field, Qt.Key.Key_Return)
+    assert grifo.palette.result_view.message.text() == "Click your text and try again"
+    assert provider.prompts == []
+
+
+def test_a_second_ask_from_the_bar_replaces_the_box(make):
+    grifo, watcher = _bar_app(make)
+    watcher.select()
+    grifo.bar.buttons[2].click()
+    first = grifo.ask_box
+    first.close()
+    watcher.select()
+    grifo.bar.buttons[2].click()
+    assert grifo.ask_box is not first
+
+
+def test_no_bar_while_the_screen_picker_is_open(make):
+    grifo, watcher = _bar_app(make)
+    grifo.picker = object()
+    watcher.select()
+    grifo.picker = None
+    assert grifo.bar is None
+
+
+def test_no_bar_for_text_selected_in_a_grifo_window(make, monkeypatch):
+    grifo, watcher = _bar_app(make)
+    # Replace the module's reference, never a method of a Qt class (see test_qt_helpers).
+    monkeypatch.setattr(app, "QApplication", types.SimpleNamespace(activeWindow=lambda: object()))
+    watcher.select()
+    assert grifo.bar is None
+
+
+def test_the_tray_turns_the_bar_off_and_on_and_saves_it(make, tmp_path):
+    grifo, watcher = _bar_app(make)
+    watcher.select()
+    grifo.tray.bar_action.trigger()  # off
+    assert not watcher.watching and not grifo.bar.isVisible()
+    assert config.load(tmp_path / "settings.json").bar_enabled is False
+    grifo.tray.bar_action.trigger()  # on
+    assert watcher.watching and watcher.starts == 2
+    assert config.load(tmp_path / "settings.json").bar_enabled is True
+
+
+def test_a_bar_turned_off_starts_nothing(make, tmp_path):
+    from tests.fakes import FakeInputWatcher
+
+    config.save(Settings(bar_enabled=False), tmp_path / "settings.json")
+    watcher = FakeInputWatcher()
+    grifo = make(watcher=watcher)
+    grifo.start()
+    assert not watcher.watching and not grifo.tray.bar_action.isChecked()
+    grifo.set_bar_enabled(False)  # already off: nothing to stop
+    assert watcher.stops == 0
+
+
+def test_a_refused_hook_is_reported(make, monkeypatch):
+    notes = []
+    from tests.fakes import FakeInputWatcher
+
+    grifo = make(watcher=FakeInputWatcher(fail=True))
+    monkeypatch.setattr(grifo.tray, "notify", notes.append)
+    grifo.start()
+    assert notes == ["Could not start the selection bar."]
+
+
+def test_the_bar_still_turns_off_when_the_setting_cannot_be_saved(make, monkeypatch):
+    grifo, watcher = _bar_app(make)
+
+    def fail(enabled):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(grifo.settings, "set_bar_enabled", fail)
+    grifo.set_bar_enabled(False)
+    assert not watcher.watching
+
+
+def test_quitting_removes_the_hooks(make):
+    grifo, watcher = _bar_app(make)
+    watcher.select()
+    grifo.quit()
+    assert watcher.stops == 1 and grifo.bar is None
+
+
+def test_without_a_watcher_the_tray_has_no_bar_item(make):
+    grifo = make()
+    grifo.start()
+    assert not grifo.tray.bar_action.isVisible()
+    grifo.dismiss_bar()  # nothing shown: nothing happens
+
+
+def test_a_selection_made_with_the_keyboard_shows_the_bar_at_the_text_cursor(make):
+    desktop = FakeDesktop(clipboard="old", copied="selected", caret=(400, 300))
+    grifo, watcher = _bar_app(make, desktop=desktop)
+    watcher.select_with_keys()
+    assert grifo.bar.isVisible()
+    assert grifo.bar.geometry().bottom() < 300 and abs(grifo.bar.x() - 400) < 10
+
+
+def test_a_keyboard_selection_without_a_caret_uses_the_mouse_pointer(make):
+    grifo, watcher = _bar_app(make)  # browsers report no caret
+    watcher.select_with_keys()
+    assert grifo.bar.isVisible()
+
+
+def test_selecting_more_with_keys_hides_the_bar_until_shift_goes_up(make):
+    from grifo.core.gesture import SELECT_KEY
+
+    desktop = FakeDesktop(clipboard="old", copied="selected", caret=(400, 300))
+    grifo, watcher = _bar_app(make, desktop=desktop)
+    watcher.select_with_keys()
+    watcher.on_key(SELECT_KEY)
+    assert not grifo.bar.isVisible()
+
+
+def test_letting_shift_go_after_a_mouse_selection_keeps_the_bar(make):
+    from grifo.core.gesture import MODS_UP
+
+    grifo, watcher = _bar_app(make)
+    watcher.select()
+    watcher.on_key(MODS_UP)
+    assert grifo.bar.isVisible()

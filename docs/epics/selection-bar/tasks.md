@@ -1,0 +1,98 @@
+# Tasks — selection bar
+
+Brief: [`brief.md`](brief.md) · Plan: [`plan.md`](plan.md)
+
+## Status (2026-12-11)
+**T1 is done** (committed on branch `selection-bar`; the user tried it on Windows). Next: T2.
+The tasks were re-cut on 2026-12-11 so that **each one ends in a build installed on Windows
+that the user can try**; the old T1 (gestures and hooks alone) had nothing to try and became
+part of the new T1. Still to check: whether the bar shows for text selected in Brave.
+
+How the user works: one task at a time, staged for review; commit, push, open a PR or merge
+only when asked; install every testable version on Windows (`CLAUDE.md`). Tasks are tracked
+only in this file — no autodev, no Plane.
+
+Open points for the user:
+- "Show in bar" is a flag on each action; the **…** button is extra, so the bar holds 5
+  actions plus **…**.
+
+## T1 — A bar over the selection (`core/gesture.py, core/bar.py, core/ports.py, adapters/windows/input_watch.py, adapters/storage/config.py, ui/bar/selection_bar.py, ui/tray.py, app.py`)  ·  [x]
+Depends on: —
+Try it: select text with the mouse in any program; click an icon.
+- Acceptance:
+  - `GestureTracker`: a 20 px drag on an I-beam gives a gesture at the release point; a 3 px
+    drag, a drag on an arrow cursor and a single click give none; a double click, a triple
+    click and a Shift+click on an I-beam give one
+  - keyboard selections (added 2026-12-11 at the user's request): Shift+navigation keys and
+    Ctrl+A, ended by letting Shift and Ctrl go, show the bar above the text cursor (the mouse
+    pointer when there is no caret); another key cancels; the hook reports only the kind of
+    key event (`key_kind`), never which key
+  - the bar shows Fix text, Translate to <first language>, Ask AI, Search Google, Copy and
+    **…**; it never takes the focus, so the selection stays highlighted
+  - a click on Fix text or Translate captures the selection and opens the palette on the
+    result; Search opens the browser; Copy copies the selection; Ask AI asks for an
+    instruction and shows the answer; **…** opens the palette with the text
+  - it hides after 3 s without the mouse over it, on a key, the wheel, another button or a
+    click outside it; no bar for selections inside Grifo's own windows
+  - tray: **Selection bar** check item, saved in `config.json` (`bar_enabled`, on at first);
+    off removes the hooks
+  - on Windows: the hooks add no felt mouse lag; the slowest hook call is noted here
+  - `stop()` removes both hooks; quitting Grifo leaves none behind
+- Notes so far:
+  - Hook probe (temporary script, 10 min of the user's normal use, before the bar existed):
+    668 timed hook calls, median 0.026 ms, 99th percentile 0.083 ms, slowest 0.134 ms.
+  - I-beam seen at the press, per program: WhatsApp 9 of 15, Claude (Electron/Chromium) 3 of
+    5, Brave 0 of 12 (probably clicks on links and tabs; to check), Explorer, Windows
+    Terminal and the Windows search box 0 of 1.
+  - Built and installed on Windows on 2026-12-11 (08:52). The user found that Shift+arrows
+    showed no bar: only the mouse could start a gesture (keyboard selections were out of
+    scope). Added them; installed again at 09:18; the user confirmed they work.
+  - Bug: the icon names did not show on hover. Qt shows tooltips only in the active window
+    and the bar is never active; fixed with `WA_AlwaysShowToolTips`
+    (`test_bug_bar_names_show_on_hover_though_the_bar_is_never_active`). Installed at 09:23;
+    the user confirmed it.
+
+## T2 — Choose the bar's actions and where it shows (`core/bar.py, adapters/storage/config.py, services/settings_service.py, adapters/windows/win32.py, ui/settings/options_dialog.py, ui/settings/window.py`)  ·  [ ]
+Depends on: T1
+Try it: tick Show in bar on other actions; add a program to Never show in.
+- Acceptance:
+  - Show in bar in each action's Options; a sixth is refused with `BAR_FULL`
+  - `bar_actions` drops deleted actions and keeps the favorites order
+  - Settings → General → Selection bar: on/off (same value as the tray), **Never show in**
+    (process names)
+  - no bar in a program on the list, in a full-screen window or on a password field
+  - an old `config.json` loads with the bar on, the default actions and an empty list
+
+## T3 — Recognized text (`core/recognize.py, core/ports.py, adapters/windows/uia.py, services/selection_bar.py, ui/bar/selection_bar.py, app.py, pyproject.toml, packaging/`)  ·  [ ]
+Depends on: T1
+Try it: select a link, a sum, a JSON text, a color, a path.
+- Acceptance:
+  - `read_selection()` (UI Automation, no clipboard) returns the selection in Notepad and
+    Edge within 150 ms or gives `None`; the table of programs is noted here; `.exe` size
+    before and after `comtypes` noted here
+  - recognizers: `https://x.com/a?b=1` → link; `ana@x.com` → email; `12*1.15` → `13.8`;
+    `1,5 + 2` → `3.5`; `3h20 + 45min` → `4h05`; `5 mi` → `8.05 km` (metric); `30 °F` →
+    `-1.1 °C`; `{"a":1}` → JSON; `#ff8800` → `rgb(255, 136, 0)`; `C:\Users\x\a.txt` → path;
+    a sentence, `2024`, a text over 2,000 characters and `__import__('os')` → none
+  - the recognized action is the bar's first icon (and the palette's first row); Open link,
+    Write an email, Copy value, Format JSON and Open folder work without the AI
+  - with the text read by UI Automation, a click sends no Ctrl+C
+  - Settings → General: **Units** (metric / imperial)
+  - the text read before a click never reaches the log (checked with `caplog`)
+
+## T4 — Link actions (`core/actions.py, adapters/storage/config.py, ui/settings/actions_tab.py`)  ·  [ ]
+Depends on: —
+Try it: Settings → Actions → New link; put YouTube in the bar.
+- Acceptance:
+  - `fill_url("https://www.youtube.com/results?search_query={text}", "cat videos")` ends with
+    `cat%20videos`
+  - a custom action with a link is `Kind.OPEN_URL` and opens the filled link
+  - an old `config.json` gets Google, YouTube, Wikipedia and Maps once; deleting one does not
+    bring it back; a `web_search` favorite, shortcut, bar slot or model moves to `url:google`
+  - a link without `{text}` is refused with "The link needs {text} where the text goes"
+
+## T5 — Docs and the end-to-end check (`README.md, CLAUDE.md`)  ·  [ ]
+Depends on: T2, T3, T4
+- Acceptance:
+  - README: "Selection bar" and "Link actions" sections
+  - the "How to test at the end" steps of the brief pass on the user's Windows

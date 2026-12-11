@@ -667,7 +667,7 @@ class PaletteWindow(QWidget):
             self.ask_page = self.ask_field = self.ask_status = None
         self._asking = None
 
-    def run_now(self, key: str, ask: str = "") -> None:
+    def run_now(self, key: str, ask: str = "", typed: str = "") -> None:
         """Run one action straight away, without the list (an action's own shortcut).
 
         The palette shows only that action as running, then its result.
@@ -675,8 +675,9 @@ class PaletteWindow(QWidget):
         Args:
             key: The action key.
             ask: The `{ask}` answer, if the action asked for one.
+            typed: The instruction, for Ask AI (`ASK_KEY`).
         """
-        action = self._startable(key)
+        action = self._startable(key, typed)
         if action is None:
             return
         self.running_row = ActionRow(action)  # not selected: there is no accent behind it
@@ -724,16 +725,20 @@ class PaletteWindow(QWidget):
         typed = action.name if action.key == ASK_KEY else ""
         return Request(action.key, self._text, clipboard=self._clipboard, ask=ask, typed=typed)
 
-    def _startable(self, key: str) -> Action | None:
+    def _startable(self, key: str, typed: str = "") -> Action | None:
         """Find an action to run now, or show why it cannot run.
 
         Args:
             key: The action key.
+            typed: The instruction, for Ask AI (`ASK_KEY`).
 
         Returns:
             The action, or `None` after showing the reason (unknown action, no text).
         """
-        action = next((a for a in self._actions if a.key == key), None)
+        if key == ASK_KEY and typed.strip():
+            action: Action | None = ask_action(typed.strip())
+        else:
+            action = next((a for a in self._actions if a.key == key), None)
         if action is None:
             self._reveal()
             self.show_result("Grifo", ActionError(GONE))
