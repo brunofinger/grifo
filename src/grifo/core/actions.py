@@ -45,6 +45,8 @@ ASK_KEY = "ai_ask"
 LAST_KEY = "last_result"
 # Key of the palette's "Copy text" row, for text read from the screen; it runs nothing.
 COPY_KEY = "copy_text"
+# Key of the local action that speaks the text.
+SPEAK_KEY = "read_aloud"
 ASK_DESCRIPTION = "Ask AI"
 CLIPBOARD_EMPTY = "Copy something first: this action uses the clipboard"
 DEFAULT_CUSTOM_ICON = "sparkles"
@@ -150,7 +152,18 @@ class OpenUrlResult:
     url: str
 
 
-Result = TextResult | MultiResult | OpenUrlResult
+@dataclass(frozen=True)
+class SpeakResult:
+    """Result that asks to read a text aloud.
+
+    Attributes:
+        text: The text to speak.
+    """
+
+    text: str
+
+
+Result = TextResult | MultiResult | OpenUrlResult | SpeakResult
 
 ERROR_KINDS = ("generic", "not_configured", "sign_in", "usage_limit")
 
@@ -194,6 +207,7 @@ _LOCAL = [
     ("uppercase", "Uppercase", "Converts to UPPERCASE", Kind.LOCAL),
     ("lowercase", "Lowercase", "Converts to lowercase", Kind.LOCAL),
     ("remove_line_breaks", "Remove line breaks", "Joins the lines into one paragraph", Kind.LOCAL),
+    (SPEAK_KEY, "Read aloud", "Speaks the text with a Windows voice", Kind.LOCAL),
     ("web_search", "Search Google", "Opens the search in the browser", Kind.OPEN_URL),
 ]
 
@@ -252,15 +266,17 @@ def search_url(text: str) -> str:
     return "https://www.google.com/search?q=" + quote_plus(text.strip())
 
 
-def run_local(key: str, text: str) -> TextResult | OpenUrlResult:
+def run_local(key: str, text: str) -> TextResult | OpenUrlResult | SpeakResult:
     """Run an action that does not use AI.
 
     Args:
-        key: Action key (`uppercase`, `lowercase`, `remove_line_breaks` or `web_search`).
+        key: Action key (`uppercase`, `lowercase`, `remove_line_breaks`, `read_aloud` or
+            `web_search`).
         text: Selected text.
 
     Returns:
-        The transformed text or, for `web_search`, the address to open.
+        The transformed text, the text to speak for `read_aloud`, or the address to open
+        for `web_search`.
 
     Raises:
         ActionError: If the key is not a local action.
@@ -272,6 +288,8 @@ def run_local(key: str, text: str) -> TextResult | OpenUrlResult:
             return TextResult(text.lower())
         case "remove_line_breaks":
             return TextResult(remove_line_breaks(text))
+        case "read_aloud":
+            return SpeakResult(text)
         case "web_search":
             return OpenUrlResult(search_url(text))
     raise ActionError(f"Unknown action: {key}")

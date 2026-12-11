@@ -13,7 +13,9 @@ T6–T8.
 ## Status (handoff, 2026-12-10)
 The user approved the plan. On the branch `screen-text-epic`: T1 to T5 are done and tested by
 the user on their Windows ("everything works"). They are on the branch `screen-text-epic`, not
-pushed: PR 1 waits for the user to ask. Next: T6, on the branch `read-aloud` (PR 2).
+pushed: PR 1 waits for the user to ask. T6 is done on the
+branch `read-aloud` (PR 2): the voice works, but the palette does not use it until T7, so
+nothing new is installed. Next: T7.
 
 How the user works, and what was learned about the tests, is in the Status section of
 [`../ask-faster/tasks.md`](../ask-faster/tasks.md): one task at a time, stage it for review,
@@ -103,7 +105,7 @@ Depends on: T2, T3, T4
 - The user tested the installed app on 2026-12-10: everything works (the log shows five readings,
   one of an area without text). Accents were not tested: their Windows still reads only English.
 
-## T6 — Speaker and the Read aloud action (`services/speech.py, core/actions.py, adapters/storage/config.py, packaging/`)  ·  [ ]
+## T6 — Speaker and the Read aloud action (`services/speech.py, core/actions.py, adapters/storage/config.py, packaging/`)  ·  [x]
 Depends on: —
 - Acceptance:
   - `run_local("read_aloud", "hi") == SpeakResult("hi")`; `LastResult` ignores it
@@ -111,6 +113,15 @@ Depends on: —
     missing; a second `speak` replaces the first; `stop` stops
   - no engine or no voices raises `ActionError` saying how to add a voice
   - the installed `.exe` speaks; the size it adds is noted here
+- Done: a temporary `.exe` built from `grifo.spec` spoke with the three voices of the user's PC
+  (David, Zira, Mark; at volume 0, so nobody has heard it yet). `winrt` is used; it needs
+  `Qt6Multimedia.dll` but no multimedia plugin. The app goes from 78.8 to 80.5 MB.
+- `Speaker` keeps `speaking` itself: the engine reports nothing while it prepares a text (about
+  1 s for 12,800 characters) or when stopped then. T7 connects `speaking_changed` (tray and
+  button) and `failed` (a message for the user), and saves `voice` in `SettingsService.save`.
+- A text with no letters or digits says "There is nothing to read aloud in this text".
+- Until T7 the palette lists Read aloud but answers "Something went wrong": do not install T6
+  alone.
 
 ## T7 — Read aloud in the app (`ui/palette/`, `ui/tray.py`, `ui/settings/window.py`, `app.py`)  ·  [ ]
 Depends on: T6

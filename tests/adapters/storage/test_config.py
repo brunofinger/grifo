@@ -439,3 +439,16 @@ def test_text_from_screen_settings_are_trimmed_and_cut(path):
     write(path, {"screen_hotkey": " ctrl+k ", "ocr_language": "x" * 500})
     s = config.load(path)
     assert s.screen_hotkey == "ctrl+k" and len(s.ocr_language) == config.MAX_LANGUAGE_TAG
+
+
+def test_voice_roundtrips_and_is_automatic_in_an_older_config(path):
+    write(path, FIRST_VERSION_JSON)
+    assert config.load(path).voice == ""
+    config.save(Settings(voice="Microsoft Zira"), path)
+    assert config.load(path).voice == "Microsoft Zira"
+
+
+@pytest.mark.parametrize("value", [5, None, True, ["Zira"]])
+def test_voice_of_the_wrong_type_loads_as_automatic(path, value):
+    write(path, {"voice": value})
+    assert config.load(path).voice == ""

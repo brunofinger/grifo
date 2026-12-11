@@ -7,6 +7,7 @@ from grifo.core.actions import (
     ActionError,
     Kind,
     OpenUrlResult,
+    SpeakResult,
     TextResult,
     default_actions,
     remove_line_breaks,
@@ -35,6 +36,7 @@ def test_default_actions_order():
         "uppercase",
         "lowercase",
         "remove_line_breaks",
+        "read_aloud",
         "web_search",
     ]
 
@@ -127,3 +129,7 @@ def test_custom_action_to_action():
     assert CUSTOM_PREFIX == "custom:"
     assert c.icon == "sparkles"
     assert c.to_action() == Action("custom:ab12cd34", "Bullets", "As a list", Kind.AI, "sparkles")
+
+
+def test_read_aloud_asks_to_speak_the_text_as_it_is():
+    assert run_local("read_aloud", "hi") == SpeakResult("hi")
