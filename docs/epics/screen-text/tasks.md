@@ -15,10 +15,13 @@ T6–T8.
 and they work. One step was not tested: reading Portuguese from the screen (step 5), because
 their Windows has only English.
 
-Two pull requests are open; merge them only when the user asks, in this order:
-- PR 1, Text from the screen (T1–T5): [brunofinger/grifo#6](https://github.com/brunofinger/grifo/pull/6),
-  from `screen-text-epic`.
-- PR 2, Read aloud and docs (T6–T8): from `read-aloud`, on top of PR 1.
+Both pull requests are merged into `master`:
+- PR 1, Text from the screen (T1–T5): [brunofinger/grifo#6](https://github.com/brunofinger/grifo/pull/6).
+- PR 2, Read aloud and docs (T6–T8): [brunofinger/grifo#7](https://github.com/brunofinger/grifo/pull/7).
+
+After the epic, one small feature on its own branch, `change-result`: a field under an AI
+result that changes it ("Change a result" in the README). It is an Ask AI request whose text
+is the version on screen (`PaletteWindow._change_result`).
 
 How the user works, and what was learned about the tests, is in the Status section of
 [`../ask-faster/tasks.md`](../ask-faster/tasks.md): one task at a time, stage it for review,
