@@ -198,7 +198,14 @@ def test_translate_all_without_languages():
 def test_local_action_does_not_call_provider():
     provider = FakeProvider(ready_error=ActionError("should not be called"))
     assert execute(Request("uppercase", "ação"), LANGS, provider) == TextResult("AÇÃO")
-    assert isinstance(execute(Request("web_search", "x"), LANGS, provider), OpenUrlResult)
+    assert provider.ready_calls == 0
+
+
+def test_a_link_action_opens_its_link_with_the_text_without_the_ai():
+    provider = FakeProvider(ready_error=ActionError("should not be called"))
+    link = CustomAction("custom:yt", "YouTube", "", "", "player-play", "https://y.com/?q={text}")
+    result = execute(Request(link.id, "cat videos"), LANGS, provider, {link.id: link})
+    assert result == OpenUrlResult("https://y.com/?q=cat%20videos")
     assert provider.ready_calls == 0
 
 

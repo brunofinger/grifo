@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from grifo.core.actions import ASK_KEY, COPY_KEY, TRANSLATE_PREFIX, Action
+from grifo.core.actions import ASK_KEY, COPY_KEY, GOOGLE_KEY, TRANSLATE_PREFIX, Action
 from grifo.core.recognize import COPY_VALUE, Recognized
 
 MAX_BAR = 5
-WEB_SEARCH_KEY = "web_search"
 ASK_NAME = "Ask AI"
 COPY_NAME = "Copy"
 BAR_FULL = "The bar holds up to 5 icons. Take one out first."
@@ -48,7 +47,7 @@ def default_bar(languages: list[str]) -> list[str]:
     keys = ["ai_fix"]
     if languages:
         keys.append(f"{TRANSLATE_PREFIX}{languages[0]}")
-    return [*keys, ASK_KEY, WEB_SEARCH_KEY, COPY_KEY][:MAX_BAR]
+    return [*keys, ASK_KEY, GOOGLE_KEY, COPY_KEY][:MAX_BAR]
 
 
 def bar_items(keys: list[str], actions: list[Action]) -> list[BarItem]:

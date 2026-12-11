@@ -24,7 +24,7 @@ def test_ignores_case_and_accents():
 
 
 def test_searches_description():
-    assert names(filter_actions(ACTIONS, "browser")) == ["Search Google"]
+    assert names(filter_actions(ACTIONS, "joins the lines")) == ["Remove line breaks"]
 
 
 def test_keeps_order_for_partial_match():

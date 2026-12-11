@@ -5,7 +5,8 @@ Brief: [`brief.md`](brief.md) · Plan: [`plan.md`](plan.md)
 ## Status (2026-12-11)
 **T1 is done** (committed on branch `selection-bar`; the user tried it on Windows). **T2 is
 done** (the user tried every part on Windows). **T3 is
-done** (the user tried it on Windows, with the two fixes). Next: T4.
+done** (the user tried it on Windows, with the two fixes). **T4 is done** (the user tried
+it on Windows). Next: T5.
 The tasks were re-cut on 2026-12-11 so that **each one ends in a build installed on Windows
 that the user can try**; the old T1 (gestures and hooks alone) had nothing to try and became
 part of the new T1. Still to check: whether the bar shows for text selected in Brave.
@@ -123,7 +124,7 @@ Try it: select a link, a sum, a JSON text, a color, a path.
   - The user tried it on 2026-12-11: the recognized icons, the triple click and the password
     field all work.
 
-## T4 — Link actions (`core/actions.py, adapters/storage/config.py, ui/settings/actions_tab.py`)  ·  [ ]
+## T4 — Link actions (`core/actions.py, adapters/storage/config.py, ui/settings/actions_tab.py`)  ·  [x]
 Depends on: —
 Try it: Settings → Actions → New link; put YouTube in the bar.
 - Acceptance:
@@ -131,8 +132,18 @@ Try it: Settings → Actions → New link; put YouTube in the bar.
     `cat%20videos`
   - a custom action with a link is `Kind.OPEN_URL` and opens the filled link
   - an old `config.json` gets Google, YouTube, Wikipedia and Maps once; deleting one does not
-    bring it back; a `web_search` favorite, shortcut, bar slot or model moves to `url:google`
+    bring it back; a `web_search` favorite, shortcut, bar slot or model moves to
+    `custom:google`
   - a link without `{text}` is refused with "The link needs {text} where the text goes"
+- Notes:
+  - The built-in links are custom actions with fixed ids (`custom:google`, `custom:youtube`,
+    `custom:wikipedia`, `custom:maps`) instead of the plan's `url:google`: they are then
+    edited and deleted like any custom action, with no new prefix to handle.
+  - A link must also start with `https://` or `http://` ("The link must start with
+    https:// or http://"), so a link action can only open web pages.
+  - The text goes in URL-encoded (`quote`, spaces as `%20`); Google used `+` before.
+  - New icons (Tabler, MIT): `player-play`, `book`, `map-pin`.
+  - Built and installed on Windows on 2026-12-11 (10:57); the user tried it and it works.
 
 ## T5 — Docs and the end-to-end check (`README.md, CLAUDE.md`)  ·  [ ]
 Depends on: T2, T3, T4

@@ -1,7 +1,7 @@
 """The Settings "Actions" tab: every action, with a star to make it a favorite.
 
 Favorites come first, in the order the palette shows them, and are reordered by
-dragging. Custom actions are created with New action and have Edit and Delete. Stars,
+dragging. Custom actions are created with New action or New link and have Edit and Delete. Stars,
 orders and custom actions are saved at once, like Ctrl+D in the palette, so they are not
 part of the window's Save and Cancel.
 """
@@ -65,7 +65,8 @@ OPTIONS_TIP = "Click for options: model, global shortcut and what happens next"
 MODEL_TIP = "Model this action uses"
 OPEN_KEYS = (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space)
 
-AskFields = Callable[[CustomAction | None, QWidget], ActionFields | None]
+# `(action or None, parent, link=False) -> fields`; `link` asks for a new link action.
+AskFields = Callable[..., ActionFields | None]
 # `(action name, current options, shortcut check, parent, **dialog options) -> answer`.
 AskOptions = Callable[..., ActionOptions | None]
 ConfirmDelete = Callable[[str, QWidget], bool]
@@ -109,7 +110,7 @@ class CustomActionStore(Protocol):
         """
 
     def add_custom_action(
-        self, name: str, description: str, instructions: str, icon: str
+        self, name: str, description: str, instructions: str, icon: str, url: str = ""
     ) -> CustomAction:
         """Create and save a custom action.
 
@@ -118,13 +119,20 @@ class CustomActionStore(Protocol):
             description: Description.
             instructions: Instruction.
             icon: Icon name.
+            url: The link of a link action; `""` for an AI action.
 
         Returns:
             The new action.
         """
 
     def update_custom_action(
-        self, action_id: str, name: str, description: str, instructions: str, icon: str
+        self,
+        action_id: str,
+        name: str,
+        description: str,
+        instructions: str,
+        icon: str,
+        url: str = "",
     ) -> CustomAction:
         """Change and save a custom action.
 
@@ -134,6 +142,7 @@ class CustomActionStore(Protocol):
             description: Description.
             instructions: Instruction.
             icon: Icon name.
+            url: The link of a link action; `""` for an AI action.
 
         Returns:
             The changed action.
@@ -512,6 +521,10 @@ class ActionsTab(QWidget):
         self.new_button = QPushButton("New action")
         self.new_button.clicked.connect(self.new_action)
         self.new_button.setVisible(custom is not None)
+        self.new_link_button = QPushButton("New link")
+        self.new_link_button.setToolTip("An action that opens a web address with the text")
+        self.new_link_button.clicked.connect(self.new_link)
+        self.new_link_button.setVisible(custom is not None)
         self.error = QLabel(objectName="saveError")
         self.error.setWordWrap(True)
         self.error.hide()
@@ -520,6 +533,7 @@ class ActionsTab(QWidget):
         self.help.setVisible(self.shortcuts_enabled)
         top = QHBoxLayout()
         top.addWidget(self.help, 1)
+        top.addWidget(self.new_link_button)
         top.addWidget(self.new_button)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
@@ -682,7 +696,18 @@ class ActionsTab(QWidget):
 
     def new_action(self) -> None:
         """Ask for a new custom action and save it."""
-        fields = self._ask_fields(None, self.window())
+        self._add(self._ask_fields(None, self.window()))
+
+    def new_link(self) -> None:
+        """Ask for a new link action and save it."""
+        self._add(self._ask_fields(None, self.window(), link=True))
+
+    def _add(self, fields: ActionFields | None) -> None:
+        """Save a new custom action, unless the dialog was cancelled.
+
+        Args:
+            fields: What the user typed, or `None`.
+        """
         if fields is not None:
             self._change(
                 self._custom.add_custom_action,
@@ -690,6 +715,7 @@ class ActionsTab(QWidget):
                 fields.description,
                 fields.instructions,
                 fields.icon,
+                fields.url,
             )
 
     def edit_action(self, key: str) -> None:
@@ -711,6 +737,7 @@ class ActionsTab(QWidget):
                 fields.description,
                 fields.instructions,
                 fields.icon,
+                fields.url,
             )
 
     def delete_action(self, key: str) -> None:

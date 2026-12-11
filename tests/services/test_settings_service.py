@@ -1,4 +1,5 @@
 import json
+import re
 import threading
 
 import httpx
@@ -8,7 +9,7 @@ from grifo.adapters.ai.chatgpt_auth import AuthError, SignInResult
 from grifo.adapters.storage import config
 from grifo.adapters.storage.config import Settings
 from grifo.adapters.storage.vault import ChatGPTTokens, PlainCipher, SecretStore
-from grifo.core.actions import ActionError
+from grifo.core.actions import DEFAULT_URL_ACTIONS, ActionError
 from grifo.core.shortcuts import PALETTE, SCREEN_TEXT, ActionHotkey
 from grifo.services.settings_service import (
     HotkeyError,
@@ -51,6 +52,14 @@ def api(request):
         assert body["model"] == "llama3"
         return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
     return httpx.Response(404)
+
+
+LINK_IDS = {a.id for a in DEFAULT_URL_ACTIONS}
+
+
+def mine(actions):
+    """The custom actions a test made, without the links Grifo comes with."""
+    return [a for a in actions if a.id not in LINK_IDS]
 
 
 @pytest.fixture
@@ -111,7 +120,7 @@ def test_copies_include_the_action_lists(make, path):
     copy.favorites.append("uppercase")
     copy.action_hotkeys.clear()
     fresh = svc.settings
-    assert len(fresh.custom_actions) == 1
+    assert len(mine(fresh.custom_actions)) == 1
     assert fresh.favorites == ["ai_fix"]
     assert fresh.action_hotkeys == {"ai_fix": ActionHotkey("ctrl+shift+k")}
 
@@ -410,7 +419,6 @@ def test_add_language(languages, text, expected):
 
 # --- custom actions ----------------------------------------------------------------------
 
-import re  # noqa: E402
 
 from grifo.core.actions import CustomAction  # noqa: E402
 from grifo.services.settings_service import new_custom_action  # noqa: E402
@@ -455,8 +463,8 @@ def test_unknown_icon_falls_back_and_long_texts_are_cut():
 def test_add_custom_action_saves_at_once(make, path):
     svc = make()
     action = svc.add_custom_action("Bullets", "", "Turn into bullets", "list-details")
-    assert config.load(path).custom_actions == [action]
-    assert svc.custom_actions() == [action]
+    assert mine(config.load(path).custom_actions) == [action]
+    assert mine(svc.custom_actions()) == [action]
 
 
 def test_update_custom_action_keeps_the_id_and_position(make, path):
@@ -465,7 +473,7 @@ def test_update_custom_action_keeps_the_id_and_position(make, path):
     second = svc.add_custom_action("B", "", "Do B", "wand")
     edited = svc.update_custom_action(first.id, " A2 ", "new", " Do A2 ", "bulb")
     assert edited == CustomAction(first.id, "A2", "new", "Do A2", "bulb")
-    assert config.load(path).custom_actions == [edited, second]
+    assert mine(config.load(path).custom_actions) == [edited, second]
 
 
 def test_update_of_an_unknown_custom_action_fails(make):
@@ -482,7 +490,7 @@ def test_delete_custom_action_drops_its_star_and_shortcut(make, path):
     )
     svc.delete_custom_action(action.id)
     on_disk = config.load(path)
-    assert on_disk.custom_actions == [] and on_disk.favorites == ["ai_fix"]
+    assert mine(on_disk.custom_actions) == [] and on_disk.favorites == ["ai_fix"]
     assert list(on_disk.action_hotkeys) == ["ai_fix"]
     svc.delete_custom_action(action.id)  # already gone: nothing happens
 
@@ -664,3 +672,27 @@ def test_the_tray_switch_saves_the_bar_at_once(make, path):
 def test_save_keeps_the_units(make, path):
     make().save(Settings(units="imperial"), None)
     assert config.load(path).units == "imperial"
+
+
+def test_a_link_action_is_saved_and_edited(make, path):
+    svc = make()
+    link = svc.add_custom_action(
+        " YouTube ", "", "dropped", "player-play", url=" https://y.com/?q={text} "
+    )
+    assert (link.name, link.instructions, link.url) == ("YouTube", "", "https://y.com/?q={text}")
+    edited = svc.update_custom_action(link.id, "YT", "", "", "player-play", "https://y.com/{text}")
+    assert mine(config.load(path).custom_actions) == [edited]
+    assert edited.url == "https://y.com/{text}"
+
+
+@pytest.mark.parametrize(
+    ("name", "url", "message"),
+    [
+        ("YouTube", "https://y.com/?q=", "The link needs {text} where the text goes"),
+        ("YouTube", "y.com/{text}", "must start with https://"),
+        ("  ", "https://y.com/{text}", "needs a name and a link"),
+    ],
+)
+def test_a_bad_link_action_is_refused(make, name, url, message):
+    with pytest.raises(ActionError, match=re.escape(message)):
+        make().add_custom_action(name, "", "", "search", url=url)

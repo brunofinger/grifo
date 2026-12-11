@@ -666,10 +666,12 @@ def test_custom_actions_save_at_once_and_are_not_unsaved_changes(make, path, ask
     from grifo.ui.settings.action_dialog import ActionFields
 
     w = make()
-    w.actions_tab._ask_fields = lambda action, parent: ActionFields("Bullets", "", "Do it", "wand")
+    w.actions_tab._ask_fields = lambda action, parent, link=False: ActionFields(
+        "Bullets", "", "Do it", "wand"
+    )
     w.tabs.setCurrentWidget(w.actions_tab)
     qtbot.mouseClick(w.actions_tab.new_button, Qt.MouseButton.LeftButton)
-    assert [a.name for a in config.load(path).custom_actions] == ["Bullets"]
+    assert [a.name for a in config.load(path).custom_actions][-1] == "Bullets"
     assert not w.has_unsaved_changes()
 
 
@@ -898,7 +900,7 @@ def test_taking_ask_ai_out_frees_a_place_and_saves_the_choice(make, path):
     assert config.load(path).bar_actions == [
         "ai_fix",
         "ai_translate:English",
-        "web_search",
+        "custom:google",
         "copy_text",
     ]
 

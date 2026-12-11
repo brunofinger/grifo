@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication, QLabel
 from grifo.core.actions import (
     ASK_KEY,
     COPY_KEY,
+    DEFAULT_URL_ACTIONS,
     LAST_KEY,
     Action,
     ActionError,
@@ -841,7 +842,8 @@ def test_run_quietly_shows_the_palette_for_what_it_cannot_paste(hidden, calls, q
 def test_run_quietly_opens_urls_without_the_palette(hidden, calls, qtbot):
     calls.outcome = OpenUrlResult("https://www.google.com/search?q=hi")
     w = hidden()
-    w.run_quietly("web_search", ANCHOR)
+    w._actions = [*ACTIONS, DEFAULT_URL_ACTIONS[0].to_action()]  # Search Google, a link
+    w.run_quietly("custom:google", ANCHOR)
     qtbot.waitUntil(lambda: bool(calls.urls))
     assert calls.urls == ["https://www.google.com/search?q=hi"] and not w.isVisible()
 

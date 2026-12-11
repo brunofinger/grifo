@@ -59,7 +59,6 @@ ACTION_ICONS = {
     "uppercase": "letter-case-upper",
     "lowercase": "letter-case-lower",
     "remove_line_breaks": "text-wrap-disabled",
-    "web_search": "search",
     LAST_KEY: HISTORY,
     COPY_KEY: COPY,
     SPEAK_KEY: VOLUME,

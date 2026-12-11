@@ -16,7 +16,7 @@ from grifo.core.bar import (
 from grifo.core.recognize import recognize
 
 FIX = Action("ai_fix", "Fix text", "", Kind.AI)
-SEARCH = Action("web_search", "Search Google", "", Kind.OPEN_URL)
+SEARCH = Action("custom:google", "Search Google", "", Kind.OPEN_URL)
 
 
 def test_the_default_bar_translates_to_the_first_language():
@@ -24,19 +24,19 @@ def test_the_default_bar_translates_to_the_first_language():
         "ai_fix",
         "ai_translate:Portuguese",
         ASK_KEY,
-        "web_search",
+        "custom:google",
         COPY_KEY,
     ]
 
 
 def test_without_languages_the_default_bar_has_no_translation():
-    assert default_bar([]) == ["ai_fix", ASK_KEY, "web_search", COPY_KEY]
+    assert default_bar([]) == ["ai_fix", ASK_KEY, "custom:google", COPY_KEY]
 
 
 def test_items_keep_the_order_and_drop_actions_that_are_gone():
-    items = bar_items(["web_search", "custom:gone", ASK_KEY, "ai_fix", COPY_KEY], [FIX, SEARCH])
+    items = bar_items(["custom:google", "custom:gone", ASK_KEY, "ai_fix", COPY_KEY], [FIX, SEARCH])
     assert items == [
-        BarItem("web_search", "Search Google", SEARCH),
+        BarItem("custom:google", "Search Google", SEARCH),
         BarItem(ASK_KEY, "Ask AI"),
         BarItem("ai_fix", "Fix text", FIX),
         BarItem(COPY_KEY, "Copy"),

@@ -51,7 +51,7 @@ def test_every_single_call_ai_action_has_a_prompt(key):
     assert prompt_for(Request(key, "x")) is not None
 
 
-@pytest.mark.parametrize("key", ["uppercase", "web_search", "ai_translate_all", "xyz"])
+@pytest.mark.parametrize("key", ["uppercase", "ai_translate_all", "xyz"])
 def test_non_prompt_keys_return_none(key):
     assert prompt_for(Request(key, "hi")) is None
 
