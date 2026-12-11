@@ -6,9 +6,15 @@ Copy/Replace. It also reads text from the screen (Windows OCR) and reads text al
 Packaged as an `.exe` with PyInstaller.
 
 ## Planning
-Latest epic: `docs/epics/screen-text/{brief,plan,tasks}.md` (text from the screen with
-Windows OCR, read aloud); every task is done. Before it: `docs/epics/first-version/`,
-`docs/epics/actions-and-shortcuts/` and `docs/epics/ask-faster/`.
+Next epics, in this order, each in `docs/epics/<name>/{brief,plan,tasks}.md`:
+`ask-screen/` (ask the AI about a picture of the screen) and `composio/` (Composio tools in
+custom actions). `ask-screen` is next (not started).
+Done: `docs/epics/first-version/`, `actions-and-shortcuts/`, `ask-faster/`, `screen-text/` and
+`selection-bar/` (icons over the selected text, recognized text, link actions; branch
+`selection-bar`, not merged yet).
+Tasks are tracked only in the epic's `tasks.md`: do not use autodev or Plane.
+Cut every epic into tasks that each end in something the user can try in the installed app
+(a task with nothing to try is merged into the next one).
 Follow the epic's `plan.md` (layers, module names, functions and messages) and mark the task
 `[x]` in its `tasks.md` when done.
 **Start a new session by reading the "Status" section of that `tasks.md`.** It says
@@ -16,7 +22,7 @@ where the work stopped, what is next and how the user wants to work. Keep it up 
 
 ## Architecture (checked by `tests/test_architecture.py`)
 - `core/` pure rules · `adapters/` disk, AI and Windows · `services/` what the UI calls ·
-  `ui/` Qt windows (`palette/` = pop-up and `{ask}` box, `capture/` = screen picker,
+  `ui/` Qt windows (`palette/` = pop-up and `{ask}` box, `capture/` = screen picker, `bar/` = selection bar,
   `settings/` = control panel) · `app.py` wires everything.
 - Dependencies point inward: `ui → services → core ← adapters`. The UI never imports
   adapters, httpx, ctypes or winrt; the core does not import Qt, httpx, ctypes, winrt or other

@@ -216,3 +216,16 @@ def test_autostart_roundtrip():
         set_autostart(False, "", name=name)  # removing twice is harmless
     finally:
         set_autostart(False, "", name=name)
+
+
+def test_window_facts_of_the_taskbar_and_of_no_window():
+    import ctypes
+
+    from grifo.adapters.windows.win32 import Win32Desktop
+    from grifo.core.ports import WindowFacts
+
+    desktop = Win32Desktop()
+    taskbar = ctypes.windll.user32.FindWindowW("Shell_TrayWnd", None)
+    facts = desktop.window_facts(taskbar)
+    assert facts.program.lower() == "explorer.exe" and facts.fullscreen is False
+    assert desktop.window_facts(0) == WindowFacts()

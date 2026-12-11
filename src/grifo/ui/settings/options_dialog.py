@@ -1,4 +1,4 @@
-"""The Options dialog of one action: its model, its global shortcut and what happens next."""
+"""The Options dialog of one action: its model, its shortcut, what happens next, the bar."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QFormLayout,
@@ -20,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from grifo.core.bar import BAR_FULL
 from grifo.core.shortcuts import THEN_REPLACE, THEN_SHOW, ActionHotkey
 from grifo.services.worker import run_in_background
 
@@ -37,6 +39,7 @@ KIND_AI = "AI · sends the text to the model below"
 KIND_LOCAL = "Local · runs on this computer, no AI"
 MODEL_HELP = "The AI model this action uses; Default follows the AI tab."
 CHATGPT = "chatgpt"
+IN_BAR = "Show in the selection bar"
 
 ModelList = list[tuple[str, str]]
 
@@ -49,10 +52,12 @@ class ActionOptions:
         hotkey: The action's global shortcut, or `None` for none.
         model: The model this action uses with the current provider; `""` follows the AI
             tab.
+        in_bar: Whether the action has an icon in the selection bar.
     """
 
     hotkey: ActionHotkey | None = None
     model: str = ""
+    in_bar: bool = False
 
 
 def to_hotkey_text(sequence: QKeySequence) -> str:
@@ -95,6 +100,8 @@ class ActionOptionsDialog(QDialog):
         model_field: The model name (compatible provider); `None` otherwise.
         keys: Records the key combination; empty means no shortcut.
         then: Show result or Replace selection (enabled once there is a shortcut).
+        in_bar: Shows the action in the selection bar (disabled while the bar is full).
+        bar_full: Says the bar is full, when it is and the action is not in it.
         problem: Says why a recorded shortcut cannot be used.
         save_button: Accepts (disabled while the recorded shortcut is unusable).
         remove_button: Clears the shortcut (shown while there is one).
@@ -113,6 +120,7 @@ class ActionOptionsDialog(QDialog):
         models: ModelList | None = None,
         load_models: Callable[[], ModelList] | None = None,
         on_models: Callable[[ModelList], None] | None = None,
+        bar_full: bool = False,
     ):
         """Build the dialog, filled in with the action's current options.
 
@@ -126,6 +134,7 @@ class ActionOptionsDialog(QDialog):
             models: The ChatGPT models already loaded, or `None` to load them.
             load_models: Lists the ChatGPT models (blocking; runs on a pool thread).
             on_models: Receives the loaded list, so the next dialog needs no request.
+            bar_full: Whether the selection bar holds as many icons as it can.
         """
         super().__init__(parent)
         self.setWindowTitle(f"Grifo — Options for {action_name}")
@@ -160,6 +169,13 @@ class ActionOptionsDialog(QDialog):
         self.problem.setWordWrap(True)
         help_text = QLabel(HELP, objectName="apiHelp")
         help_text.setWordWrap(True)
+        self.in_bar = QCheckBox(IN_BAR)
+        self.in_bar.setChecked(current.in_bar)
+        full = bar_full and not current.in_bar
+        self.in_bar.setEnabled(not full)
+        self.bar_full = QLabel(BAR_FULL, objectName="apiHelp")
+        self.bar_full.setWordWrap(True)
+        self.bar_full.setVisible(full)
 
         self.save_button = QPushButton("Save")
         self.save_button.setDefault(True)
@@ -186,6 +202,8 @@ class ActionOptionsDialog(QDialog):
         form.addRow("Shortcut", self.keys)
         form.addRow("", self.problem)
         form.addRow("Then", self.then)
+        form.addRow("Bar", self.in_bar)
+        form.addRow("", self.bar_full)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.addLayout(form)
@@ -280,7 +298,7 @@ class ActionOptionsDialog(QDialog):
         """Close with the chosen model and shortcut."""
         text = self.hotkey_text()
         hotkey = ActionHotkey(text, self.then.currentData()) if text else None
-        self.answer = ActionOptions(hotkey, self.model_text())
+        self.answer = ActionOptions(hotkey, self.model_text(), self.in_bar.isChecked())
         self.accept()
 
 
@@ -298,8 +316,8 @@ def ask_for_options(
         current: Its current model and shortcut.
         valid: Tells whether Grifo can register a shortcut text.
         parent: The parent window.
-        **kwargs: `provider`, `uses_ai`, `models`, `load_models` and `on_models`, as
-            `ActionOptionsDialog` takes them.
+        **kwargs: `provider`, `uses_ai`, `models`, `load_models`, `on_models` and
+            `bar_full`, as `ActionOptionsDialog` takes them.
 
     Returns:
         The new options, or `None` when the user cancelled.

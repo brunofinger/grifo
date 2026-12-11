@@ -21,17 +21,22 @@ from grifo.adapters.storage.config import (
     MAX_DESCRIPTION,
     MAX_INSTRUCTIONS,
     MAX_NAME,
+    MAX_URL,
     Settings,
 )
 from grifo.adapters.storage.vault import API_KEY_ENV, SecretStore
 from grifo.adapters.windows.hotkey import format_hotkey, parse_hotkey
 from grifo.core.actions import (
+    ASK_KEY,
+    COPY_KEY,
     CUSTOM_PREFIX,
     DEFAULT_CUSTOM_ICON,
     ICON_NAMES,
     ActionError,
     CustomAction,
+    check_url,
 )
+from grifo.core.bar import MAX_BAR, clean_program
 from grifo.core.catalog import all_actions, known_keys
 from grifo.core.shortcuts import (
     PALETTE,
@@ -59,6 +64,22 @@ class SignInOutcome:
 
     email: str
     show_welcome: bool
+
+
+def _known_bar(keys: list[str] | None, known: set[str]) -> list[str] | None:
+    """Drop from the bar the actions that no longer exist (Ask AI and Copy always exist).
+
+    Args:
+        keys: The bar's keys from the window; `None` for the default bar.
+        known: The keys of every action.
+
+    Returns:
+        The keys kept, in order, at most `MAX_BAR`; `None` stays `None`.
+    """
+    if keys is None:
+        return None
+    kept = [k for k in dict.fromkeys(keys) if k in known or k in (ASK_KEY, COPY_KEY)]
+    return kept[:MAX_BAR]
 
 
 class SettingsService:
@@ -156,6 +177,17 @@ class SettingsService:
         """
         self._commit(favorites=list(favorites))
 
+    def set_bar_enabled(self, enabled: bool) -> None:
+        """Turn the selection bar on or off at once (the tray's check item).
+
+        Args:
+            enabled: Whether the bar shows.
+
+        Raises:
+            OSError: If the file cannot be written.
+        """
+        self._commit(bar_enabled=enabled)
+
     # --- custom actions (saved at once, like the stars) --------------------------------
 
     def custom_actions(self) -> list[CustomAction]:
@@ -167,30 +199,38 @@ class SettingsService:
         return self.settings.custom_actions
 
     def add_custom_action(
-        self, name: str, description: str, instructions: str, icon: str
+        self, name: str, description: str, instructions: str, icon: str, url: str = ""
     ) -> CustomAction:
         """Create a custom action and save it at once.
 
         Args:
             name: Name shown in the list.
             description: Text under the name; may be empty.
-            instructions: The task sent to the AI.
+            instructions: The task sent to the AI (unused for a link).
             icon: Icon name.
+            url: The link of a link action, with `{text}`; `""` for an AI action.
 
         Returns:
             The new action, with a fresh id.
 
         Raises:
-            ActionError: If the name or the instruction is blank.
+            ActionError: If the name is blank, the instruction of an AI action is blank or
+                the link is not valid.
             OSError: If the file cannot be written.
         """
         current = self.custom_actions()
-        action = new_custom_action(name, description, instructions, icon, current)
+        action = new_custom_action(name, description, instructions, icon, current, url=url)
         self._commit(custom_actions=[*current, action])
         return action
 
     def update_custom_action(
-        self, action_id: str, name: str, description: str, instructions: str, icon: str
+        self,
+        action_id: str,
+        name: str,
+        description: str,
+        instructions: str,
+        icon: str,
+        url: str = "",
     ) -> CustomAction:
         """Change a custom action and save at once; it keeps its id and place.
 
@@ -198,21 +238,22 @@ class SettingsService:
             action_id: The action's id.
             name: New name.
             description: New description.
-            instructions: New instruction.
+            instructions: New instruction (unused for a link).
             icon: New icon name.
+            url: New link of a link action; `""` for an AI action.
 
         Returns:
             The changed action.
 
         Raises:
-            ActionError: If the action no longer exists, or the name or the instruction is
-                blank.
+            ActionError: If the action no longer exists, the name is blank, the
+                instruction of an AI action is blank or the link is not valid.
             OSError: If the file cannot be written.
         """
         current = self.custom_actions()
         if all(a.id != action_id for a in current):
             raise ActionError("This action no longer exists.")
-        edited = _custom_action(action_id, name, description, instructions, icon)
+        edited = _custom_action(action_id, name, description, instructions, icon, url)
         self._commit(custom_actions=[edited if a.id == action_id else a for a in current])
         return edited
 
@@ -363,6 +404,10 @@ class SettingsService:
                 screen_hotkey=new.screen_hotkey.strip(),
                 ocr_language=new.ocr_language,
                 voice=new.voice,
+                bar_enabled=new.bar_enabled,
+                bar_actions=_known_bar(new.bar_actions, known),
+                bar_never=list(dict.fromkeys(n for n in map(clean_program, new.bar_never) if n)),
+                units=new.units,
             )
         except OSError:
             self._register(bindings(current))
@@ -591,7 +636,7 @@ class HotkeyError(ActionError):
 
 
 def _custom_action(
-    action_id: str, name: str, description: str, instructions: str, icon: str
+    action_id: str, name: str, description: str, instructions: str, icon: str, url: str = ""
 ) -> CustomAction:
     """Build a custom action from what the user typed: trimmed, cut to size, checked.
 
@@ -599,17 +644,23 @@ def _custom_action(
         action_id: The id.
         name: The name.
         description: The description.
-        instructions: The instruction.
+        instructions: The instruction (dropped for a link).
         icon: The icon name; an unknown one becomes the default.
+        url: The link of a link action; `""` for an AI action.
 
     Returns:
         The action.
 
     Raises:
-        ActionError: If the name or the instruction is blank.
+        ActionError: If the name is blank, the instruction of an AI action is blank, or
+            the link is not a web address with `{text}` (see `check_url`).
     """
     name, instructions = name.strip()[:MAX_NAME], instructions.strip()[:MAX_INSTRUCTIONS]
-    if not name or not instructions:
+    if url.strip():
+        if not name:
+            raise ActionError("A link action needs a name and a link.")
+        url, instructions = check_url(url[:MAX_URL]), ""
+    elif not name or not instructions:
         raise ActionError("A custom action needs a name and an instruction.")
     return CustomAction(
         id=action_id,
@@ -617,6 +668,7 @@ def _custom_action(
         description=description.strip()[:MAX_DESCRIPTION],
         instructions=instructions,
         icon=icon if icon in ICON_NAMES else DEFAULT_CUSTOM_ICON,
+        url=url.strip(),
     )
 
 
@@ -627,6 +679,7 @@ def new_custom_action(
     icon: str,
     existing: list[CustomAction],
     token: Callable[[], str] = lambda: secrets.token_hex(4),
+    url: str = "",
 ) -> CustomAction:
     """Build a new custom action with an id no other action has.
 
@@ -637,6 +690,7 @@ def new_custom_action(
         icon: The icon name.
         existing: The current custom actions (their ids are taken).
         token: Makes 8 hex digits; tests inject one that clashes.
+        url: The link of a link action; `""` for an AI action.
 
     Returns:
         The action, with id `custom:` + 8 hex digits.
@@ -648,4 +702,4 @@ def new_custom_action(
     action_id = CUSTOM_PREFIX + token()
     while action_id in taken:
         action_id = CUSTOM_PREFIX + token()
-    return _custom_action(action_id, name, description, instructions, icon)
+    return _custom_action(action_id, name, description, instructions, icon, url)

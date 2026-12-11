@@ -1,10 +1,12 @@
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 from grifo.core.actions import CustomAction
 from grifo.ui.icon import available_icons
 from grifo.ui.settings.action_dialog import (
     INSTRUCTION_PLACEHOLDER,
+    LINK_HELP,
+    LINK_PLACEHOLDER,
     ActionDialog,
     ActionFields,
     ask_for_action,
@@ -81,3 +83,31 @@ def test_the_dialog_explains_the_placeholders(qtbot):
     dialog = make(qtbot)
     texts = [label.text() for label in dialog.findChildren(QLabel)]
     assert any("{clipboard}" in t and "{ask}" in t for t in texts)
+
+
+def test_a_new_link_asks_for_a_link_instead_of_an_instruction(qtbot):
+    d = ActionDialog(link=True)
+    qtbot.addWidget(d)
+    d.show()
+    assert d.windowTitle() == "Grifo — New link" and d.icon.currentData() == "search"
+    assert d.url.isVisible() and not d.instructions.isVisible()
+    assert d.url.placeholderText() == LINK_PLACEHOLDER
+    assert any(label.text() == LINK_HELP for label in d.findChildren(QLabel))
+    d.name.setText("YouTube")
+    assert not d.save_button.isEnabled()
+    d.url.setText("https://y.com/?q={text}")
+    assert d.save_button.isEnabled()
+    assert d.fields() == ActionFields("YouTube", "", "", "search", "https://y.com/?q={text}")
+
+
+def test_editing_a_link_opens_it_as_a_link(qtbot):
+    link = CustomAction("custom:a", "Maps", "Map", "", "map-pin", "https://m.com/{text}")
+    d = make(qtbot, link)
+    assert d.windowTitle() == "Grifo — Edit link" and d.link
+    assert d.url.text() == "https://m.com/{text}" and d.icon.currentData() == "map-pin"
+
+
+def test_an_ai_action_gives_no_link(qtbot):
+    d = make(qtbot, CustomAction("custom:a", "A", "", "Do it"))
+    d.url.setText("https://ignored/{text}")
+    assert not d.link and d.fields().url == "" and d.fields().instructions == "Do it"

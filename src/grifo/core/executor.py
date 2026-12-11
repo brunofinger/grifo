@@ -12,8 +12,10 @@ from grifo.core.actions import (
     CustomAction,
     LabeledText,
     MultiResult,
+    OpenUrlResult,
     Result,
     TextResult,
+    fill_url,
     run_local,
 )
 from grifo.core.ports import Provider
@@ -153,6 +155,9 @@ def execute(
     key = request.key
     if not request.text.strip():
         raise ActionError("No text selected")
+    link = (custom or {}).get(key)
+    if link is not None and link.url:
+        return OpenUrlResult(fill_url(link.url, request.text))
     call_options = _options_for(key, options)
     if key == "ai_translate_all":
         if not languages:

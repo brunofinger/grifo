@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
+from grifo.core.gesture import MouseEvent
 from grifo.core.prompts import Prompt
 from grifo.core.request import CallOptions
 from grifo.core.screen import ScreenImage
@@ -111,6 +114,80 @@ class TextRecognizer(Protocol):
         ...
 
 
+class InputWatcher(Protocol):
+    """Watches the mouse and keyboard of the whole desktop, to show the selection bar.
+
+    It only tells the *kind* of a key event (`core.gesture.key_kind`), never which key, so
+    no typing can be recorded.
+    """
+
+    def double_click_ms(self) -> int:
+        """Read the system's double-click time.
+
+        Returns:
+            The longest time between the two presses of a double click, in milliseconds.
+        """
+        ...
+
+    def start(self, on_mouse: Callable[[MouseEvent], None], on_key: Callable[[str], None]) -> None:
+        """Start watching (does nothing if already watching).
+
+        Both callbacks run on the watcher's own thread and must return at once (for
+        example, by emitting a Qt signal).
+
+        Args:
+            on_mouse: Called with each left-button event, or an `OTHER` event for another
+                button or the wheel.
+            on_key: Called with the kind of each key event that says something
+                (`SELECT_KEY`, `OTHER_KEY` or `MODS_UP`).
+        """
+        ...
+
+    def stop(self) -> None:
+        """Stop watching and remove the hooks (does nothing if not watching)."""
+        ...
+
+
+@dataclass(frozen=True)
+class WindowFacts:
+    """What the selection bar needs to know about the window the user works in.
+
+    Attributes:
+        program: The file name of its program, e.g. `Code.exe`; `""` when unknown.
+        fullscreen: Whether it covers its whole screen without a title bar (a video, a
+            game, a slideshow).
+    """
+
+    program: str = ""
+    fullscreen: bool = False
+
+
+@dataclass(frozen=True)
+class SelectionInfo:
+    """What UI Automation could tell about the selection, without copying it.
+
+    Attributes:
+        text: The selected text; `None` when the program does not say (then it is copied
+            on click, as a shortcut does).
+        password: Whether a password field has the focus.
+    """
+
+    text: str | None = field(default=None, repr=False)
+    password: bool = False
+
+
+class SelectionReader(Protocol):
+    """Reads the selection of the focused program without the clipboard (UI Automation)."""
+
+    def read(self) -> SelectionInfo:
+        """Read the selection; blocking for at most a short time (150 ms on Windows).
+
+        Returns:
+            What could be read; an empty `SelectionInfo` when nothing could.
+        """
+        ...
+
+
 class Desktop(Protocol):
     """The operating system's clipboard and keyboard, as the selection features need them."""
 
@@ -172,6 +249,17 @@ class Desktop(Protocol):
 
         Returns:
             Its handle, or `0` when no window has the focus.
+        """
+        ...
+
+    def window_facts(self, handle: int) -> WindowFacts:
+        """Describe a window: its program and whether it is full screen.
+
+        Args:
+            handle: A handle from `foreground_window`.
+
+        Returns:
+            The facts; empty ones when the window cannot be read.
         """
         ...
 

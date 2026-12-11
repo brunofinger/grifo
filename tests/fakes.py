@@ -14,6 +14,8 @@ class FakeDesktop:
         caret=None,
         can_activate=True,
         fill_delay_ms=0,
+        program="notepad.exe",
+        fullscreen=False,
     ):
         self.clipboard = clipboard
         self.copied = copied
@@ -29,6 +31,8 @@ class FakeDesktop:
         self.now = 0
         self.pending_copy_at = None
         self.calls = []
+        self.program = program  # the program of the foreground window
+        self.fullscreen = fullscreen
 
     def _tick(self):
         if self.pending_copy_at is None or self.now < self.pending_copy_at:
@@ -80,6 +84,12 @@ class FakeDesktop:
         self.calls.append("foreground_window")
         return self.foreground
 
+    def window_facts(self, handle):
+        from grifo.core.ports import WindowFacts
+
+        self.calls.append(("window_facts", handle))
+        return WindowFacts(self.program, self.fullscreen)
+
     def activate_window(self, handle):
         self.calls.append(("activate_window", handle))
         return self.can_activate
@@ -91,3 +101,65 @@ class FakeDesktop:
     def sleep(self, ms):
         self.calls.append(("sleep", ms))
         self.now += ms
+
+
+class FakeInputWatcher:
+    """Behaves like `WindowsInputWatcher` without hooks: tests send the events."""
+
+    def __init__(self, fail=False):
+        self.fail = fail  # whether `start` is refused, as Windows may refuse a hook
+        self.on_mouse = self.on_key = None
+        self.starts = self.stops = 0
+
+    def double_click_ms(self):
+        return 500
+
+    def start(self, on_mouse, on_key):
+        if self.fail:
+            raise OSError("hook refused")
+        self.starts += 1
+        self.on_mouse, self.on_key = on_mouse, on_key
+
+    def stop(self):
+        self.stops += 1
+        self.on_mouse = self.on_key = None
+
+    @property
+    def watching(self):
+        return self.on_mouse is not None
+
+    def select(self, x=100, y=100, to_x=160):
+        """Drag over text from (x, y) to (to_x, y), as the hooks would report it."""
+        from grifo.core.gesture import DOWN, UP, MouseEvent
+
+        self.on_mouse(MouseEvent(DOWN, x, y, 0, ibeam=True))
+        self.on_mouse(MouseEvent(UP, to_x, y, 80))
+
+    def select_with_keys(self):
+        """Select with Shift+Right twice, then let Shift go, as the hooks would report it."""
+        from grifo.core.gesture import MODS_UP, SELECT_KEY
+
+        self.on_key(SELECT_KEY)
+        self.on_key(SELECT_KEY)
+        self.on_key(MODS_UP)
+
+    def press_key(self):
+        """Press a key that neither selects nor is a modifier (typing)."""
+        from grifo.core.gesture import OTHER_KEY
+
+        self.on_key(OTHER_KEY)
+
+
+class FakeSelectionReader:
+    """Behaves like `UiaSelectionReader`: answers with what the test set, counting reads."""
+
+    def __init__(self, text=None, password=False):
+        self.text = text  # what the program reports as selected, or None
+        self.password = password  # whether a password field has the focus
+        self.reads = 0
+
+    def read(self):
+        from grifo.core.ports import SelectionInfo
+
+        self.reads += 1
+        return SelectionInfo(self.text, self.password)

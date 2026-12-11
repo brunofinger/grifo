@@ -17,7 +17,18 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from grifo.core.actions import CUSTOM_PREFIX, DEFAULT_CUSTOM_ICON, ICON_NAMES, CustomAction
+from grifo.core.actions import (
+    CUSTOM_PREFIX,
+    DEFAULT_CUSTOM_ICON,
+    DEFAULT_URL_ACTIONS,
+    GOOGLE_KEY,
+    ICON_NAMES,
+    ActionError,
+    CustomAction,
+    check_url,
+)
+from grifo.core.bar import MAX_BAR, clean_program
+from grifo.core.recognize import METRIC, UNIT_SYSTEMS
 from grifo.core.request import DEFAULT_SPEED, SPEEDS
 from grifo.core.shortcuts import THEN_OPTIONS, THEN_SHOW, ActionHotkey
 
@@ -28,10 +39,14 @@ DEFAULT_LANGUAGES = ("English", "Spanish", "Portuguese (Brazil)")
 MAX_NAME = 60
 MAX_DESCRIPTION = 120
 MAX_INSTRUCTIONS = 4000
+MAX_URL = 2000
+# Key of the old built-in "Search Google", now the `GOOGLE_KEY` link action.
+OLD_SEARCH_KEY = "web_search"
 MAX_HOTKEY = 60
 MAX_MODEL = 120
 MAX_LANGUAGE_TAG = 60
 MAX_VOICE = 120
+MAX_NEVER = 50  # programs in the selection bar's "never show in" list
 
 
 @dataclass
@@ -54,7 +69,7 @@ class Settings:
         languages: Languages of the "Translate to…" actions.
         hotkey: Global shortcut that opens the palette (e.g. `ctrl+alt+space`).
         start_with_windows: Whether Grifo starts with Windows.
-        custom_actions: The user's AI actions, in creation order.
+        custom_actions: The user's AI and link actions, in creation order.
         favorites: Keys of the actions the palette shows when the search is empty, in
             display order; empty means every action.
         action_hotkeys: Global shortcut of each action that has one, by action key.
@@ -69,6 +84,15 @@ class Settings:
             empty means Automatic, the first one Windows can read.
         voice: Name of the voice that reads aloud (e.g. `Microsoft Zira`); empty means
             Automatic, the default voice of Windows.
+        bar_enabled: Whether the selection bar shows over text the user selects.
+        bar_actions: The keys of the bar's icons, in order; `None` until the user changes
+            them (the bar then shows `default_bar`).
+        bar_never: Programs where the bar never shows (lowercase file names, e.g.
+            `code.exe`).
+        units: The unit system recognized quantities are converted to: `metric` or
+            `imperial`.
+        url_actions_added: Whether the links Grifo comes with were added to the custom
+            actions (once, so a deleted one does not come back).
     """
 
     ai_provider: str = "chatgpt"
@@ -91,6 +115,11 @@ class Settings:
     screen_hotkey: str = ""
     ocr_language: str = ""
     voice: str = ""
+    bar_enabled: bool = True
+    bar_actions: list[str] | None = None
+    bar_never: list[str] = field(default_factory=list)
+    units: str = METRIC
+    url_actions_added: bool = False
 
 
 def config_path(environ: Mapping[str, str] = os.environ, platform: str = sys.platform) -> Path:
@@ -148,8 +177,9 @@ def _custom_action(item: Any) -> CustomAction | None:
         item: One element of the `custom_actions` list.
 
     Returns:
-        The action, or `None` if it has no usable id, name or instructions. A missing
-        description becomes empty and an unknown icon becomes the default one.
+        The action, or `None` if it has no usable id or name, or neither an instruction
+        nor a valid link. A missing description becomes empty and an unknown icon becomes
+        the default one.
     """
     if not isinstance(item, dict):
         return None
@@ -160,16 +190,36 @@ def _custom_action(item: Any) -> CustomAction | None:
         return None
     name = _text(item.get("name"), MAX_NAME)
     instructions = _text(item.get("instructions"), MAX_INSTRUCTIONS)
-    if not name or not instructions:
+    url = _link(item.get("url"))
+    if not name or not (instructions or url):
         return None
     icon = item.get("icon")
     return CustomAction(
         id=action_id,
         name=name,
         description=_text(item.get("description"), MAX_DESCRIPTION) or "",
-        instructions=instructions,
+        instructions="" if url else instructions or "",
         icon=icon if icon in ICON_NAMES else DEFAULT_CUSTOM_ICON,
+        url=url,
     )
+
+
+def _link(value: Any) -> str:
+    """Read the link of a link action.
+
+    Args:
+        value: The `url` value of a custom action.
+
+    Returns:
+        The link when it is a valid one (see `check_url`), else `""`.
+    """
+    url = _text(value, MAX_URL)
+    if not url:
+        return ""
+    try:
+        return check_url(url)
+    except ActionError:
+        return ""
 
 
 def _clean_custom_actions(value: Any) -> list[CustomAction] | None:
@@ -208,6 +258,36 @@ def _clean_favorites(value: Any) -> list[str] | None:
         return None
     keys = [v.strip() for v in value if isinstance(v, str) and v.strip()]
     return list(dict.fromkeys(keys))
+
+
+def _clean_bar_actions(value: Any) -> list[str] | None:
+    """Clean the bar's keys read from the file.
+
+    Args:
+        value: Value read from the JSON.
+
+    Returns:
+        At most `MAX_BAR` non-empty keys, trimmed, without repeats; or `None` (the default
+        bar) if the value is not a list.
+    """
+    keys = _clean_favorites(value)
+    return None if keys is None else keys[:MAX_BAR]
+
+
+def _clean_bar_never(value: Any) -> list[str] | None:
+    """Clean the "never show in" program list read from the file.
+
+    Args:
+        value: Value read from the JSON.
+
+    Returns:
+        The non-blank names, lowercase, without repeats, at most `MAX_NEVER`; or `None` if
+        the value is not a list.
+    """
+    if not isinstance(value, list):
+        return None
+    names = [clean_program(v) for v in value if isinstance(v, str)]
+    return list(dict.fromkeys(n for n in names if n))[:MAX_NEVER]
 
 
 def _clean_action_hotkeys(value: Any) -> dict[str, ActionHotkey] | None:
@@ -287,6 +367,9 @@ _CLEANERS: dict[str, Callable[[Any], Any]] = {
     "screen_hotkey": partial(_text, limit=MAX_HOTKEY),
     "ocr_language": partial(_text, limit=MAX_LANGUAGE_TAG),
     "voice": partial(_text, limit=MAX_VOICE),
+    "bar_actions": _clean_bar_actions,
+    "bar_never": _clean_bar_never,
+    "units": lambda value: value if value in UNIT_SYSTEMS else None,
 }
 
 
@@ -372,12 +455,48 @@ def _upgraded_host_id(value: str) -> str:
         return value
 
 
+def _add_url_actions(s: Settings) -> bool:
+    """Add the links Grifo comes with, once; the old "Search Google" becomes one of them.
+
+    Its star, bar icon, shortcut and model move from `web_search` to `GOOGLE_KEY`.
+
+    Args:
+        s: The settings read; changed in place.
+
+    Returns:
+        Whether anything changed (the settings then need saving).
+    """
+    if s.url_actions_added:
+        return False
+    taken = {a.id for a in s.custom_actions}
+    s.custom_actions = [*s.custom_actions, *(a for a in DEFAULT_URL_ACTIONS if a.id not in taken)]
+
+    def moved(key: str) -> str:
+        """Give an action key its new name.
+
+        Args:
+            key: The key.
+
+        Returns:
+            `GOOGLE_KEY` for `web_search`; any other key unchanged.
+        """
+        return GOOGLE_KEY if key == OLD_SEARCH_KEY else key
+
+    s.favorites = list(dict.fromkeys(moved(k) for k in s.favorites))
+    if s.bar_actions is not None:
+        s.bar_actions = list(dict.fromkeys(moved(k) for k in s.bar_actions))
+    s.action_hotkeys = {moved(k): v for k, v in s.action_hotkeys.items()}
+    s.action_models = {moved(k): v for k, v in s.action_models.items()}
+    s.url_actions_added = True
+    return True
+
+
 def load(path: Path | None = None) -> Settings:
     """Read the settings; a missing or invalid file gives the defaults.
 
     On the first run, generates `ext_agent_host_id` and saves right away so it never
     changes. A bare UUID saved by an older version gets the `urn:uuid:` prefix (same
-    UUID) and is saved again.
+    UUID) and is saved again. The links Grifo comes with are added once, and saved.
 
     Args:
         path: File path; defaults to `config_path()`.
@@ -388,7 +507,8 @@ def load(path: Path | None = None) -> Settings:
     path = path or config_path()
     s = _from_dict(_read(path))
     upgraded = _upgraded_host_id(s.ext_agent_host_id)
-    if not s.ext_agent_host_id or upgraded != s.ext_agent_host_id:
+    links_added = _add_url_actions(s)
+    if not s.ext_agent_host_id or upgraded != s.ext_agent_host_id or links_added:
         s.ext_agent_host_id = upgraded or new_host_id()
         try:
             save(s, path)

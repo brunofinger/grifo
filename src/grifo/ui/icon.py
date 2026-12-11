@@ -31,8 +31,23 @@ GRIP = "grip-vertical"
 HISTORY = "history"
 COPY = "copy"
 VOLUME = "volume"
+MORE = "dots"
+ASK = "message"
+# Icons of recognized text, by kind (see core/recognize.py).
+RECOGNIZED_ICONS = {
+    "link": "link",
+    "email": "mail",
+    "math": "calculator",
+    "duration": "calculator",
+    "unit": "ruler",
+    "json": "braces",
+    "color": "palette",
+    "path": "folder",
+}
 # Drawn by the interface, not offered for actions.
-UI_ICONS = frozenset({STAR, STAR_FILLED, GRIP, HISTORY, COPY, VOLUME})
+UI_ICONS = frozenset(
+    {STAR, STAR_FILLED, GRIP, HISTORY, COPY, VOLUME, MORE, ASK, *RECOGNIZED_ICONS.values()}
+)
 ACTION_ICONS = {
     "ai_fix": "sparkles",
     "ai_translate_all": "world",
@@ -44,7 +59,6 @@ ACTION_ICONS = {
     "uppercase": "letter-case-upper",
     "lowercase": "letter-case-lower",
     "remove_line_breaks": "text-wrap-disabled",
-    "web_search": "search",
     LAST_KEY: HISTORY,
     COPY_KEY: COPY,
     SPEAK_KEY: VOLUME,

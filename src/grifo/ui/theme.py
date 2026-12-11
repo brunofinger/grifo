@@ -244,6 +244,9 @@ QWidget[selected="true"] #favoriteStar {{ color: {t.on_accent}; }}
 #noFavorites {{ color: {t.muted}; padding: 6px 4px; }}
 #favoriteToggle {{ background: transparent; border: none; border-radius: 4px; padding: 2px; }}
 #favoriteToggle:hover {{ background: {t.hover}; }}
+#pageScroll, #pageScroll > QWidget > QWidget {{ background: transparent; border: none; }}
+#barButton {{ background: transparent; border: none; border-radius: 6px; padding: 5px; }}
+#barButton:hover {{ background: {t.hover}; }}
 #favoriteToggle:focus {{ border: 1px solid {t.accent_text}; }}
 #actionItem {{ border-radius: 4px; border: 1px solid transparent; }}
 #actionItem[clickable="true"]:hover {{ background: {t.hover}; }}

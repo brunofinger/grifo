@@ -257,7 +257,7 @@ def test_all_favorites_hide_the_other_actions_heading(qtbot):
 from grifo.adapters.storage import config  # noqa: E402
 from grifo.adapters.storage.config import Settings  # noqa: E402
 from grifo.adapters.storage.vault import PlainCipher, SecretStore  # noqa: E402
-from grifo.core.actions import CustomAction  # noqa: E402
+from grifo.core.actions import CustomAction, Kind  # noqa: E402
 from grifo.services.settings_service import SettingsService  # noqa: E402
 from grifo.ui.settings.action_dialog import ActionFields  # noqa: E402
 
@@ -270,8 +270,8 @@ class Asked:
         self.confirm = True
         self.dialogs, self.questions = [], []
 
-    def ask_fields(self, action, parent):
-        self.dialogs.append(action)
+    def ask_fields(self, action, parent, link=False):
+        self.dialogs.append("link" if link else action)
         return self.fields
 
     def confirm_delete(self, question, parent):
@@ -282,7 +282,7 @@ class Asked:
 @pytest.fixture
 def custom(qtbot, tmp_path):
     path = tmp_path / "settings.json"
-    config.save(Settings(languages=["English"]), path)
+    config.save(Settings(languages=["English"], url_actions_added=True), path)
     service = SettingsService(
         SecretStore(tmp_path / "vault", PlainCipher()), None, path, environ={}
     )
@@ -603,3 +603,81 @@ def test_a_release_outside_the_row_or_a_right_click_does_nothing(qtbot):
     qtbot.mouseRelease(item, Qt.MouseButton.LeftButton, pos=QPoint(60, 500))
     qtbot.mouseClick(item, Qt.MouseButton.RightButton, pos=QPoint(60, 10))
     assert seen == []
+
+
+def make_bar_tab(qtbot, answers, bar, seen=None, changed=None):
+    def ask(name, current, valid, parent, **kwargs):
+        if seen is not None:
+            seen.append((current.in_bar, kwargs["bar_full"]))
+        return answers.pop(0)
+
+    tab = ActionsTab(
+        lambda: all_actions(["English"], []),
+        lambda: [],
+        lambda favorites: None,
+        shortcuts=Rules(),
+        ask_options=ask,
+        bar=bar,
+        on_bar_changed=(lambda: changed.append(1)) if changed is not None else None,
+    )
+    qtbot.addWidget(tab)
+    return tab
+
+
+def test_options_put_an_action_in_the_bar_and_take_it_out(qtbot):
+    seen, changed = [], []
+    answers = [ActionOptions(in_bar=True), ActionOptions(in_bar=False)]
+    tab = make_bar_tab(qtbot, answers, ["ai_fix"], seen, changed)
+    tab.edit_options("uppercase")
+    assert tab.bar_actions() == ["ai_fix", "uppercase"] and changed == [1]
+    tab.edit_options("ai_fix")
+    assert tab.bar_actions() == ["uppercase"]
+    assert seen == [(False, False), (True, False)]
+
+
+def test_options_say_when_the_bar_is_full(qtbot):
+    seen = []
+    bar = ["ai_fix", "uppercase", "lowercase", "ai_ask", "copy_text"]
+    tab = make_bar_tab(qtbot, [None], bar, seen)
+    tab.edit_options("ai_summarize")
+    assert seen == [(False, True)] and tab.bar_actions() == bar
+
+
+def test_the_bar_keeps_ask_and_copy_but_drops_actions_that_are_gone(qtbot):
+    tab = make_bar_tab(qtbot, [], ["gone", "ai_ask", "ai_fix", "copy_text"])
+    assert tab.bar_actions() == ["ai_ask", "ai_fix", "copy_text"]
+    tab.toggle_bar("ai_ask")
+    assert tab.bar_actions() == ["ai_fix", "copy_text"]
+
+
+def test_a_tab_without_a_bar_starts_empty(qtbot):
+    tab = make_bar_tab(qtbot, [], None)
+    assert tab.bar_actions() == []
+
+
+def test_new_link_adds_a_link_action_that_opens_in_the_browser(custom, qtbot):
+    tab, service, asked, path = custom
+    assert tab.new_link_button.isVisible()
+    url = "https://www.youtube.com/results?search_query={text}"
+    asked.fields = ActionFields("YouTube", "", "", "player-play", url)
+    qtbot.mouseClick(tab.new_link_button, Qt.MouseButton.LeftButton)
+    assert asked.dialogs == ["link"]
+    (saved,) = config.load(path).custom_actions
+    assert (saved.name, saved.url, saved.instructions) == ("YouTube", url, "")
+    assert tab.items[saved.id].action.kind == Kind.OPEN_URL
+    asked.fields = ActionFields("YT", "", "", "player-play", url)
+    qtbot.mouseClick(tab.items[saved.id].edit_button, Qt.MouseButton.LeftButton)
+    assert asked.dialogs[-1] == saved  # the dialog opens it as a link (it has a url)
+    assert config.load(path).custom_actions[0].name == "YT"
+
+
+def test_a_link_without_text_is_refused_with_the_reason(custom, qtbot):
+    tab, service, asked, path = custom
+    asked.fields = ActionFields("YouTube", "", "", "player-play", "https://y.com/?q=")
+    tab.new_link()
+    assert tab.error.isVisible()
+    assert tab.error.text() == "The link needs {text} where the text goes"
+    assert service.custom_actions() == []
+    asked.fields = None
+    tab.new_link()  # cancelled: nothing happens
+    assert service.custom_actions() == []

@@ -1,7 +1,7 @@
 """The Settings "Actions" tab: every action, with a star to make it a favorite.
 
 Favorites come first, in the order the palette shows them, and are reordered by
-dragging. Custom actions are created with New action and have Edit and Delete. Stars,
+dragging. Custom actions are created with New action or New link and have Edit and Delete. Stars,
 orders and custom actions are saved at once, like Ctrl+D in the palette, so they are not
 part of the window's Save and Cancel.
 """
@@ -26,7 +26,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from grifo.core.actions import CUSTOM_PREFIX, Action, ActionError, CustomAction, Kind
+from grifo.core.actions import (
+    ASK_KEY,
+    COPY_KEY,
+    CUSTOM_PREFIX,
+    Action,
+    ActionError,
+    CustomAction,
+    Kind,
+)
+from grifo.core.bar import MAX_BAR, toggle_bar
 from grifo.core.shortcuts import ActionHotkey
 from grifo.ui import theme
 from grifo.ui.icon import (
@@ -56,7 +65,8 @@ OPTIONS_TIP = "Click for options: model, global shortcut and what happens next"
 MODEL_TIP = "Model this action uses"
 OPEN_KEYS = (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space)
 
-AskFields = Callable[[CustomAction | None, QWidget], ActionFields | None]
+# `(action or None, parent, link=False) -> fields`; `link` asks for a new link action.
+AskFields = Callable[..., ActionFields | None]
 # `(action name, current options, shortcut check, parent, **dialog options) -> answer`.
 AskOptions = Callable[..., ActionOptions | None]
 ConfirmDelete = Callable[[str, QWidget], bool]
@@ -100,7 +110,7 @@ class CustomActionStore(Protocol):
         """
 
     def add_custom_action(
-        self, name: str, description: str, instructions: str, icon: str
+        self, name: str, description: str, instructions: str, icon: str, url: str = ""
     ) -> CustomAction:
         """Create and save a custom action.
 
@@ -109,13 +119,20 @@ class CustomActionStore(Protocol):
             description: Description.
             instructions: Instruction.
             icon: Icon name.
+            url: The link of a link action; `""` for an AI action.
 
         Returns:
             The new action.
         """
 
     def update_custom_action(
-        self, action_id: str, name: str, description: str, instructions: str, icon: str
+        self,
+        action_id: str,
+        name: str,
+        description: str,
+        instructions: str,
+        icon: str,
+        url: str = "",
     ) -> CustomAction:
         """Change and save a custom action.
 
@@ -125,6 +142,7 @@ class CustomActionStore(Protocol):
             description: Description.
             instructions: Instruction.
             icon: Icon name.
+            url: The link of a link action; `""` for an AI action.
 
         Returns:
             The changed action.
@@ -436,6 +454,8 @@ class ActionsTab(QWidget):
         models: dict[str, dict[str, str]] | None = None,
         provider: Callable[[], str] | None = None,
         list_models: Callable[[], ModelList] | None = None,
+        bar: list[str] | None = None,
+        on_bar_changed: Callable[[], None] | None = None,
     ):
         """Create the tab and show the current actions.
 
@@ -460,6 +480,8 @@ class ActionsTab(QWidget):
             provider: Returns the provider chosen in the window (`chatgpt` or
                 `compatible`); defaults to `chatgpt`.
             list_models: Lists the ChatGPT models (blocking), for the Options dialog.
+            bar: The selection bar's keys to start from (part of the window's draft).
+            on_bar_changed: Called after an action goes in or out of the bar.
         """
         super().__init__(parent)
         self._actions = actions
@@ -478,6 +500,8 @@ class ActionsTab(QWidget):
         self._provider = provider or _chatgpt
         self._list_models = list_models
         self._model_list: ModelList | None = None
+        self._bar = list(bar or [])
+        self._on_bar_changed = on_bar_changed or _nothing
         self._favorites: list[str] = []
         self.items: dict[str, ActionItem] = {}
         self._pressed: str | None = None
@@ -497,6 +521,10 @@ class ActionsTab(QWidget):
         self.new_button = QPushButton("New action")
         self.new_button.clicked.connect(self.new_action)
         self.new_button.setVisible(custom is not None)
+        self.new_link_button = QPushButton("New link")
+        self.new_link_button.setToolTip("An action that opens a web address with the text")
+        self.new_link_button.clicked.connect(self.new_link)
+        self.new_link_button.setVisible(custom is not None)
         self.error = QLabel(objectName="saveError")
         self.error.setWordWrap(True)
         self.error.hide()
@@ -505,6 +533,7 @@ class ActionsTab(QWidget):
         self.help.setVisible(self.shortcuts_enabled)
         top = QHBoxLayout()
         top.addWidget(self.help, 1)
+        top.addWidget(self.new_link_button)
         top.addWidget(self.new_button)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
@@ -571,6 +600,27 @@ class ActionsTab(QWidget):
         """
         return {key: dict(value) for key, value in self._models.items() if key in self.items}
 
+    def bar_actions(self) -> list[str]:
+        """Return the selection bar's keys as set in the window (not saved yet).
+
+        Returns:
+            The keys, in bar order; actions no longer listed are left out (Ask AI and Copy
+            are not actions of this tab and are always kept).
+        """
+        return [k for k in self._bar if k in self.items or k in (ASK_KEY, COPY_KEY)]
+
+    def toggle_bar(self, key: str) -> None:
+        """Put an action in the selection bar or take it out (in the window's draft).
+
+        Args:
+            key: The action key.
+
+        Raises:
+            ValueError: With `BAR_FULL` when the bar is full.
+        """
+        self._bar = toggle_bar(self.bar_actions(), key)
+        self._on_bar_changed()
+
     def edit_options(self, key: str) -> None:
         """Open an action's Options dialog and keep the answer in the draft.
 
@@ -580,7 +630,10 @@ class ActionsTab(QWidget):
         assert self._shortcuts is not None
         action = self.items[key].action
         provider = self._provider()
-        current = ActionOptions(self._hotkeys.get(key), self._models.get(key, {}).get(provider, ""))
+        bar = self.bar_actions()
+        current = ActionOptions(
+            self._hotkeys.get(key), self._models.get(key, {}).get(provider, ""), key in bar
+        )
         answer = self._ask_options(
             action.name,
             current,
@@ -591,9 +644,12 @@ class ActionsTab(QWidget):
             models=self._model_list,
             load_models=self._list_models,
             on_models=self._remember_models,
+            bar_full=len(bar) >= MAX_BAR,
         )
         if answer is None:
             return
+        if answer.in_bar != current.in_bar:
+            self.toggle_bar(key)  # the dialog does not offer a full bar
         if answer.hotkey is not None and answer.hotkey.hotkey:
             self._hotkeys[key] = answer.hotkey
         else:
@@ -640,7 +696,18 @@ class ActionsTab(QWidget):
 
     def new_action(self) -> None:
         """Ask for a new custom action and save it."""
-        fields = self._ask_fields(None, self.window())
+        self._add(self._ask_fields(None, self.window()))
+
+    def new_link(self) -> None:
+        """Ask for a new link action and save it."""
+        self._add(self._ask_fields(None, self.window(), link=True))
+
+    def _add(self, fields: ActionFields | None) -> None:
+        """Save a new custom action, unless the dialog was cancelled.
+
+        Args:
+            fields: What the user typed, or `None`.
+        """
         if fields is not None:
             self._change(
                 self._custom.add_custom_action,
@@ -648,6 +715,7 @@ class ActionsTab(QWidget):
                 fields.description,
                 fields.instructions,
                 fields.icon,
+                fields.url,
             )
 
     def edit_action(self, key: str) -> None:
@@ -669,6 +737,7 @@ class ActionsTab(QWidget):
                 fields.description,
                 fields.instructions,
                 fields.icon,
+                fields.url,
             )
 
     def delete_action(self, key: str) -> None:

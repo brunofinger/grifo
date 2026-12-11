@@ -7,6 +7,7 @@ import pytest
 
 from grifo.adapters.storage import config
 from grifo.adapters.storage.config import Settings
+from grifo.core.actions import DEFAULT_URL_ACTIONS
 
 
 @pytest.fixture
@@ -213,7 +214,8 @@ def write(path, data):
 def test_first_version_config_loads_unchanged(path):
     write(path, FIRST_VERSION_JSON)
     s = config.load(path)
-    assert s.custom_actions == [] and s.favorites == [] and s.action_hotkeys == {}
+    assert s.custom_actions == list(DEFAULT_URL_ACTIONS)  # the links Grifo comes with
+    assert s.favorites == [] and s.action_hotkeys == {}
     for key, value in FIRST_VERSION_JSON.items():
         assert getattr(s, key) == value
 
@@ -229,6 +231,7 @@ def test_new_fields_roundtrip(path):
             "ai_fix": ActionHotkey("ctrl+shift+k", "replace"),
             "uppercase": ActionHotkey("ctrl+shift+u"),
         },
+        url_actions_added=True,
     )
     config.save(s, path)
     assert "Lista em tópicos" in path.read_text(encoding="utf-8")
@@ -254,7 +257,8 @@ def test_bad_custom_actions_are_dropped(path):
                 {"id": 7, "name": "Id not a string", "instructions": "x"},
                 {"id": "custom:ab12cd34", "name": "Repeated id", "instructions": "x"},
                 {"id": "custom:00000003", "name": 5, "instructions": "x"},
-            ]
+            ],
+            "url_actions_added": True,
         },
     )
     assert config.load(path).custom_actions == [
@@ -263,7 +267,7 @@ def test_bad_custom_actions_are_dropped(path):
 
 
 def test_custom_actions_not_a_list(path):
-    write(path, {"custom_actions": {"id": "custom:ab12cd34"}})
+    write(path, {"custom_actions": {"id": "custom:ab12cd34"}, "url_actions_added": True})
     assert config.load(path).custom_actions == []
 
 
@@ -280,7 +284,8 @@ def test_custom_action_fields_are_cleaned(path):
                     "icon": "no-such-icon",
                 },
                 {"id": "custom:00ff00ff", "name": "x", "instructions": "y", "description": 3},
-            ]
+            ],
+            "url_actions_added": True,
         },
     )
     first, second = config.load(path).custom_actions
@@ -345,7 +350,7 @@ def test_previous_epic_config_loads_with_new_defaults(path):
         assert getattr(s, key) == value
     assert s.favorites == ["ai_fix"]
     assert s.action_hotkeys == {"ai_fix": ActionHotkey("ctrl+shift+k", "replace")}
-    assert [c.id for c in s.custom_actions] == ["custom:ab12cd34"]
+    assert [c.id for c in s.custom_actions] == ["custom:ab12cd34", *LINK_IDS]
 
 
 def test_speed_effort_and_models_roundtrip(path):
@@ -452,3 +457,114 @@ def test_voice_roundtrips_and_is_automatic_in_an_older_config(path):
 def test_voice_of_the_wrong_type_loads_as_automatic(path, value):
     write(path, {"voice": value})
     assert config.load(path).voice == ""
+
+
+def test_an_older_config_gets_the_default_bar(path):
+    write(path, FIRST_VERSION_JSON)
+    s = config.load(path)
+    assert s.bar_enabled is True and s.bar_actions is None and s.bar_never == []
+
+
+def test_bar_settings_roundtrip(path):
+    config.save(
+        Settings(bar_enabled=False, bar_actions=["ai_fix", "copy_text"], bar_never=["code.exe"]),
+        path,
+    )
+    s = config.load(path)
+    assert s.bar_enabled is False
+    assert s.bar_actions == ["ai_fix", "copy_text"] and s.bar_never == ["code.exe"]
+
+
+def test_an_empty_bar_is_kept(path):
+    config.save(Settings(bar_actions=[]), path)
+    assert config.load(path).bar_actions == []
+
+
+@pytest.mark.parametrize("value", [5, None, "ai_fix", {"a": 1}])
+def test_bar_lists_of_the_wrong_type_load_as_defaults(path, value):
+    write(path, {"bar_enabled": "yes", "bar_actions": value, "bar_never": value})
+    s = config.load(path)
+    assert s.bar_enabled is True and s.bar_actions is None and s.bar_never == []
+
+
+def test_bar_lists_are_cleaned(path):
+    write(
+        path,
+        {
+            "bar_actions": [" a ", "a", "", 3, "b", "c", "d", "e", "f"],
+            "bar_never": [" Code.EXE ", "code.exe", "", 7] + [f"p{i}" for i in range(60)],
+        },
+    )
+    s = config.load(path)
+    assert s.bar_actions == ["a", "b", "c", "d", "e"]
+    assert s.bar_never[0] == "code.exe" and len(s.bar_never) == config.MAX_NEVER
+
+
+def test_units_roundtrip_and_default(path):
+    assert Settings().units == "metric"
+    config.save(Settings(units="imperial"), path)
+    assert config.load(path).units == "imperial"
+
+
+def test_unknown_units_fall_back_to_metric(path):
+    write(path, {"units": "furlongs"})
+    assert config.load(path).units == "metric"
+
+
+LINK_IDS = [a.id for a in DEFAULT_URL_ACTIONS]
+
+
+def test_an_old_config_gets_the_links_once_and_search_google_moves(path):
+    write(
+        path,
+        {
+            **ACTIONS_EPIC_JSON,
+            "favorites": ["web_search", "ai_fix"],
+            "bar_actions": ["web_search", "copy_text"],
+            "action_hotkeys": {"web_search": {"hotkey": "ctrl+shift+g", "then": "show"}},
+            "action_models": {"web_search": {"chatgpt": "m"}},
+        },
+    )
+    s = config.load(path)
+    assert [c.id for c in s.custom_actions] == ["custom:ab12cd34", *LINK_IDS]
+    assert s.favorites == ["custom:google", "ai_fix"]
+    assert s.bar_actions == ["custom:google", "copy_text"]
+    assert s.action_hotkeys == {"custom:google": ActionHotkey("ctrl+shift+g")}
+    assert s.action_models == {"custom:google": {"chatgpt": "m"}}
+    assert s.url_actions_added is True
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["url_actions_added"] is True and len(saved["custom_actions"]) == 5
+
+
+def test_a_deleted_link_does_not_come_back(path):
+    s = config.load(path)
+    s.custom_actions = [a for a in s.custom_actions if a.id != "custom:youtube"]
+    config.save(s, path)
+    assert "custom:youtube" not in [c.id for c in config.load(path).custom_actions]
+
+
+def test_a_default_link_already_there_is_kept_as_the_user_left_it(path):
+    mine = {"id": "custom:google", "name": "Google BR", "url": "https://google.com.br/?q={text}"}
+    write(path, {"custom_actions": [mine]})
+    actions = config.load(path).custom_actions
+    assert actions[0].name == "Google BR" and [a.id for a in actions] == LINK_IDS
+
+
+def test_link_actions_roundtrip_and_bad_links_are_dropped(path):
+    link = CustomAction("custom:aa", "YouTube", "", "", "player-play", "https://y.com/?q={text}")
+    write(
+        path,
+        {
+            "custom_actions": [
+                {**asdict(link), "instructions": "ignored for a link"},
+                {"id": "custom:bb", "name": "No text", "url": "https://y.com/"},
+                {"id": "custom:cc", "name": "Not web", "url": "file:///{text}"},
+                {"id": "custom:dd", "name": "Not a string", "url": 7},
+                {"id": "custom:ee", "name": "Bad link, but AI", "url": "x", "instructions": "Do"},
+            ],
+            "url_actions_added": True,
+        },
+    )
+    actions = config.load(path).custom_actions
+    assert actions[0] == link
+    assert [(a.id, a.url) for a in actions[1:]] == [("custom:ee", "")]

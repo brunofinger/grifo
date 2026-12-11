@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import StrEnum
-from urllib.parse import quote_plus
+from urllib.parse import quote
 
 
 class Kind(StrEnum):
@@ -52,13 +52,16 @@ CLIPBOARD_EMPTY = "Copy something first: this action uses the clipboard"
 DEFAULT_CUSTOM_ICON = "sparkles"
 # Icons a custom action can use; one `.svg` per name in `ui/assets/icons` (a test checks).
 ICON_NAMES = (
+    "book",
     "briefcase",
     "bulb",
     "language",
     "letter-case-lower",
     "letter-case-upper",
     "list-details",
+    "map-pin",
     "mood-smile",
+    "player-play",
     "search",
     "sparkles",
     "text-wrap-disabled",
@@ -67,16 +70,24 @@ ICON_NAMES = (
 )
 
 
+TEXT_SLOT = "{text}"
+LINK_NEEDS_TEXT = "The link needs {text} where the text goes"
+LINK_NEEDS_WEB = "The link must start with https:// or http://"
+
+
 @dataclass(frozen=True)
 class CustomAction:
-    """An AI action the user created in Settings.
+    """An action the user created in Settings: an AI instruction or a link.
 
     Attributes:
-        id: Stable key, `custom:` followed by 8 hex digits; generated once, never reused.
+        id: Stable key, `custom:` followed by 8 hex digits (or a word, for the links Grifo
+            comes with); generated once, never reused.
         name: Name shown in the list.
         description: Short text under the name; may be empty.
-        instructions: The task sent to the AI, followed by the selected text.
+        instructions: The task sent to the AI, followed by the selected text; `""` for a
+            link.
         icon: Icon file name without `.svg`.
+        url: A link with `{text}` where the selected text goes; `""` for an AI action.
     """
 
     id: str
@@ -84,14 +95,89 @@ class CustomAction:
     description: str
     instructions: str
     icon: str = DEFAULT_CUSTOM_ICON
+    url: str = ""
 
     def to_action(self) -> Action:
         """Turn it into a palette action.
 
         Returns:
-            An AI action whose key is the custom action's `id`.
+            An action whose key is the custom action's `id`: `Kind.OPEN_URL` for a link,
+            `Kind.AI` otherwise.
         """
-        return Action(self.id, self.name, self.description, Kind.AI, self.icon)
+        kind = Kind.OPEN_URL if self.url else Kind.AI
+        return Action(self.id, self.name, self.description, kind, self.icon)
+
+
+def check_url(url: str) -> str:
+    """Check a link typed for a link action.
+
+    Args:
+        url: The link, e.g. `https://www.youtube.com/results?search_query={text}`.
+
+    Returns:
+        The link, trimmed.
+
+    Raises:
+        ActionError: `LINK_NEEDS_WEB` when it is not a web address, `LINK_NEEDS_TEXT`
+            when it has no `{text}`.
+    """
+    url = url.strip()
+    if not url.lower().startswith(("https://", "http://")):
+        raise ActionError(LINK_NEEDS_WEB)
+    if TEXT_SLOT not in url:
+        raise ActionError(LINK_NEEDS_TEXT)
+    return url
+
+
+def fill_url(template: str, text: str) -> str:
+    """Put the selected text in a link.
+
+    Args:
+        template: The link, with `{text}` where the text goes.
+        text: The selected text.
+
+    Returns:
+        The link with every `{text}` replaced by the trimmed, URL-encoded text.
+    """
+    return template.replace(TEXT_SLOT, quote(text.strip(), safe=""))
+
+
+GOOGLE_KEY = "custom:google"
+# The links Grifo comes with; added once to the custom actions (`url_actions_added`).
+DEFAULT_URL_ACTIONS = (
+    CustomAction(
+        GOOGLE_KEY,
+        "Search Google",
+        "Opens the search in the browser",
+        "",
+        "search",
+        "https://www.google.com/search?q={text}",
+    ),
+    CustomAction(
+        "custom:youtube",
+        "Search YouTube",
+        "Opens the videos in the browser",
+        "",
+        "player-play",
+        "https://www.youtube.com/results?search_query={text}",
+    ),
+    CustomAction(
+        "custom:wikipedia",
+        "Search Wikipedia",
+        "Opens the article search in the browser",
+        "",
+        "book",
+        "https://en.wikipedia.org/w/index.php?search={text}",
+    ),
+    CustomAction(
+        "custom:maps",
+        "Search Google Maps",
+        "Opens the place on the map",
+        "",
+        "map-pin",
+        "https://www.google.com/maps/search/?api=1&query={text}",
+    ),
+)
 
 
 def ask_action(typed: str) -> Action:
@@ -208,7 +294,6 @@ _LOCAL = [
     ("lowercase", "Lowercase", "Converts to lowercase", Kind.LOCAL),
     ("remove_line_breaks", "Remove line breaks", "Joins the lines into one paragraph", Kind.LOCAL),
     (SPEAK_KEY, "Read aloud", "Speaks the text with a Windows voice", Kind.LOCAL),
-    ("web_search", "Search Google", "Opens the search in the browser", Kind.OPEN_URL),
 ]
 
 
@@ -254,29 +339,15 @@ def remove_line_breaks(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def search_url(text: str) -> str:
-    """Build the Google search address for the text.
-
-    Args:
-        text: Text to search for.
-
-    Returns:
-        `https://www.google.com/search?q=` followed by the encoded text.
-    """
-    return "https://www.google.com/search?q=" + quote_plus(text.strip())
-
-
-def run_local(key: str, text: str) -> TextResult | OpenUrlResult | SpeakResult:
+def run_local(key: str, text: str) -> TextResult | SpeakResult:
     """Run an action that does not use AI.
 
     Args:
-        key: Action key (`uppercase`, `lowercase`, `remove_line_breaks`, `read_aloud` or
-            `web_search`).
+        key: Action key (`uppercase`, `lowercase`, `remove_line_breaks` or `read_aloud`).
         text: Selected text.
 
     Returns:
-        The transformed text, the text to speak for `read_aloud`, or the address to open
-        for `web_search`.
+        The transformed text, or the text to speak for `read_aloud`.
 
     Raises:
         ActionError: If the key is not a local action.
@@ -290,6 +361,4 @@ def run_local(key: str, text: str) -> TextResult | OpenUrlResult | SpeakResult:
             return TextResult(remove_line_breaks(text))
         case "read_aloud":
             return SpeakResult(text)
-        case "web_search":
-            return OpenUrlResult(search_url(text))
     raise ActionError(f"Unknown action: {key}")

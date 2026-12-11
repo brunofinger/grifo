@@ -26,11 +26,12 @@ def pretty_hotkey(hotkey: str) -> str:
 
 
 class Tray(QSystemTrayIcon):
-    """Tray icon with "Open palette", "Text from screen", "Settings" and "Quit".
+    """Tray icon with "Open palette", "Text from screen", "Selection bar", "Settings", "Quit".
 
     Attributes:
         menu: The context menu.
         stop_action: "Stop reading", shown only while a text is read aloud.
+        bar_action: "Selection bar", checked while the bar is on.
     """
 
     def __init__(
@@ -41,6 +42,8 @@ class Tray(QSystemTrayIcon):
         on_stop_reading: Callable[[], None],
         on_settings: Callable[[], None],
         on_quit: Callable[[], None],
+        bar_enabled: bool = False,
+        on_bar: Callable[[bool], None] | None = None,
     ):
         """Create the tray icon (call `show()` to display it).
 
@@ -51,6 +54,9 @@ class Tray(QSystemTrayIcon):
             on_stop_reading: Stops reading aloud.
             on_settings: Opens the settings.
             on_quit: Quits Grifo.
+            bar_enabled: Whether the selection bar is on.
+            on_bar: Called with the new state when "Selection bar" is clicked; `None`
+                leaves the item out (no bar outside Windows).
         """
         super().__init__(app_icon())
         self.menu = QMenu()
@@ -58,6 +64,12 @@ class Tray(QSystemTrayIcon):
         self.menu.addAction("Text from screen", on_screen_text)
         self.stop_action = self.menu.addAction("Stop reading", on_stop_reading)
         self.stop_action.setVisible(False)
+        self.bar_action = self.menu.addAction("Selection bar")
+        self.bar_action.setCheckable(True)
+        self.bar_action.setChecked(bar_enabled)
+        self.bar_action.setVisible(on_bar is not None)
+        if on_bar is not None:
+            self.bar_action.toggled.connect(on_bar)
         self.menu.addAction("Settings", on_settings)
         self.menu.addSeparator()
         self.menu.addAction("Quit", on_quit)
@@ -88,6 +100,16 @@ class Tray(QSystemTrayIcon):
             hotkey: Shortcut text.
         """
         self.setToolTip(f"Grifo — {pretty_hotkey(hotkey)}")
+
+    def set_bar_enabled(self, enabled: bool) -> None:
+        """Tick or clear "Selection bar" without calling back (the settings changed it).
+
+        Args:
+            enabled: Whether the bar is on.
+        """
+        blocked = self.bar_action.blockSignals(True)
+        self.bar_action.setChecked(enabled)
+        self.bar_action.blockSignals(blocked)
 
     def set_speaking(self, speaking: bool) -> None:
         """Offer "Stop reading" only while there is something to stop.

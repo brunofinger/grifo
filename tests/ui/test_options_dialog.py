@@ -251,3 +251,26 @@ def test_ask_for_options_returns_the_answer_or_none(qtbot):
     assert answer == ActionOptions(ActionHotkey("alt+f12"), "")
     _answer("cancel_button")
     assert ask_for_options("Fix text", ActionOptions(), valid, None, models=[]) is None
+
+
+def test_show_in_bar_starts_as_saved_and_is_answered(qtbot):
+    from grifo.ui.settings.options_dialog import IN_BAR
+
+    dialog = make(qtbot, ActionOptions(None, "", in_bar=True))
+    assert dialog.in_bar.text() == IN_BAR and dialog.in_bar.isChecked()
+    dialog.in_bar.setChecked(False)
+    dialog._save()
+    assert dialog.answer == ActionOptions(None, "", in_bar=False)
+
+
+def test_a_full_bar_cannot_take_one_more(qtbot):
+    from grifo.core.bar import BAR_FULL
+
+    dialog = make(qtbot, bar_full=True)
+    assert not dialog.in_bar.isEnabled() and not dialog.bar_full.isHidden()
+    assert dialog.bar_full.text() == BAR_FULL
+
+
+def test_an_action_in_a_full_bar_can_still_leave_it(qtbot):
+    dialog = make(qtbot, ActionOptions(in_bar=True), bar_full=True)
+    assert dialog.in_bar.isEnabled() and dialog.bar_full.isHidden()
