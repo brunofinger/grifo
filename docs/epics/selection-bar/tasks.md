@@ -6,7 +6,9 @@ Brief: [`brief.md`](brief.md) · Plan: [`plan.md`](plan.md)
 **T1 is done** (committed on branch `selection-bar`; the user tried it on Windows). **T2 is
 done** (the user tried every part on Windows). **T3 is
 done** (the user tried it on Windows, with the two fixes). **T4 is done** (the user tried
-it on Windows). Next: T5.
+it on Windows). **T5 is done**: the README has
+the new sections and the user passed the brief's end-to-end check on Windows. **The epic is
+done.** Next epic: `ask-screen/`.
 The tasks were re-cut on 2026-12-11 so that **each one ends in a build installed on Windows
 that the user can try**; the old T1 (gestures and hooks alone) had nothing to try and became
 part of the new T1. Still to check: whether the bar shows for text selected in Brave.
@@ -145,8 +147,10 @@ Try it: Settings → Actions → New link; put YouTube in the bar.
   - New icons (Tabler, MIT): `player-play`, `book`, `map-pin`.
   - Built and installed on Windows on 2026-12-11 (10:57); the user tried it and it works.
 
-## T5 — Docs and the end-to-end check (`README.md, CLAUDE.md`)  ·  [ ]
+## T5 — Docs and the end-to-end check (`README.md, CLAUDE.md`)  ·  [x]
 Depends on: T2, T3, T4
 - Acceptance:
   - README: "Selection bar" and "Link actions" sections
   - the "How to test at the end" steps of the brief pass on the user's Windows
+- Notes:
+  - The user ran the six end-to-end steps on the 10:57 build on 2026-12-11: all pass.

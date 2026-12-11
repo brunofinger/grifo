@@ -1,7 +1,7 @@
 # Grifo
 
-Quick actions on the selected text, on Windows. Select text in any program, press
-**Ctrl+Alt+Space** and choose what to do: fix, translate into your languages, rewrite,
+Quick actions on the selected text, on Windows. Select text in any program, then click an
+icon in the bar that shows above it, or press **Ctrl+Alt+Space** and choose what to do: fix, translate into your languages, rewrite,
 summarize, explain, read aloud, change to uppercase/lowercase or search. The result can be
 copied or pasted straight over the selection. Text that cannot be selected, as in an image or
 a video, can be read from the screen.
@@ -18,6 +18,40 @@ a video, can be read from the screen.
 >
 > Text from the screen and read aloud. Planning in
 > [`docs/epics/screen-text/`](docs/epics/screen-text/).
+>
+> Selection bar: icons above the selected text, recognized text and link actions. Planning
+> in [`docs/epics/selection-bar/`](docs/epics/selection-bar/).
+
+## Selection bar
+Select text in any program, with the mouse (drag, double or triple click, Shift+click) or the
+keyboard (Shift+arrows, Ctrl+A): a small bar of icons shows above it. Click one to run it on
+the selection; hover an icon to see its name. **…** opens the palette with the text. The bar
+never takes the focus, so the selection stays highlighted. It hides by itself after 3 seconds
+away from the mouse, and on any key, scroll or click elsewhere.
+
+At first it holds Fix text, Translate to your first language, Ask AI, Search Google and Copy.
+To change them, tick **Show in bar** in an action's Options (Settings → Actions); the bar
+holds up to 5 icons. Ask AI and Copy are switched in Settings → General → **Selection bar**,
+which also lists the programs where the bar never shows (one program file name per line, such
+as `code.exe`). The bar does not show in full-screen windows, in Grifo's own windows or on a
+password field. Turn it off and on from the tray menu: **Selection bar**.
+
+**Recognized text.** When the selection is one of these, its own icon comes first:
+
+| Selected | First icon | A click |
+|---|---|---|
+| A link | Open link | opens it in the browser |
+| An email address | Write an email | starts a new email |
+| A sum, such as `12*1.15` or `3h20 + 45min` | the result | copies it |
+| A quantity, such as `5 mi` or `30 °F` | the conversion | copies it |
+| JSON | Format JSON | shows it indented |
+| A color, such as `#ff8800` | the other format | copies it |
+| A file or folder path | Open folder | opens the folder |
+
+Quantities are converted to the units chosen in Settings → General → **Units** (metric or
+imperial). To recognize the selection, Grifo reads it through Windows UI Automation as soon as
+it is made, without the clipboard; in programs that allow it, a click then sends no Ctrl+C at
+all. The text stays in memory only while the bar shows, and is never logged or saved.
 
 ## Ask AI
 Type any instruction in the palette's search, such as "turn this into a haiku", and press
@@ -77,6 +111,13 @@ Settings → Actions → **New action**: give it a name, an icon and the instruc
 built-in ones and runs through the AI you chose in Settings → AI. Edit or delete it from its
 row.
 
+## Link actions
+Settings → Actions → **New link**: an action that opens a web address in the browser, with the
+selected text where `{text}` is, such as
+`https://www.youtube.com/results?search_query={text}`. Grifo comes with Search Google, Search
+YouTube, Search Wikipedia and Search Google Maps; edit or delete them like any custom action.
+A link must start with `https://` or `http://` and have `{text}`.
+
 ## Placeholders
 The instruction of a custom action can use:
 - `{clipboard}` — what you had copied before selecting the text. With "Write a short reply
@@ -120,7 +161,8 @@ Grifo starts); Grifo keeps the previous one working.
 - Command palettes (VS Code, Raycast, PowerToys Run).
 
 ## Stack
-Python 3.12 · PySide6 (Qt 6) · httpx · uv · pytest + pytest-qt · ruff · PyInstaller.
+Python 3.12 · PySide6 (Qt 6) · httpx · comtypes (UI Automation) · uv · pytest + pytest-qt · ruff ·
+PyInstaller.
 
 ### AI
 - **ChatGPT (default):** in Settings, click **Continue with ChatGPT** and sign in with your
@@ -186,17 +228,20 @@ Settings first to revoke the session):
 ```
 src/grifo/
   core/       pure rules (actions, prompts, search, executor, interfaces)
-  adapters/   disk (config, vault), AI (ChatGPT, compatible) and Windows (with its OCR)
+  adapters/   disk (config, vault), AI (ChatGPT, compatible) and Windows (with its OCR,
+              input hooks and UI Automation)
   services/   what the interface calls
-  ui/         palette (pop-up), capture (screen picker), settings (control panel) and tray
+  ui/         palette (pop-up), capture (screen picker), bar (selection bar), settings
+              (control panel) and tray
   app.py      wires everything
 ```
 Rules: Google-style docstrings on every function, unit tests for all new code and a
 regression test for every fixed bug. Details in
 [`docs/epics/first-version/plan.md`](docs/epics/first-version/plan.md),
 [`docs/epics/actions-and-shortcuts/plan.md`](docs/epics/actions-and-shortcuts/plan.md),
-[`docs/epics/ask-faster/plan.md`](docs/epics/ask-faster/plan.md) and
-[`docs/epics/screen-text/plan.md`](docs/epics/screen-text/plan.md).
+[`docs/epics/ask-faster/plan.md`](docs/epics/ask-faster/plan.md),
+[`docs/epics/screen-text/plan.md`](docs/epics/screen-text/plan.md) and
+[`docs/epics/selection-bar/plan.md`](docs/epics/selection-bar/plan.md).
 
 ## Known limitations
 - Programs running as administrator don't receive Grifo's simulated Ctrl+C/Ctrl+V (the
@@ -205,6 +250,10 @@ regression test for every fixed bug. Details in
   works on the line instead of the word just typed.
 - Browsers and Electron programs don't report their text cursor: the progress bar and
   the `{ask}` box show above the mouse pointer instead.
+- The selection bar shows only when the press starts on the text cursor; in some programs
+  (often browsers) a drag over text may not show it. A keyboard selection always does.
+  Programs that don't report their selection to UI Automation get no recognized icon, and the
+  text is copied with Ctrl+C on click.
 - Text from screen reads one box on one screen. Handwriting and tables are not supported, and
   protected windows (some video players) come out black, with no text.
 

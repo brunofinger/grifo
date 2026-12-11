@@ -7,10 +7,11 @@ Packaged as an `.exe` with PyInstaller.
 
 ## Planning
 Next epics, in this order, each in `docs/epics/<name>/{brief,plan,tasks}.md`:
-`selection-bar/` (icons over the selected text, recognized text, link actions),
 `ask-screen/` (ask the AI about a picture of the screen) and `composio/` (Composio tools in
-custom actions). `selection-bar` is in progress (T3, branch `selection-bar`).
-Done: `docs/epics/first-version/`, `actions-and-shortcuts/`, `ask-faster/` and `screen-text/`.
+custom actions). `ask-screen` is next (not started).
+Done: `docs/epics/first-version/`, `actions-and-shortcuts/`, `ask-faster/`, `screen-text/` and
+`selection-bar/` (icons over the selected text, recognized text, link actions; branch
+`selection-bar`, not merged yet).
 Tasks are tracked only in the epic's `tasks.md`: do not use autodev or Plane.
 Cut every epic into tasks that each end in something the user can try in the installed app
 (a task with nothing to try is merged into the next one).
