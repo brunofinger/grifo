@@ -15,6 +15,7 @@ def tray(qapp, calls):
     t = Tray(
         "ctrl+alt+space",
         on_open=lambda: calls.append("open"),
+        on_screen_text=lambda: calls.append("screen text"),
         on_settings=lambda: calls.append("settings"),
         on_quit=lambda: calls.append("quit"),
     )
@@ -24,10 +25,10 @@ def tray(qapp, calls):
 
 def test_menu_items(tray, calls):
     texts = [a.text() for a in tray.menu.actions() if not a.isSeparator()]
-    assert texts == ["Open palette", "Settings", "Quit"]
+    assert texts == ["Open palette", "Text from screen", "Settings", "Quit"]
     for action in tray.menu.actions():
         action.trigger()
-    assert calls == ["open", "settings", "quit"]
+    assert calls == ["open", "screen text", "settings", "quit"]
 
 
 def test_tooltip_and_update(tray):

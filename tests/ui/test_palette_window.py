@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QLabel
 
 from grifo.core.actions import (
     ASK_KEY,
+    COPY_KEY,
     LAST_KEY,
     Action,
     ActionError,
@@ -20,6 +21,7 @@ from grifo.core.actions import (
     default_actions,
 )
 from grifo.core.request import Request
+from grifo.core.screen import NO_TEXT_FOUND
 from grifo.services.last_result import LastResult
 from grifo.services.palette_service import CHATGPT_FOOTER
 from grifo.ui.palette import result_view
@@ -72,6 +74,7 @@ def make(qtbot, calls):
         favorites=None,
         toggle=True,
         clipboard=None,
+        from_screen=False,
     ):
         calls.favorites = list(favorites or [])
 
@@ -97,6 +100,7 @@ def make(qtbot, calls):
             clipboard=clipboard,
             last_result=calls.last.get,
             remember=calls.last.remember,
+            from_screen=from_screen,
         )
         qtbot.addWidget(w)
         w.show()
@@ -1218,6 +1222,102 @@ def test_a_long_title_is_cut_in_the_last_result_row(make, calls):
     w = make()
     shown = w.list.itemWidget(w.list.item(0)).description.text()
     assert shown == "make it " + "x" * 42 + "… · Ctrl+Z"
+
+
+# --- text from the screen ---------------------------------------------------------
+
+
+def test_copy_text_is_first_and_selected_for_text_from_the_screen(make, qtbot, calls):
+    w = make(text="An error\noccurred", from_screen=True)
+    assert w.visible_keys() == [COPY_KEY, *(a.key for a in ACTIONS)]
+    assert current_key(w) == COPY_KEY
+    row = w.list.itemWidget(w.list.item(0))
+    assert row.icon_name == "copy" and row.tag is None and row.property("selected")
+    qtbot.keyClick(w.search, Qt.Key.Key_Return)
+    assert calls.copy == ["An error\noccurred"] and not w.isVisible() and calls.run == []
+
+
+def test_a_normal_palette_has_no_copy_text(make):
+    assert COPY_KEY not in make().visible_keys()
+
+
+def test_the_last_result_comes_after_copy_text(make, calls):
+    calls.last.remember("Fix text", TextResult("ok"))
+    w = make(from_screen=True)
+    assert w.visible_keys() == [COPY_KEY, LAST_KEY, *(a.key for a in ACTIONS)]
+    assert current_key(w) == COPY_KEY
+
+
+def test_a_search_hides_copy_text(make):
+    w = make(from_screen=True)
+    w.search.setText("upper")
+    assert w.visible_keys() == ["uppercase", ASK_KEY] and current_key(w) == "uppercase"
+    w.search.clear()
+    assert current_key(w) == COPY_KEY
+
+
+def test_ctrl_d_with_copy_text(make, qtbot, calls):
+    calls.last.remember("Fix text", TextResult("ok"))
+    w = make(favorites=["ai_fix", "uppercase", "lowercase"], from_screen=True)
+    ctrl_d(w, qtbot)
+    assert calls.toggles == [] and current_key(w) == COPY_KEY  # it has no star
+    w.list.setCurrentRow(3)  # uppercase
+    ctrl_d(w, qtbot)
+    assert calls.toggles == ["uppercase"]
+    assert current_key(w) == "lowercase"  # the one that took its place
+
+
+def test_ctrl_d_on_the_first_action_does_not_jump_to_copy_text(make, qtbot):
+    w = make(favorites=["ai_fix", "uppercase"], from_screen=True)
+    w.list.setCurrentRow(1)  # Fix text
+    ctrl_d(w, qtbot)
+    assert current_key(w) == "uppercase"
+
+
+def test_activating_copy_text_twice_copies_once(make, calls):
+    w = make(from_screen=True)
+    w.list.itemActivated.emit(w.list.item(0))
+    w.list.itemDoubleClicked.emit(w.list.item(0))  # a double click sends both signals
+    assert calls.copy == ["some text"]
+
+
+def test_copy_text_waits_for_a_running_action(make, qtbot, calls):
+    calls.gate = threading.Event()
+    w = make(from_screen=True)
+    w._activate(w.list.item(1))
+    w._activate(w.list.item(0))
+    assert w.isVisible() and calls.copy == []
+    calls.gate.set()
+    qtbot.waitUntil(lambda: w.result_view is not None)
+
+
+def test_copy_text_is_back_after_a_result(make, qtbot):
+    w = make(from_screen=True)
+    run_action(w, qtbot, "Fix text")
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    w.back()
+    assert w.visible_keys()[:2] == [COPY_KEY, LAST_KEY] and current_key(w) == COPY_KEY
+
+
+@pytest.mark.parametrize(("from_screen", "label"), [(True, "Paste"), (False, "Replace")])
+def test_a_result_is_pasted_when_nothing_was_selected(make, qtbot, calls, from_screen, label):
+    w = make(from_screen=from_screen)
+    run_action(w, qtbot, "Fix text")
+    qtbot.waitUntil(lambda: w.result_view is not None)
+    assert button_texts(w.result_view) == ["Copy", label, "Back"]
+    w.result_view.buttons[1].click()
+    assert calls.replace == ["done"] and not w.isVisible()
+
+
+def test_the_strip_says_the_text_came_from_the_screen(make):
+    w = make(text="a" * 80, from_screen=True)
+    assert w.strip.text() == "a" * 40 + "…  · 80 characters · from the screen"
+
+
+@pytest.mark.parametrize("text", ["", " \n"])
+def test_no_text_on_the_screen_has_nothing_to_copy(make, text):
+    w = make(text=text, from_screen=True)
+    assert w.strip.text() == NO_TEXT_FOUND and COPY_KEY not in w.visible_keys()
 
 
 # --- readable rows ----------------------------------------------------------------

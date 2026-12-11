@@ -38,6 +38,7 @@ from shiboken6 import isValid
 
 from grifo.core.actions import (
     ASK_KEY,
+    COPY_KEY,
     DEFAULT_CUSTOM_ICON,
     LAST_KEY,
     Action,
@@ -50,6 +51,7 @@ from grifo.core.actions import (
     ask_action,
 )
 from grifo.core.request import Request
+from grifo.core.screen import NO_TEXT_FOUND
 from grifo.core.textfilter import keep_spacing, palette_actions
 from grifo.services.last_result import Remembered
 from grifo.services.palette_service import CHATGPT_FOOTER, USAGE_URL
@@ -57,12 +59,13 @@ from grifo.services.worker import run_in_background
 from grifo.ui import theme
 from grifo.ui.icon import IconView, icon_name, icon_pixmap
 from grifo.ui.palette.busy_bar import BusyBar
-from grifo.ui.palette.result_view import ResultView
+from grifo.ui.palette.result_view import PASTE, REPLACE, ResultView
 
 log = logging.getLogger(__name__)
 
 WIDTH, HEIGHT = 560, 440
 STRIP_CHARS = 60
+SCREEN_STRIP_CHARS = 40  # leaves room for " · from the screen"
 NO_TEXT = "No text selected — select some text and press the shortcut again."
 UNEXPECTED = "Something went wrong. Try again."
 GONE = "This action no longer exists. Check its shortcut in Settings."
@@ -71,10 +74,13 @@ ASK_ROW_NAME = "Ask AI: “{typed}”"
 ASK_ROW_DESCRIPTION = "Send what you typed to the AI as the instruction · Ctrl+Enter"
 LAST_ROW_NAME = "Last result"
 LAST_ROW_DESCRIPTION = "{title} · Ctrl+Z"
+COPY_ROW_NAME = "Copy text"
+COPY_ROW_DESCRIPTION = "Copy the text read from the screen"
 ROW_CHARS = 50
 ASK_PAGE_HELP = "Enter to run · Esc to go back"
 _KEY_ROLE = Qt.ItemDataRole.UserRole
 _CURSOR_OFFSET = 12
+_NOT_ACTIONS = (COPY_KEY, LAST_KEY)  # the rows above the actions
 
 SHADOW_MARGIN = 14
 SHADOW_BLUR = 28
@@ -86,22 +92,24 @@ ICON_SIZE = 18
 Backdrop = Callable[[int, bool], bool]
 
 
-def strip_text(text: str) -> str:
-    """Summarize the selected text for the strip above the list.
+def strip_text(text: str, from_screen: bool = False) -> str:
+    """Summarize the palette's text for the strip above the list.
 
     Args:
-        text: The selected text.
+        text: The text.
+        from_screen: Whether it was read from the screen, not selected.
 
     Returns:
         The first 60 characters on one line (with "…" if longer) followed by
-        "· N characters", or the no-text message.
+        "· N characters", or the no-text message. Text from the screen says so after 40
+        characters.
     """
     if not text.strip():
-        return NO_TEXT
-    preview = _shorten(text, STRIP_CHARS)
+        return NO_TEXT_FOUND if from_screen else NO_TEXT
+    preview = _shorten(text, SCREEN_STRIP_CHARS if from_screen else STRIP_CHARS)
     count = len(text)
     unit = "character" if count == 1 else "characters"
-    return f"{preview}  · {count} {unit}"
+    return f"{preview}  · {count} {unit}" + (" · from the screen" if from_screen else "")
 
 
 def place_within(anchor: QPoint, size: QSize, area: QRect) -> QPoint:
@@ -259,6 +267,7 @@ class PaletteWindow(QWidget):
         clipboard: str | None = None,
         last_result: Callable[[], Remembered | None] | None = None,
         remember: Callable[[str, Result | Exception], None] | None = None,
+        from_screen: bool = False,
     ):
         """Create the palette.
 
@@ -284,6 +293,8 @@ class PaletteWindow(QWidget):
                 turns the Last result row and Ctrl+Z off.
             remember: `(action name, outcome)`: keeps the outcome of every run as the last
                 result (it ignores errors and addresses); `None` keeps nothing.
+            from_screen: Whether the text was read from the screen: nothing is selected in
+                the previous program, so Copy text comes first and Replace is "Paste".
         """
         super().__init__(
             None,
@@ -297,6 +308,7 @@ class PaletteWindow(QWidget):
         self.resize(WIDTH, HEIGHT)
         self._actions = actions
         self._text = text
+        self._from_screen = from_screen
         self._clipboard = clipboard
         self._run = run
         self._copy = copy
@@ -324,7 +336,7 @@ class PaletteWindow(QWidget):
         self.search = QLineEdit(placeholderText="Search actions…")
         self.search.installEventFilter(self)
         self.search.textChanged.connect(self._search_changed)
-        self.strip = QLabel(strip_text(text), objectName="strip")
+        self.strip = QLabel(strip_text(text, from_screen), objectName="strip")
         self.list = QListWidget(objectName="actions")
         self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.list.itemActivated.connect(self._activate)
@@ -412,23 +424,28 @@ class PaletteWindow(QWidget):
         self.footer.setVisible(bool(footer_text))
         self.usage_button.setVisible(is_chatgpt)
 
-    def _refresh(self, match: int = 0) -> None:
+    def _refresh(self, match: int | None = None) -> None:
         """Fill the list: the favorites while the search is empty, otherwise the matches.
 
         A non-blank search also gets the Ask AI row after the matches; it is selected
         only when nothing matches, so Enter never runs a typed instruction by accident.
         A blank search gets the Last result row before the actions, if there is one; it
-        too is selected only when there are no actions.
+        too is selected only when there are no actions. Text from the screen gets the Copy
+        text row before both, selected.
 
         Args:
-            match: Which of the matches to select (kept inside them).
+            match: Which of the matches to select (kept inside them); `None` selects the
+                Copy text row, if there is one, else the first match.
         """
         query = self.search.text()
         typed = query.strip()
         matches = palette_actions(self._actions, self._favorites, query)
         favorites = set(self._favorites)
         last = None if typed else self._last_result()
+        copy_row = self._from_screen and self.has_text and not typed
         self.list.clear()
+        if copy_row:
+            self._add_row(Action(COPY_KEY, COPY_ROW_NAME, COPY_ROW_DESCRIPTION, Kind.LOCAL))
         if last is not None:
             self._add_row(last_row_action(last[0]))
         first = self.list.count()
@@ -437,7 +454,9 @@ class PaletteWindow(QWidget):
         if typed:
             self._add_row(ask_row_action(typed))
         if self.list.count():
-            selected = first + min(max(match, 0), len(matches) - 1) if matches else 0
+            selected = 0
+            if matches and (match is not None or not copy_row):
+                selected = first + min(max(match or 0, 0), len(matches) - 1)
             self.list.setCurrentRow(selected)
             self._mark_selected(self.list.item(selected), None)
         self.empty.setText(f"No actions found for “{typed}”")
@@ -474,9 +493,10 @@ class PaletteWindow(QWidget):
         if self._toggle_favorite is None or item is None or self.list.isHidden():
             return
         key = item.data(_KEY_ROLE)
-        if key in (ASK_KEY, LAST_KEY):  # not actions of the list: nothing to star
+        if key in (ASK_KEY, *_NOT_ACTIONS):  # not actions of the list: nothing to star
             return
-        match = self.list.currentRow() - self.visible_keys().count(LAST_KEY)
+        above = sum(shown in _NOT_ACTIONS for shown in self.visible_keys())
+        match = self.list.currentRow() - above
         self._favorites = self._toggle_favorite(key)
         self._refresh(match)
         keys = self.visible_keys()
@@ -552,12 +572,21 @@ class PaletteWindow(QWidget):
         if last is not None and not self._busy and self.result_view is None:
             self.show_result(*last)
 
+    def _copy_text(self) -> None:
+        """Copy the text read from the screen and close (the Copy text row).
+
+        Does nothing while an action runs, or once closed (a double click activates twice).
+        """
+        if not self._busy and self.isVisible():
+            self._copy(self._text)
+            self.close()
+
     def _activate(self, item: QListWidgetItem | None = None) -> None:
         """Run the chosen action in the background, showing that it is running.
 
         Does nothing without text, without a selection, or while another action runs. An
         action that uses `{ask}` first shows the page that asks for the answer. The Last
-        result row only shows the stored result.
+        result row only shows the stored result, and Copy text only copies.
 
         Args:
             item: The item picked; defaults to the current one.
@@ -565,6 +594,9 @@ class PaletteWindow(QWidget):
         item = item or self.list.currentItem()
         if item is not None and item.data(_KEY_ROLE) == LAST_KEY:
             self.show_last_result()
+            return
+        if item is not None and item.data(_KEY_ROLE) == COPY_KEY:
+            self._copy_text()
             return
         if item is None or not self.has_text or self._busy:
             return
@@ -644,7 +676,7 @@ class PaletteWindow(QWidget):
         page = QWidget(self.stack)
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(QLabel(strip_text(self._text), objectName="strip"))
+        layout.addWidget(QLabel(strip_text(self._text, self._from_screen), objectName="strip"))
         layout.addWidget(self.running_row)
         layout.addStretch(1)
         self.stack.addWidget(page)
@@ -781,6 +813,7 @@ class PaletteWindow(QWidget):
             back=self.back,
             open_url=self._open_url,
             open_settings=self._go_to_settings,
+            replace_label=PASTE if self._from_screen else REPLACE,
             parent=self.stack,
         )
         self.stack.addWidget(self.result_view)

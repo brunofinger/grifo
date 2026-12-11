@@ -43,6 +43,8 @@ CUSTOM_PREFIX = "custom:"
 ASK_KEY = "ai_ask"
 # Key of the palette's "Last result" row; it shows a stored result and runs nothing.
 LAST_KEY = "last_result"
+# Key of the palette's "Copy text" row, for text read from the screen; it runs nothing.
+COPY_KEY = "copy_text"
 ASK_DESCRIPTION = "Ask AI"
 CLIPBOARD_EMPTY = "Copy something first: this action uses the clipboard"
 DEFAULT_CUSTOM_ICON = "sparkles"

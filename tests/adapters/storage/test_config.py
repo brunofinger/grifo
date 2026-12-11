@@ -411,3 +411,31 @@ def test_action_models_not_an_object(path, value):
 def test_action_models_for_unknown_keys_are_kept_on_load(path):
     write(path, {"action_models": {"custom:gone0000": {"chatgpt": "m"}}})
     assert config.load(path).action_models == {"custom:gone0000": {"chatgpt": "m"}}
+
+
+# --- text from the screen ----------------------------------------------------------------
+
+
+def test_older_config_loads_without_text_from_screen(path):
+    write(path, FIRST_VERSION_JSON)
+    s = config.load(path)
+    assert s.screen_hotkey == "" and s.ocr_language == ""
+
+
+def test_text_from_screen_settings_roundtrip(path):
+    config.save(Settings(screen_hotkey="ctrl+shift+o", ocr_language="pt-BR"), path)
+    s = config.load(path)
+    assert s.screen_hotkey == "ctrl+shift+o" and s.ocr_language == "pt-BR"
+
+
+@pytest.mark.parametrize("value", [5, None, True, ["ctrl+k"], {"a": 1}])
+def test_text_from_screen_settings_of_the_wrong_type_load_empty(path, value):
+    write(path, {"screen_hotkey": value, "ocr_language": value})
+    s = config.load(path)
+    assert s.screen_hotkey == "" and s.ocr_language == ""
+
+
+def test_text_from_screen_settings_are_trimmed_and_cut(path):
+    write(path, {"screen_hotkey": " ctrl+k ", "ocr_language": "x" * 500})
+    s = config.load(path)
+    assert s.screen_hotkey == "ctrl+k" and len(s.ocr_language) == config.MAX_LANGUAGE_TAG

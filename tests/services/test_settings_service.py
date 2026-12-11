@@ -9,7 +9,7 @@ from grifo.adapters.storage import config
 from grifo.adapters.storage.config import Settings
 from grifo.adapters.storage.vault import ChatGPTTokens, PlainCipher, SecretStore
 from grifo.core.actions import ActionError
-from grifo.core.shortcuts import PALETTE, ActionHotkey
+from grifo.core.shortcuts import PALETTE, SCREEN_TEXT, ActionHotkey
 from grifo.services.settings_service import (
     HotkeyError,
     SettingsService,
@@ -583,3 +583,56 @@ def test_delete_custom_action_drops_its_model(make, path):
     svc._commit(action_models={action.id: {"chatgpt": "gpt-6-luna"}})
     svc.delete_custom_action(action.id)
     assert config.load(path).action_models == {}
+
+
+# --- text from the screen ----------------------------------------------------------------
+
+
+def test_save_registers_and_writes_the_text_from_screen_settings(make, path):
+    registrar = FakeRegistrar()
+    svc = make(register_hotkeys=registrar)
+    svc.save(Settings(screen_hotkey=" ctrl+shift+o ", ocr_language="pt-BR"), None)
+    assert registrar.wanted == [{PALETTE: "ctrl+alt+space", SCREEN_TEXT: "ctrl+shift+o"}]
+    saved = config.load(path)
+    assert saved.screen_hotkey == "ctrl+shift+o" and saved.ocr_language == "pt-BR"
+
+
+def test_taken_text_from_screen_shortcut_keeps_the_old_one(make, path):
+    registrar = FakeRegistrar(taken={"ctrl+shift+k"})
+    svc = make(register_hotkeys=registrar)
+    svc.save(Settings(screen_hotkey="ctrl+shift+o"), None)
+    with pytest.raises(HotkeyError) as caught:
+        svc.save(Settings(screen_hotkey="ctrl+shift+k"), None)
+    assert caught.value.failures == {
+        SCREEN_TEXT: "Ctrl+Shift+K is used by another program. Choose another one."
+    }
+    assert config.load(path).screen_hotkey == "ctrl+shift+o"
+    assert registrar.wanted[-1] == {PALETTE: "ctrl+alt+space", SCREEN_TEXT: "ctrl+shift+o"}
+
+
+def test_hotkey_problems_cover_text_from_screen(make):
+    svc = make()
+    assert svc.hotkey_problems(Settings(screen_hotkey="ctrl+")) == {SCREEN_TEXT: "Invalid shortcut"}
+    assert svc.hotkey_problems(Settings(screen_hotkey="alt+ctrl+space")) == {
+        PALETTE: "Already used by Text from screen",
+        SCREEN_TEXT: "Already used by the palette",
+    }
+    draft = Settings(
+        screen_hotkey="ctrl+shift+k", action_hotkeys={"ai_fix": ActionHotkey("ctrl+shift+k")}
+    )
+    assert svc.hotkey_problems(draft) == {
+        SCREEN_TEXT: "Already used by Fix text",
+        "action:ai_fix": "Already used by Text from screen",
+    }
+
+
+def test_save_refuses_a_bad_text_from_screen_shortcut(make, path):
+    with pytest.raises(ActionError, match="Text from screen: Invalid shortcut"):
+        make().save(Settings(screen_hotkey="ctrl+"), None)
+    assert config.load(path).screen_hotkey == ""
+
+
+def test_failure_notice_names_text_from_screen(make):
+    assert make().failure_notice(SCREEN_TEXT, Settings(screen_hotkey="ctrl+shift+o")) == (
+        "Could not register Ctrl+Shift+O for Text from screen: another program is using it."
+    )

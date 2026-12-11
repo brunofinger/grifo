@@ -23,6 +23,7 @@ from grifo.services.single_instance import SingleInstance
 from grifo.ui.palette.busy_bar import MARGIN
 from grifo.ui.settings.options_dialog import ActionOptions
 from tests.fakes import FakeDesktop
+from tests.screens import FakeScreen, drag
 
 
 class FakeListener:
@@ -74,7 +75,7 @@ def client():
 def make(qtbot, store, client, tmp_path):
     made = []
 
-    def _make(desktop=None, ok=True, autostart=None, taken=()):
+    def _make(desktop=None, ok=True, autostart=None, taken=(), recognizer=None):
         holder = {}
         taken = set(taken) | (set() if ok else {"ctrl+alt+space"})
 
@@ -88,6 +89,7 @@ def make(qtbot, store, client, tmp_path):
             desktop=desktop,
             listener_factory=factory,
             autostart=autostart,
+            recognizer=recognizer,
             config_file=tmp_path / "settings.json",
             open_url=lambda url: None,
             copy=lambda text: None,
@@ -145,7 +147,7 @@ def test_start_shows_tray_and_registers_shortcut(make, caplog):
     assert grifo.listener.started == [{"palette": "ctrl+alt+space"}]
     assert grifo.tray.toolTip() == "Grifo — Ctrl+Alt+Space"
     texts = [a.text() for a in grifo.tray.menu.actions() if not a.isSeparator()]
-    assert texts == ["Open palette", "Settings", "Quit"]
+    assert texts == ["Open palette", "Text from screen", "Settings", "Quit"]
 
 
 def test_shortcut_captures_selection_and_opens_palette(make, qtbot):
@@ -643,6 +645,9 @@ def test_windows_parts_uses_win32(monkeypatch):
         "grifo.adapters.windows.autostart.set_autostart",
         lambda enabled, command: calls.append((enabled, command)),
     )
+    ocr = types.ModuleType("grifo.adapters.windows.ocr")
+    ocr.WindowsTextRecognizer = lambda: "recognizer"
+    monkeypatch.setitem(sys.modules, "grifo.adapters.windows.ocr", ocr)
     import grifo.adapters.windows as windows_pkg
 
     monkeypatch.setattr("grifo.adapters.windows.effects.windows_build", lambda: 0)
@@ -650,6 +655,7 @@ def test_windows_parts_uses_win32(monkeypatch):
     monkeypatch.setattr(windows_pkg, "win32", fake, raising=False)
     parts = app.windows_parts()
     assert parts.desktop == "desktop" and parts.listener_factory == "listener-class"
+    assert parts.recognizer == "recognizer"
     parts.autostart(True)
     assert calls == [(True, f'"{sys.executable}" -m grifo')]
     assert parts.effects.popup(1, False) is False  # not Windows 11 here: build 0
@@ -1041,3 +1047,260 @@ def test_a_new_ask_box_replaces_the_old_one_and_quitting_deletes_it(make, tmp_pa
     assert not shiboken6.isValid(first) and second.isVisible()
     grifo.quit()
     assert not shiboken6.isValid(second) and grifo.ask_box is None
+
+
+# --- text from the screen ----------------------------------------------------------------
+
+
+class FakeRecognizer:
+    def __init__(self, error=None, text="Text in the picture"):
+        self.error, self.text = error, text
+        self.gate = None  # a threading.Event that recognize waits on, if set
+        self.images = []
+
+    def recognize(self, image, language):
+        self.images.append(image)
+        if self.gate is not None:
+            self.gate.wait(5)
+        if isinstance(self.text, Exception):
+            raise self.text
+        return self.text
+
+    def languages(self):
+        if self.error is not None:
+            raise self.error
+        return [("en-US", "English"), ("pt-BR", "Portuguese")]
+
+
+def test_settings_lists_the_languages_windows_can_read(make):
+    box = make(recognizer=FakeRecognizer()).open_settings().text_language
+    assert [box.itemData(i) for i in range(box.count())] == ["", "en-US", "pt-BR"]
+
+
+def test_settings_open_when_the_languages_cannot_be_listed(make):
+    window = make(recognizer=FakeRecognizer(OSError("no WinRT"))).open_settings()
+    assert window.isVisible() and window.text_language.count() == 1
+    assert not window.text_language_help.isVisible()
+
+
+def test_taken_text_from_screen_shortcut_is_reported_at_start(make, tmp_path):
+    config.save(Settings(screen_hotkey="ctrl+shift+o"), tmp_path / "settings.json")
+    grifo = make(taken={"ctrl+shift+o"})
+    grifo.start()
+    assert grifo.listener.active == {"palette": "ctrl+alt+space"}
+    assert "used by another program" in grifo.settings_window.screen_hotkey_error.text()
+
+
+@pytest.fixture
+def screens(monkeypatch):
+    """The screens the picker sees (never the real ones)."""
+    found = [FakeScreen(x=100, y=100)]
+    monkeypatch.setattr(app, "ScreenPicker", functools.partial(app.ScreenPicker, screens=found))
+    return found
+
+
+def _draw_box(grifo):
+    drag(grifo.picker.windows[0], (20, 30), (80, 60))
+
+
+def _opened(grifo):
+    return grifo.palette is not None and grifo.palette.isVisible()
+
+
+def test_the_shortcut_picks_text_and_opens_the_palette_with_it(make, screens, qtbot):
+    from grifo.core.actions import COPY_KEY
+
+    desktop = FakeDesktop(clipboard="notes")
+    recognizer = FakeRecognizer()
+    recognizer.gate = threading.Event()
+    grifo = make(desktop=desktop, recognizer=recognizer)
+    grifo.on_hotkey("screen_text")
+    window = grifo.picker.windows[0]
+    assert window.isVisible() and grifo.palette is None
+    _draw_box(grifo)
+    assert window.isVisible()  # frozen while the text is read
+    bar = grifo.reading_bar
+    assert bar.isVisible() and bar.x() == 120 - MARGIN and bar.geometry().bottom() < 130
+    assert grifo.palette is None
+    recognizer.gate.set()
+    qtbot.waitUntil(lambda: _opened(grifo))
+    assert grifo.picker is None and not (shiboken6.isValid(window) and window.isVisible())
+    assert grifo.reading_bar is None and not (shiboken6.isValid(bar) and bar.isVisible())
+    assert (recognizer.images[0].width, recognizer.images[0].height) == (60, 30)
+    assert grifo.palette.visible_keys()[0] == COPY_KEY
+    assert "Text in the picture" in grifo.palette.strip.text()
+    request = grifo.palette._request(grifo.palette._actions[0])
+    assert request.text == "Text in the picture" and request.clipboard == "notes"
+    assert "send_copy" not in desktop.calls and not _pasted(desktop)
+
+
+def test_shortcuts_do_nothing_while_the_picker_is_open(make, screens):
+    desktop = FakeDesktop(copied="selected")
+    grifo = make(desktop=desktop, recognizer=FakeRecognizer())
+    grifo.on_hotkey("screen_text")
+    picker, calls = grifo.picker, list(desktop.calls)
+    for binding in ("screen_text", "palette", "action:uppercase"):
+        grifo.on_hotkey(binding)
+    grifo.pick_text_from_tray()
+    assert grifo.picker is picker and picker.windows[0].isVisible()
+    assert desktop.calls == calls and grifo.palette is None
+
+
+def test_cancelling_the_picker_gives_the_focus_back_and_reads_nothing(make, screens):
+    from PySide6.QtCore import Qt
+
+    desktop, recognizer = FakeDesktop(), FakeRecognizer()
+    grifo = make(desktop=desktop, recognizer=recognizer)
+    grifo.on_hotkey("screen_text")
+    QTest.keyClick(grifo.picker.windows[0], Qt.Key.Key_Escape)
+    assert desktop.calls[-1] == ("activate_window", desktop.foreground)
+    assert grifo.picker is None and grifo.palette is None and grifo.reading_bar is None
+    assert recognizer.images == []
+    grifo.on_hotkey("screen_text")  # it can be opened again
+    assert grifo.picker.windows[0].isVisible()
+
+
+def test_the_palette_opens_before_the_screen_is_unfrozen(make, screens, qtbot):
+    """Grifo keeps the focus for it: Windows may refuse it to a program that gave it away."""
+    desktop = FakeDesktop()
+    grifo = make(desktop=desktop, recognizer=FakeRecognizer())
+    seen = []
+    open_palette = grifo.open_palette
+
+    def watched(*args, **kwargs):
+        seen.append(grifo.picker.windows[0].isVisible())
+        return open_palette(*args, **kwargs)
+
+    grifo.open_palette = watched
+    grifo.on_hotkey("screen_text")
+    _draw_box(grifo)
+    qtbot.waitUntil(lambda: _opened(grifo))
+    assert seen == [True] and ("activate_window", desktop.foreground) not in desktop.calls
+
+
+def test_a_focus_that_cannot_be_given_back_is_logged(make, screens, caplog):
+    grifo = make(desktop=FakeDesktop(can_activate=False), recognizer=FakeRecognizer())
+    grifo.on_hotkey("screen_text")
+    grifo.picker.cancel()
+    assert grifo.picker is None and "Could not give the focus back" in caplog.text
+
+
+def _no_languages():
+    recognizer = FakeRecognizer()
+    recognizer.languages = lambda: []
+    return recognizer
+
+
+@pytest.mark.parametrize(
+    ("recognizer", "message"),
+    [
+        (lambda: FakeRecognizer(text="  "), "No text found in that area"),
+        (_no_languages, "Windows has no language that can read text"),
+        (lambda: None, "only available on Windows"),
+        (lambda: FakeRecognizer(text=RuntimeError("Text in the picture")), "Something went wrong"),
+    ],
+)
+def test_the_palette_says_why_there_is_no_text(make, screens, qtbot, caplog, recognizer, message):
+    grifo = make(desktop=FakeDesktop(), recognizer=recognizer())
+    grifo.on_hotkey("screen_text")
+    _draw_box(grifo)
+    qtbot.waitUntil(lambda: _opened(grifo))
+    view = grifo.palette.result_view
+    assert message in view.message.text() and view.title.text() == "Text from screen"
+    assert grifo.reading_bar is None and "Text in the picture" not in caplog.text
+
+
+def test_the_tray_opens_the_picker_once_its_menu_is_gone(make, screens, qtbot):
+    desktop = FakeDesktop()
+    grifo = make(desktop=desktop, recognizer=FakeRecognizer())
+    next(a for a in grifo.tray.menu.actions() if a.text() == "Text from screen").trigger()
+    picker = grifo.picker
+    assert picker.windows == [] and screens[0].windows_when_grabbed is None
+    grifo.on_hotkey("screen_text")  # not twice
+    assert grifo.picker is picker
+    qtbot.waitUntil(lambda: bool(picker.windows))
+    _draw_box(grifo)
+    qtbot.waitUntil(lambda: _opened(grifo))
+    assert "foreground_window" not in desktop.calls  # the taskbar had the focus
+
+
+def test_an_open_palette_closes_before_the_screen_is_frozen(make, screens, qtbot):
+    grifo = make(desktop=FakeDesktop(), recognizer=FakeRecognizer())
+    palette = grifo.open_palette("text")
+    grifo.on_hotkey("screen_text")
+    assert not palette.isVisible() and screens[0].windows_when_grabbed is None
+    qtbot.waitUntil(lambda: bool(grifo.picker.windows))
+
+
+def test_a_quiet_run_still_going_does_not_paste_into_the_picker(make, screens, qtbot):
+    from grifo.core.actions import TextResult
+
+    desktop = FakeDesktop()
+    grifo = make(desktop=desktop, recognizer=FakeRecognizer())
+    gate = threading.Event()
+
+    def run(request):
+        gate.wait(5)
+        return TextResult("late")
+
+    grifo.palette_service.run = run
+    running = grifo.open_palette("text", show=False)
+    running.run_quietly("ai_fix", grifo._anchor())
+    grifo.on_hotkey("screen_text")
+    gate.set()
+    qtbot.waitUntil(lambda: not running.busy)
+    assert grifo.picker.windows[0].isVisible() and not _pasted(desktop)
+
+
+@pytest.mark.parametrize("text", ["late", RuntimeError("late")])
+def test_cancelling_while_the_text_is_read_opens_nothing(make, screens, qtbot, text):
+    recognizer = FakeRecognizer(text=text)
+    recognizer.gate = threading.Event()
+    desktop = FakeDesktop()
+    grifo = make(desktop=desktop, recognizer=recognizer)
+    grifo.on_hotkey("screen_text")
+    _draw_box(grifo)
+    grifo.on_hotkey("palette")  # ignored: the screen is still frozen
+    assert grifo.palette is None
+    qtbot.waitUntil(lambda: bool(recognizer.images))
+    grifo.picker.cancel()
+    assert grifo.picker is None and grifo.reading_bar is None
+    assert desktop.calls[-1] == ("activate_window", desktop.foreground)
+    recognizer.gate.set()
+    QTest.qWait(100)
+    assert grifo.palette is None
+
+
+@pytest.mark.parametrize("from_tray", [True, False])
+def test_quitting_closes_the_picker(make, screens, from_tray):
+    grifo = make(desktop=FakeDesktop(), recognizer=FakeRecognizer())
+    grifo.pick_text(from_tray=from_tray)
+    picker = grifo.picker
+    grifo.quit()
+    QTest.qWait(app.VANISH_MS + 50)
+    assert grifo.picker is None and picker.windows == []
+
+
+def test_quitting_drops_a_reading(make, screens):
+    recognizer = FakeRecognizer()
+    recognizer.gate = threading.Event()
+    grifo = make(desktop=FakeDesktop(), recognizer=recognizer)
+    grifo.on_hotkey("screen_text")
+    _draw_box(grifo)
+    grifo.quit()
+    recognizer.gate.set()
+    QTest.qWait(50)
+    assert grifo.palette is None and grifo.reading_bar is None
+
+
+def test_the_text_of_the_screen_reaches_neither_the_log_nor_the_disk(
+    make, screens, qtbot, tmp_path, caplog
+):
+    with caplog.at_level(logging.DEBUG):
+        grifo = make(desktop=FakeDesktop(), recognizer=FakeRecognizer(text="private words"))
+        grifo.on_hotkey("screen_text")
+        _draw_box(grifo)
+        qtbot.waitUntil(lambda: _opened(grifo))
+    assert "13 characters read in en-US" in caplog.text and "private" not in caplog.text
+    files = [p for p in tmp_path.rglob("*") if p.is_file()]
+    assert not any(b"private" in p.read_bytes() for p in files)

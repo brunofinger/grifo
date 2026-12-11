@@ -21,13 +21,26 @@ EXCLUDES = [
     "tkinter",
 ]
 
+# Windows OCR. The winrt packages load each other from compiled code, which PyInstaller may
+# miss, so every one is named here.
+WINRT = [
+    "winrt.runtime",
+    "winrt.system",
+    "winrt.windows.foundation",
+    "winrt.windows.foundation.collections",
+    "winrt.windows.globalization",
+    "winrt.windows.graphics.imaging",
+    "winrt.windows.media.ocr",
+    "winrt.windows.storage.streams",
+]
+
 a = Analysis(
     [str(ROOT / "packaging" / "grifo_entry.py")],
     pathex=[str(ROOT / "src")],
     excludes=EXCLUDES,
     # Action icons (SVG, Tabler, MIT), read at run time by grifo.ui.icon.
     datas=[(str(ROOT / "src" / "grifo" / "ui" / "assets"), "grifo/ui/assets")],
-    hiddenimports=["PySide6.QtSvg"],
+    hiddenimports=["PySide6.QtSvg", "grifo.adapters.windows.ocr", *WINRT],
     noarchive=False,
 )
 # Qt files Grifo does not need: the virtual keyboard (pulls in Quick/QML), the PDF image
