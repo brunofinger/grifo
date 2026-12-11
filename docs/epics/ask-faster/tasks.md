@@ -16,18 +16,19 @@ Merged into `master`:
 - [brunofinger/grifo#1](https://github.com/brunofinger/grifo/pull/1): T1–T4 and T10.
 - [brunofinger/grifo#2](https://github.com/brunofinger/grifo/pull/2): T5, T6 and T7.
   PR 2 went in without T8, at the user's request.
+- [brunofinger/grifo#3](https://github.com/brunofinger/grifo/pull/3): T8.
+- [brunofinger/grifo#4](https://github.com/brunofinger/grifo/pull/4): T11, T12 and the fix for
+  "No text selected" showing when there was a selection.
 
-Waiting in two pull requests, to merge in this order (only when the user asks):
-1. `ask-faster-last-result` → `master`: T8.
-2. `ask-faster-ask-box` → `ask-faster-last-result`: T11, T12 and the fix for "No text
-   selected" showing when there was a selection. Once the first is merged, its base must be
-   `master`.
+**The epic is done**: every task is finished and merged, and the end-to-end check passed on
+Windows. There is no next task planned: ask the user what comes next.
 
-**The epic is done**: every task is finished and the end-to-end check passed on Windows.
-There is no next task planned: ask the user what comes next.
+After the epic, on the branch `selected-row-contrast`: the texts of the selected palette row
+and of the "Thinking…" row of a shortcut run were hard or impossible to read.
 
 Optional cleanup, only if the user asks:
-- Delete the merged branches `ask-faster-speed` and `ask-faster-ask`, local and on GitHub.
+- Delete the merged branches `ask-faster-speed`, `ask-faster-ask`, `ask-faster-last-result`
+  and `ask-faster-ask-box`, local and on GitHub.
 - Delete the old local branch `actions-and-shortcuts`, whose remote is gone.
 
 Workflow the user wants:

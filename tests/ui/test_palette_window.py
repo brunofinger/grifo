@@ -1218,3 +1218,46 @@ def test_a_long_title_is_cut_in_the_last_result_row(make, calls):
     w = make()
     shown = w.list.itemWidget(w.list.item(0)).description.text()
     assert shown == "make it " + "x" * 42 + "… · Ctrl+Z"
+
+
+# --- readable rows ----------------------------------------------------------------
+
+
+def label_colors(row, tokens):
+    """The color of each text of a row, under the real style sheet."""
+    from grifo.ui import theme
+
+    row.setStyleSheet(theme.stylesheet(tokens=tokens))
+    row.ensurePolished()
+    labels = row.findChildren(QLabel)
+    for label in labels:
+        label.ensurePolished()
+    return {la.objectName(): la.palette().windowText().color().name().upper() for la in labels}
+
+
+@pytest.mark.parametrize(("dark", "accent"), [(False, "#B3341F"), (True, "#4CC2FF")])
+def test_bug_every_text_of_the_selected_row_is_readable(make, dark, accent):
+    from grifo.ui import theme
+
+    tokens = theme.make_tokens(dark, accent)
+    w = make(favorites=["ai_fix"])  # with the star and the AI tag
+    colors = label_colors(w.list.itemWidget(w.list.item(0)), tokens)
+    assert set(colors) == {"actionName", "actionDescription", "favoriteStar", "aiTag"}
+    assert set(colors.values()) == {tokens.on_accent.upper()}
+
+
+@pytest.mark.parametrize(("dark", "accent"), [(False, "#B3341F"), (True, "#4CC2FF")])
+def test_bug_the_running_row_is_readable_without_the_accent_behind_it(
+    make, qtbot, calls, dark, accent
+):
+    from grifo.ui import theme
+
+    tokens = theme.make_tokens(dark, accent)
+    calls.gate = threading.Event()
+    w = make()
+    w.run_now("ai_fix")
+    colors = label_colors(w.running_row, tokens)
+    calls.gate.set()
+    qtbot.waitUntil(lambda: not w.busy)
+    assert colors["actionName"] == tokens.text.upper()
+    assert colors["actionDescription"] == colors["aiTag"] == tokens.muted.upper()
