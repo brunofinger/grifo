@@ -31,6 +31,7 @@ MAX_INSTRUCTIONS = 4000
 MAX_HOTKEY = 60
 MAX_MODEL = 120
 MAX_LANGUAGE_TAG = 60
+MAX_VOICE = 120
 
 
 @dataclass
@@ -66,6 +67,8 @@ class Settings:
         screen_hotkey: Global shortcut of "Text from screen"; empty means none.
         ocr_language: Tag of the language text on the screen is read in (e.g. `pt-BR`);
             empty means Automatic, the first one Windows can read.
+        voice: Name of the voice that reads aloud (e.g. `Microsoft Zira`); empty means
+            Automatic, the default voice of Windows.
     """
 
     ai_provider: str = "chatgpt"
@@ -87,6 +90,7 @@ class Settings:
     action_models: dict[str, dict[str, str]] = field(default_factory=dict)
     screen_hotkey: str = ""
     ocr_language: str = ""
+    voice: str = ""
 
 
 def config_path(environ: Mapping[str, str] = os.environ, platform: str = sys.platform) -> Path:
@@ -282,6 +286,7 @@ _CLEANERS: dict[str, Callable[[Any], Any]] = {
     "action_models": _clean_action_models,
     "screen_hotkey": partial(_text, limit=MAX_HOTKEY),
     "ocr_language": partial(_text, limit=MAX_LANGUAGE_TAG),
+    "voice": partial(_text, limit=MAX_VOICE),
 }
 
 

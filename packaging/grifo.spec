@@ -45,7 +45,7 @@ a = Analysis(
 )
 # Qt files Grifo does not need: the virtual keyboard (pulls in Quick/QML), the PDF image
 # plugin (pulls in Qt PDF), software OpenGL, Qt's own TLS (httpx uses Python's ssl),
-# translations (the UI is English) and the non-Windows platform plugins.
+# translations (the UI is English), the non-Windows platform plugins and the fake voice.
 DROP = (
     "opengl32sw.dll",
     "qtvirtualkeyboardplugin",
@@ -60,6 +60,7 @@ DROP = (
     "qdirect2d",
     "qoffscreen",
     "qminimal",
+    "qtexttospeech_mock",
 )
 
 

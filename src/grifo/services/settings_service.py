@@ -362,6 +362,7 @@ class SettingsService:
                 action_models=action_models,
                 screen_hotkey=new.screen_hotkey.strip(),
                 ocr_language=new.ocr_language,
+                voice=new.voice,
             )
         except OSError:
             self._register(bindings(current))

@@ -143,7 +143,8 @@ def execute(
             for each of its calls).
 
     Returns:
-        The action result: one text, several labeled texts or an address to open.
+        The action result: one text, several labeled texts, a text to speak or an address to
+        open.
 
     Raises:
         ActionError: If there is no text, the key is unknown, the clipboard a placeholder

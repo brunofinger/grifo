@@ -13,11 +13,13 @@ from grifo.adapters.storage.vault import ChatGPTTokens, PlainCipher, SecretStore
 from grifo.core.screen import NO_OCR_LANGUAGE
 from grifo.core.shortcuts import PALETTE, SCREEN_TEXT, ActionHotkey
 from grifo.services.settings_service import SettingsService
+from grifo.services.speech import NO_VOICE
 from grifo.ui.settings.welcome import BODY, TITLE, ChatGPTWelcome
 from grifo.ui.settings.window import (
     ENV_KEY_TEXT,
     ONE_LANGUAGE_HELP,
     UNSAVED_TEXT,
+    VOICE_HELP,
     WAITING,
     SettingsWindow,
 )
@@ -106,7 +108,7 @@ def make(qtbot, store, path, auth, fake_api, urls, asks):
         asks.count += 1
         return asks.answer
 
-    def _make(environ=None, settings=None, text_languages=None):
+    def _make(environ=None, settings=None, text_languages=None, voices=None):
         if settings is not None:
             config.save(settings, path)
         service = SettingsService(
@@ -117,7 +119,9 @@ def make(qtbot, store, path, auth, fake_api, urls, asks):
             sign_in_fn=auth.sign_in,
             revoke_fn=auth.revoke,
         )
-        w = SettingsWindow(service, urls.append, ask_to_save=ask, text_languages=text_languages)
+        w = SettingsWindow(
+            service, urls.append, ask_to_save=ask, text_languages=text_languages, voices=voices
+        )
         qtbot.addWidget(w)
         w.show()
         return w
@@ -840,3 +844,31 @@ def test_refused_text_from_screen_shortcut_is_shown_by_its_field(make):
     assert w.actions_tab.items["ai_fix"].problem.text() == "taken too"
     w.show_hotkey_problems({PALETTE: "taken", SCREEN_TEXT: "taken"})
     assert w.hotkey_error.isVisible() and w.screen_hotkey_error.isVisible()
+
+
+# --- read aloud --------------------------------------------------------------------------
+
+ZIRA = ("Microsoft Zira", "Microsoft Zira — English (United States)")
+
+
+def test_the_voice_is_saved_and_shown_again(make, path):
+    w = make(voices=[ZIRA])
+    assert [w.voice.itemText(i) for i in range(w.voice.count())] == ["Automatic", ZIRA[1]]
+    assert w.voice.currentText() == "Automatic" and not w.has_unsaved_changes()
+    assert w.voice_help.text() == VOICE_HELP
+    w.voice.setCurrentIndex(1)
+    assert w.has_unsaved_changes()
+    w.save_button.click()
+    assert config.load(path).voice == "Microsoft Zira"
+    assert make(voices=[ZIRA]).voice.currentText() == ZIRA[1]
+
+
+def test_a_voice_that_is_gone_is_kept(make, path):
+    w = make(settings=Settings(voice="Microsoft Maria"), voices=[ZIRA])
+    assert w.voice.currentText() == "Microsoft Maria (not installed)"
+    w.save_button.click()
+    assert config.load(path).voice == "Microsoft Maria"
+
+
+def test_without_voices_it_says_how_to_add_one(make):
+    assert make(voices=[]).voice_help.text() == NO_VOICE

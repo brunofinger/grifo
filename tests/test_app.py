@@ -24,6 +24,7 @@ from grifo.ui.palette.busy_bar import MARGIN
 from grifo.ui.settings.options_dialog import ActionOptions
 from tests.fakes import FakeDesktop
 from tests.screens import FakeScreen, drag
+from tests.voices import MARIA, FakeEngine, State
 
 
 class FakeListener:
@@ -75,7 +76,7 @@ def client():
 def make(qtbot, store, client, tmp_path):
     made = []
 
-    def _make(desktop=None, ok=True, autostart=None, taken=(), recognizer=None):
+    def _make(desktop=None, ok=True, autostart=None, taken=(), recognizer=None, engine=None):
         holder = {}
         taken = set(taken) | (set() if ok else {"ctrl+alt+space"})
 
@@ -90,6 +91,7 @@ def make(qtbot, store, client, tmp_path):
             listener_factory=factory,
             autostart=autostart,
             recognizer=recognizer,
+            make_engine=lambda: engine,
             config_file=tmp_path / "settings.json",
             open_url=lambda url: None,
             copy=lambda text: None,
@@ -146,7 +148,7 @@ def test_start_shows_tray_and_registers_shortcut(make, caplog):
     assert "Shortcut ctrl+alt+space registered" in caplog.text
     assert grifo.listener.started == [{"palette": "ctrl+alt+space"}]
     assert grifo.tray.toolTip() == "Grifo — Ctrl+Alt+Space"
-    texts = [a.text() for a in grifo.tray.menu.actions() if not a.isSeparator()]
+    texts = [a.text() for a in grifo.tray.menu.actions() if a.isVisible() and a.text()]
     assert texts == ["Open palette", "Text from screen", "Settings", "Quit"]
 
 
@@ -1302,5 +1304,106 @@ def test_the_text_of_the_screen_reaches_neither_the_log_nor_the_disk(
         _draw_box(grifo)
         qtbot.waitUntil(lambda: _opened(grifo))
     assert "13 characters read in en-US" in caplog.text and "private" not in caplog.text
+    files = [p for p in tmp_path.rglob("*") if p.is_file()]
+    assert not any(b"private" in p.read_bytes() for p in files)
+
+
+# --- read aloud --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def engine(qapp):
+    return FakeEngine()
+
+
+@pytest.mark.parametrize("then", [THEN_SHOW, THEN_REPLACE])
+def test_the_read_aloud_shortcut_speaks_and_then_stops(make, tmp_path, qtbot, engine, then):
+    _with_action_shortcut(tmp_path, then, key="read_aloud")
+    desktop = FakeDesktop(clipboard="old", copied="selected words")
+    grifo = make(desktop=desktop, engine=engine)
+    seen = {"palette": False}
+
+    def speaking():
+        seen["palette"] |= grifo.palette.isVisible()
+        return grifo.speaker.speaking
+
+    grifo.on_hotkey("action:read_aloud")
+    qtbot.waitUntil(speaking)
+    assert [text for text, _ in engine.said] == ["selected words"]
+    assert not seen["palette"] and not grifo.palette.isVisible() and not _pasted(desktop)
+    assert desktop.clipboard == "old"
+    calls = list(desktop.calls)
+    grifo.on_hotkey("action:read_aloud")
+    assert not grifo.speaker.speaking
+    assert desktop.calls == calls  # the selection was not copied again
+
+
+def test_read_aloud_does_not_select_the_word_just_typed(make, tmp_path, engine):
+    _with_action_shortcut(tmp_path, THEN_SHOW, key="read_aloud")
+    desktop = FakeDesktop(word="helo ")
+    grifo = make(desktop=desktop, engine=engine)
+    grifo.on_hotkey("action:read_aloud")
+    assert "send_select_word_left" not in desktop.calls and engine.said == []
+    assert "No text selected" in grifo.palette.result_view.message.text()
+
+
+def test_the_read_aloud_shortcut_stops_even_with_the_picker_open(make, screens, engine):
+    grifo = make(desktop=FakeDesktop(), recognizer=FakeRecognizer(), engine=engine)
+    grifo.speaker.speak("hi")
+    grifo.on_hotkey("screen_text")
+    grifo.on_hotkey("action:read_aloud")
+    assert not grifo.speaker.speaking and grifo.picker is not None
+
+
+def test_the_speech_goes_on_without_the_palette_and_the_tray_stops_it(make, engine):
+    grifo = make(engine=engine)
+    stop = grifo.tray.stop_action
+    palette = grifo.open_palette("text")
+    grifo.speaker.speak("hi")
+    palette.close()
+    assert grifo.speaker.speaking and stop.isVisible()
+    stop.trigger()
+    assert not grifo.speaker.speaking and not stop.isVisible()
+
+
+def test_a_speech_failure_is_told_by_the_tray(make, engine, monkeypatch):
+    from PySide6.QtTextToSpeech import QTextToSpeech
+
+    messages = []
+    monkeypatch.setattr(app.Tray, "notify", lambda self, message: messages.append(message))
+    grifo = make(engine=engine)
+    grifo.speaker.speak("hi")
+    engine.errorOccurred.emit(QTextToSpeech.ErrorReason.Playback, "")
+    assert messages == ["Windows could not read the text aloud"]
+    assert not grifo.tray.stop_action.isVisible()
+
+
+def test_the_voice_of_the_settings_is_listed_and_used(make, tmp_path, engine):
+    config.save(Settings(voice=MARIA.name()), tmp_path / "settings.json")
+    grifo = make(engine=engine)
+    assert grifo.open_settings().voice.currentText() == "Microsoft Maria — Portuguese (Brazil)"
+    grifo.speaker.speak("olá")
+    assert engine.said == [("olá", "Microsoft Maria")]
+
+
+def test_quitting_stops_the_speech_and_deletes_the_engine(make, engine):
+    grifo = make(engine=engine)
+    grifo.speaker.speak("hi")
+    engine.become(State.Speaking)
+    stopped = []
+    grifo.speaker.speaking_changed.connect(stopped.append)
+    grifo.quit()
+    assert stopped == [False] and not shiboken6.isValid(engine)
+
+
+def test_the_text_read_aloud_reaches_neither_the_log_nor_the_disk(
+    make, tmp_path, qtbot, engine, caplog
+):
+    _with_action_shortcut(tmp_path, THEN_SHOW, key="read_aloud")
+    with caplog.at_level(logging.DEBUG):
+        grifo = make(desktop=FakeDesktop(copied="private words"), engine=engine)
+        grifo.on_hotkey("action:read_aloud")
+        qtbot.waitUntil(lambda: grifo.speaker.speaking)
+    assert "private" not in caplog.text
     files = [p for p in tmp_path.rglob("*") if p.is_file()]
     assert not any(b"private" in p.read_bytes() for p in files)

@@ -47,6 +47,7 @@ from grifo.core.actions import (
     MultiResult,
     OpenUrlResult,
     Result,
+    SpeakResult,
     TextResult,
     ask_action,
 )
@@ -55,6 +56,7 @@ from grifo.core.screen import NO_TEXT_FOUND
 from grifo.core.textfilter import keep_spacing, palette_actions
 from grifo.services.last_result import Remembered
 from grifo.services.palette_service import CHATGPT_FOOTER, USAGE_URL
+from grifo.services.speech import Speaker
 from grifo.services.worker import run_in_background
 from grifo.ui import theme
 from grifo.ui.icon import IconView, icon_name, icon_pixmap
@@ -268,6 +270,7 @@ class PaletteWindow(QWidget):
         last_result: Callable[[], Remembered | None] | None = None,
         remember: Callable[[str, Result | Exception], None] | None = None,
         from_screen: bool = False,
+        speaker: Speaker | None = None,
     ):
         """Create the palette.
 
@@ -295,6 +298,7 @@ class PaletteWindow(QWidget):
                 result (it ignores errors and addresses); `None` keeps nothing.
             from_screen: Whether the text was read from the screen: nothing is selected in
                 the previous program, so Copy text comes first and Replace is "Paste".
+            speaker: Reads aloud; `None` leaves it out of the results.
         """
         super().__init__(
             None,
@@ -309,6 +313,7 @@ class PaletteWindow(QWidget):
         self._actions = actions
         self._text = text
         self._from_screen = from_screen
+        self._speaker = speaker
         self._clipboard = clipboard
         self._run = run
         self._copy = copy
@@ -784,6 +789,14 @@ class PaletteWindow(QWidget):
         if quiet and isinstance(outcome, TextResult):
             self._do_replace(action.name, outcome.value)
             return
+        if isinstance(outcome, SpeakResult) and self._speaker is not None:
+            try:
+                self._speaker.toggle(outcome.text)
+            except ActionError as exc:
+                outcome = exc
+            else:
+                self.close()  # the speech goes on; a quiet run never showed the palette
+                return
         if quiet:
             self._reveal()
         if isinstance(outcome, OpenUrlResult):
@@ -814,11 +827,21 @@ class PaletteWindow(QWidget):
             open_url=self._open_url,
             open_settings=self._go_to_settings,
             replace_label=PASTE if self._from_screen else REPLACE,
+            speaker=self._speaker,
+            speech_failed=self._speech_failed,
             parent=self.stack,
         )
         self.stack.addWidget(self.result_view)
         self.stack.setCurrentWidget(self.result_view)
         self.result_view.buttons[0].setFocus()  # every result screen has at least Back
+
+    def _speech_failed(self, error: ActionError) -> None:
+        """Show why the result cannot be read aloud (Last result brings it back).
+
+        Args:
+            error: The reason.
+        """
+        self.show_result(self._result_title, error)
 
     def _drop_result_view(self) -> None:
         """Remove the current result screen, if any.

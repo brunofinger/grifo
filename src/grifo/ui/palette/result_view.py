@@ -18,10 +18,13 @@ from PySide6.QtWidgets import (
 
 from grifo.core.actions import ActionError, MultiResult, TextResult
 from grifo.services.palette_service import USAGE_URL
+from grifo.services.speech import Speaker
 
 COPIED_MS = 1500
 REPLACE = "Replace"
 PASTE = "Paste"
+READ_ALOUD = "Read aloud"
+STOP_READING = "Stop reading"
 
 
 class ResultView(QWidget):
@@ -30,6 +33,7 @@ class ResultView(QWidget):
     Attributes:
         buttons: The bottom-row buttons, in display order (for tests and focus).
         copy_buttons: Every Copy button, in display order.
+        speak_button: Reads a text result aloud or stops (bottom left), or `None`.
     """
 
     def __init__(
@@ -43,6 +47,8 @@ class ResultView(QWidget):
         open_url: Callable[[str], None],
         open_settings: Callable[[], None],
         replace_label: str = REPLACE,
+        speaker: Speaker | None = None,
+        speech_failed: Callable[[ActionError], None] = lambda error: None,
         parent: QWidget | None = None,
     ):
         """Build the view for one outcome.
@@ -56,6 +62,8 @@ class ResultView(QWidget):
             open_url: Opens an address in the browser.
             open_settings: Opens the settings window.
             replace_label: What the button that calls `replace` says.
+            speaker: Reads a text result aloud; `None` leaves the button out.
+            speech_failed: Shows why the text cannot be read aloud.
             parent: The Qt parent. Pass it here rather than relying on a later
                 `addWidget`: that does not hand ownership to Qt in PySide, so Python and the
                 parent would both try to delete the view.
@@ -70,6 +78,9 @@ class ResultView(QWidget):
         layout.setSpacing(8)
         layout.addWidget(self.title)
         bottom = QHBoxLayout()
+        self.speak_button: QPushButton | None = None
+        if speaker is not None and isinstance(outcome, TextResult):
+            self._add_speak(bottom, outcome.value, speaker, speech_failed)
         bottom.addStretch(1)
 
         if isinstance(outcome, TextResult):
@@ -127,6 +138,47 @@ class ResultView(QWidget):
         row.addWidget(button)
         self.buttons.append(button)
         return button
+
+    def _add_speak(
+        self,
+        row: QHBoxLayout,
+        value: str,
+        speaker: Speaker,
+        failed: Callable[[ActionError], None],
+    ) -> None:
+        """Add the button that reads the text aloud, or stops whatever is being read.
+
+        Args:
+            row: The bottom row.
+            value: The text it reads.
+            speaker: The speaker.
+            failed: Shows why the text cannot be read aloud.
+        """
+        self.speak_button = QPushButton()
+
+        def clicked() -> None:
+            """Speak or stop."""
+            if speaker.speaking:
+                speaker.stop()
+                return
+            try:
+                speaker.speak(value)
+            except ActionError as exc:
+                failed(exc)
+
+        self.speak_button.clicked.connect(clicked)
+        self._show_speaking(speaker.speaking)
+        speaker.speaking_changed.connect(self._show_speaking)
+        row.addWidget(self.speak_button)
+
+    def _show_speaking(self, speaking: bool) -> None:
+        """Make the button say what it does now.
+
+        Args:
+            speaking: Whether a text is being read aloud.
+        """
+        assert self.speak_button is not None  # connected only with the button
+        self.speak_button.setText(STOP_READING if speaking else READ_ALOUD)
 
     def _add_copy(self, row: QHBoxLayout, value: str, bottom: bool = True) -> QPushButton:
         """Add a Copy button that shows "Copied" for a moment after a click.

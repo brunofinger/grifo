@@ -11,9 +11,14 @@ Delivery (see `plan.md`): **PR 1 Text from the screen** T1–T5 · **PR 2 Read a
 T6–T8.
 
 ## Status (handoff, 2026-12-10)
-The user approved the plan. On the branch `screen-text-epic`: T1 to T5 are done and tested by
-the user on their Windows ("everything works"). They are on the branch `screen-text-epic`, not
-pushed: PR 1 waits for the user to ask. Next: T6, on the branch `read-aloud` (PR 2).
+**Every task is done.** The user tested both features in the installed app on their Windows
+and they work. One step was not tested: reading Portuguese from the screen (step 5), because
+their Windows has only English.
+
+Two pull requests are open; merge them only when the user asks, in this order:
+- PR 1, Text from the screen (T1–T5): [brunofinger/grifo#6](https://github.com/brunofinger/grifo/pull/6),
+  from `screen-text-epic`.
+- PR 2, Read aloud and docs (T6–T8): from `read-aloud`, on top of PR 1.
 
 How the user works, and what was learned about the tests, is in the Status section of
 [`../ask-faster/tasks.md`](../ask-faster/tasks.md): one task at a time, stage it for review,
@@ -103,7 +108,7 @@ Depends on: T2, T3, T4
 - The user tested the installed app on 2026-12-10: everything works (the log shows five readings,
   one of an area without text). Accents were not tested: their Windows still reads only English.
 
-## T6 — Speaker and the Read aloud action (`services/speech.py, core/actions.py, adapters/storage/config.py, packaging/`)  ·  [ ]
+## T6 — Speaker and the Read aloud action (`services/speech.py, core/actions.py, adapters/storage/config.py, packaging/`)  ·  [x]
 Depends on: —
 - Acceptance:
   - `run_local("read_aloud", "hi") == SpeakResult("hi")`; `LastResult` ignores it
@@ -111,8 +116,17 @@ Depends on: —
     missing; a second `speak` replaces the first; `stop` stops
   - no engine or no voices raises `ActionError` saying how to add a voice
   - the installed `.exe` speaks; the size it adds is noted here
+- Done: a temporary `.exe` built from `grifo.spec` spoke with the three voices of the user's PC
+  (David, Zira, Mark; at volume 0, so nobody has heard it yet). `winrt` is used; it needs
+  `Qt6Multimedia.dll` but no multimedia plugin. The app goes from 78.8 to 80.5 MB.
+- `Speaker` keeps `speaking` itself: the engine reports nothing while it prepares a text (about
+  1 s for 12,800 characters) or when stopped then. T7 connects `speaking_changed` (tray and
+  button) and `failed` (a message for the user), and saves `voice` in `SettingsService.save`.
+- A text with no letters or digits says "There is nothing to read aloud in this text".
+- Until T7 the palette lists Read aloud but answers "Something went wrong": do not install T6
+  alone.
 
-## T7 — Read aloud in the app (`ui/palette/`, `ui/tray.py`, `ui/settings/window.py`, `app.py`)  ·  [ ]
+## T7 — Read aloud in the app (`ui/palette/`, `ui/tray.py`, `ui/settings/window.py`, `app.py`)  ·  [x]
 Depends on: T6
 - Acceptance:
   - running it from the palette or its shortcut (either Then) speaks, pastes nothing and
@@ -121,11 +135,37 @@ Depends on: T6
   - a text result has a Read aloud button; pressed again, it stops
   - the tray shows "Stop reading" only while speaking; quitting Grifo stops the speech
   - Voice in Settings lists Automatic and the installed voices, and is saved
+- Done. From the palette, Read aloud on the text being spoken stops it, and on another text
+  replaces it. Its shortcut always runs quietly (with "Show result" the palette would flash and
+  take the focus) and reads only a selection, not the word just typed, which would stay
+  selected. A result's button stops whatever is being read. Settings asks Windows for the voices
+  each time it opens, so a new one needs no restart. The Settings window is 80 px taller.
+- Checked on the user's PC with the real engine at volume 0: speak, stop from the tray, quit
+  while speaking. The user then tested the installed app with sound on 2026-12-10: it works.
 
-## T8 — Docs and end-to-end check on Windows (`README.md, CLAUDE.md`)  ·  [ ]
+## T8 — Docs and end-to-end check on Windows (`README.md, CLAUDE.md`)  ·  [x]
 Depends on: T5, T7
 - Acceptance:
   - README has sections for Text from the screen and Read aloud, with how to add a Windows
     language and voice
   - every check passes, on Linux and Windows
   - every step of "How to test at the end" in `brief.md` is recorded with its outcome
+- Done. Linux: 1230 tests pass, coverage 99.9%, ruff clean. Windows: 70 tests pass. The installed
+  app is the T7 build; T8 changes only documents.
+
+Outcome of "How to test at the end" in `brief.md` (installed app, user's PC, 2026-12-10). "User"
+means the user did the steps and said they work:
+
+| Step | Outcome |
+|---|---|
+| 1. Set the shortcut | Passed: user; the log shows `ctrl+shift+o` registered |
+| 2. Read English text, Enter, paste | Passed: user; the log shows the readings |
+| 3. The same on the portrait monitor | Passed: user; also a script on both screens |
+| 4. Translate, Copy | Passed: user; the log shows one AI action |
+| 5. Portuguese text with Portuguese chosen | **Not tested**: Windows has only `en-US` |
+| 6. Esc, then type in the previous program | Passed: user; also automated |
+| 7. Read aloud, then again to stop | Passed: user |
+| 8. Summarize, Read aloud on the result | Passed: user |
+
+Also not tested: a voice added while Grifo runs, and the PowerShell command in the README (it
+needs an administrator; it follows Microsoft's page).

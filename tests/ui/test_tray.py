@@ -16,6 +16,7 @@ def tray(qapp, calls):
         "ctrl+alt+space",
         on_open=lambda: calls.append("open"),
         on_screen_text=lambda: calls.append("screen text"),
+        on_stop_reading=lambda: calls.append("stop reading"),
         on_settings=lambda: calls.append("settings"),
         on_quit=lambda: calls.append("quit"),
     )
@@ -24,11 +25,11 @@ def tray(qapp, calls):
 
 
 def test_menu_items(tray, calls):
-    texts = [a.text() for a in tray.menu.actions() if not a.isSeparator()]
+    texts = [a.text() for a in tray.menu.actions() if a.isVisible() and not a.isSeparator()]
     assert texts == ["Open palette", "Text from screen", "Settings", "Quit"]
     for action in tray.menu.actions():
         action.trigger()
-    assert calls == ["open", "screen text", "settings", "quit"]
+    assert calls == ["open", "screen text", "stop reading", "settings", "quit"]
 
 
 def test_tooltip_and_update(tray):
@@ -65,3 +66,13 @@ def test_icon_has_pixels(qapp):
 )
 def test_pretty_hotkey(text, pretty):
     assert pretty_hotkey(text) == pretty
+
+
+def test_stop_reading_is_offered_only_while_speaking(tray, calls):
+    assert not tray.stop_action.isVisible()
+    tray.set_speaking(True)
+    assert tray.stop_action.isVisible() and tray.stop_action.text() == "Stop reading"
+    tray.stop_action.trigger()
+    assert calls == ["stop reading"]
+    tray.set_speaking(False)
+    assert not tray.stop_action.isVisible()

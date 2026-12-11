@@ -1,6 +1,13 @@
 import pytest
 
-from grifo.core.actions import ActionError, LabeledText, MultiResult, OpenUrlResult, TextResult
+from grifo.core.actions import (
+    ActionError,
+    LabeledText,
+    MultiResult,
+    OpenUrlResult,
+    SpeakResult,
+    TextResult,
+)
 from grifo.services.last_result import LastResult
 
 
@@ -17,7 +24,13 @@ def test_remembers_the_latest_text_result(result):
 
 
 @pytest.mark.parametrize(
-    "outcome", [ActionError("no"), OpenUrlResult("https://example.com"), RuntimeError("x")]
+    "outcome",
+    [
+        ActionError("no"),
+        OpenUrlResult("https://example.com"),
+        SpeakResult("hi"),
+        RuntimeError("x"),
+    ],
 )
 def test_ignores_anything_without_text(outcome):
     last = LastResult()
