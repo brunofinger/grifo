@@ -20,6 +20,8 @@ from grifo.core.actions import ActionError, MultiResult, TextResult
 from grifo.services.palette_service import USAGE_URL
 
 COPIED_MS = 1500
+REPLACE = "Replace"
+PASTE = "Paste"
 
 
 class ResultView(QWidget):
@@ -40,6 +42,7 @@ class ResultView(QWidget):
         back: Callable[[], None],
         open_url: Callable[[str], None],
         open_settings: Callable[[], None],
+        replace_label: str = REPLACE,
         parent: QWidget | None = None,
     ):
         """Build the view for one outcome.
@@ -48,10 +51,11 @@ class ResultView(QWidget):
             title: The action name.
             outcome: The result, or the error to show.
             copy: Puts a text on the clipboard.
-            replace: Replaces the selection with a text.
+            replace: Replaces the selection with a text (or pastes it at the cursor).
             back: Goes back to the action list.
             open_url: Opens an address in the browser.
             open_settings: Opens the settings window.
+            replace_label: What the button that calls `replace` says.
             parent: The Qt parent. Pass it here rather than relying on a later
                 `addWidget`: that does not hand ownership to Qt in PySide, so Python and the
                 parent would both try to delete the view.
@@ -72,7 +76,7 @@ class ResultView(QWidget):
             self.text = self._text_box(outcome.value)
             layout.addWidget(self.text, 1)
             self._add_copy(bottom, outcome.value)
-            replace_button = self._add_button(bottom, "Replace", lambda: replace(outcome.value))
+            replace_button = self._add_button(bottom, replace_label, lambda: replace(outcome.value))
             replace_button.setProperty("primary", True)
             shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
             shortcut.activated.connect(replace_button.click)

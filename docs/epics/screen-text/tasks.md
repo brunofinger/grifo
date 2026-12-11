@@ -11,9 +11,9 @@ Delivery (see `plan.md`): **PR 1 Text from the screen** T1–T5 · **PR 2 Read a
 T6–T8.
 
 ## Status (handoff, 2026-12-10)
-The user approved the plan. On the branch `screen-text-epic`: T1, T2 and T3 are done. Settings
-has the new fields and the picker exists, but nothing opens it until T5, so there is nothing to
-install yet. Next: T4.
+The user approved the plan. On the branch `screen-text-epic`: T1 to T4 are done: Settings has
+the new fields, and the picker and its palette exist, but nothing opens them until T5, so there
+is nothing to install yet. Next: T5, the first version the user can try (they asked for it).
 
 How the user works, and what was learned about the tests, is in the Status section of
 [`../ask-faster/tasks.md`](../ask-faster/tasks.md): one task at a time, stage it for review,
@@ -68,13 +68,15 @@ Depends on: T1
   both screens, at 100% and with Qt forced to 150%, the text in the box was read exactly and
   the focus went back. It takes 65–114 ms to freeze both screens.
 
-## T4 — Palette for text from the screen (`ui/palette/window.py, ui/palette/result_view.py`)  ·  [ ]
+## T4 — Palette for text from the screen (`ui/palette/window.py, ui/palette/result_view.py`)  ·  [x]
 Depends on: T1
 - Acceptance:
   - with `from_screen=True`, Copy text is first and selected; Enter copies the text and closes
     without calling `run`; a search hides it; Ctrl+D does nothing on it
   - with a last result too: Copy text, then Last result, then the actions
   - the result's button says "Paste"; a normal palette still says "Replace"
+- Done: `PaletteWindow(from_screen=True)`. The strip ends with "from the screen", or says "No
+  text found in that area" when the text is blank (then there is no Copy text row).
 
 ## T5 — Wiring: from the shortcut to the palette (`services/screen_text.py, app.py, ui/tray.py`)  ·  [ ]
 Depends on: T2, T3, T4
