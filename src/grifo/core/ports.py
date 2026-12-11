@@ -6,6 +6,7 @@ from typing import Protocol, runtime_checkable
 
 from grifo.core.prompts import Prompt
 from grifo.core.request import CallOptions
+from grifo.core.screen import ScreenImage
 
 
 class Cipher(Protocol):
@@ -79,6 +80,33 @@ class Provider(Protocol):
 
         Raises:
             ActionError: With the message for the user on any failure.
+        """
+        ...
+
+
+class TextRecognizer(Protocol):
+    """Reads the text of an image, on this computer."""
+
+    def languages(self) -> list[tuple[str, str]]:
+        """List the languages it can read.
+
+        Returns:
+            `(tag, name)` pairs, e.g. `("pt-BR", "Portuguese (Brazil)")`, the user's first.
+        """
+        ...
+
+    def recognize(self, image: ScreenImage, language: str) -> str:
+        """Read the text of an image (blocking; call it off the UI thread).
+
+        Args:
+            image: The image.
+            language: A tag from `languages`.
+
+        Returns:
+            The text, one line per line read; `""` when there is none.
+
+        Raises:
+            ActionError: With the message for the user when it cannot be read.
         """
         ...
 

@@ -11,13 +11,14 @@ Delivery (see `plan.md`): **PR 1 Text from the screen** T1–T5 · **PR 2 Read a
 T6–T8.
 
 ## Status (handoff, 2026-12-10)
-The user approved the plan. T1 is in progress on the branch `screen-text-epic`.
+The user approved the plan. On the branch `screen-text-epic`: T1 is done. Nothing in the app
+uses it yet, so there is nothing to try. Next: T2.
 
 How the user works, and what was learned about the tests, is in the Status section of
 [`../ask-faster/tasks.md`](../ask-faster/tasks.md): one task at a time, stage it for review,
 commit / push / PR / merge only when asked, install every testable version on Windows.
 
-## T1 — Windows OCR behind a port (`core/screen.py, core/ports.py, adapters/windows/ocr.py, pyproject.toml, packaging/`)  ·  [ ]
+## T1 — Windows OCR behind a port (`core/screen.py, core/ports.py, adapters/windows/ocr.py, pyproject.toml, packaging/`)  ·  [x]
 Depends on: —
 - Acceptance:
   - `choose_language("pt-BR", ["en-US", "pt-BR"]) == "pt-BR"`; a missing tag gives the first
@@ -29,6 +30,10 @@ Depends on: —
   - on Windows: a very small image and one over 10,000 px do not raise
   - the built `.exe` can read an image (temporary check, not shipped); its size before and
     after is noted here
+- Done: a temporary `.exe` built from `grifo.spec` read the test image exactly, in 18 ms. The
+  app goes from 78.0 to 78.7 MB. `fit` (padding and reducing the image) lives in
+  `core/screen.py`, so it is tested on Linux. The Windows tests read
+  `tests/adapters/windows/invoice.pgm.gz`, never the real screen.
 
 ## T2 — Shortcut and settings (`core/shortcuts.py, adapters/storage/config.py, services/settings_service.py, ui/settings/window.py`)  ·  [ ]
 Depends on: T1

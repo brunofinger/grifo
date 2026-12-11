@@ -16,16 +16,17 @@ FORBIDDEN = {
         "httpx",
         "ctypes",
         "winreg",
+        "winrt",
         "grifo.adapters",
         "grifo.services",
         "grifo.ui",
         "grifo.app",
     },
     "adapters": {"PySide6", "grifo.services", "grifo.ui", "grifo.app"},
-    "services": {"grifo.ui", "grifo.app", "ctypes", "winreg"},
-    "ui": {"httpx", "ctypes", "winreg", "grifo.adapters", "grifo.app"},
+    "services": {"grifo.ui", "grifo.app", "ctypes", "winreg", "winrt"},
+    "ui": {"httpx", "ctypes", "winreg", "winrt", "grifo.adapters", "grifo.app"},
 }
-WINDOWS_ONLY = {"ctypes", "winreg"}
+WINDOWS_ONLY = {"ctypes", "winreg", "winrt"}
 
 
 def layer_of(path: Path) -> str | None:
@@ -58,7 +59,7 @@ def test_layer_dependencies(path):
     if layer not in FORBIDDEN:
         return
     banned = FORBIDDEN[layer]
-    # only the Windows adapters may use ctypes/winreg
+    # only the Windows adapters may use ctypes/winreg/winrt
     if rel(path).startswith("adapters/windows/"):
         banned = banned - WINDOWS_ONLY
     elif layer == "adapters":
