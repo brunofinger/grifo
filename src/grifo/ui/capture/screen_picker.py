@@ -109,7 +109,13 @@ class FrozenScreen(QWidget):
         self.still = still
         self.box = QRectF()
         self._start: QPointF | None = None
+        self._taken = False
         self._finish = finish
+
+    def stop_drawing(self) -> None:
+        """Take no more boxes: one was drawn and its text is being read."""
+        self._taken = True
+        self.setCursor(Qt.CursorShape.BusyCursor)
 
     def _drag_to(self, point: QPointF) -> None:
         """Stretch the box from where the drag started.
@@ -132,7 +138,7 @@ class FrozenScreen(QWidget):
         Args:
             event: The mouse event.
         """
-        if event.button() == Qt.MouseButton.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton and not self._taken:
             self._start = event.position()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802 (Qt name)
@@ -216,24 +222,32 @@ class ScreenPicker:
     ):
         """Prepare the picker (nothing is shown yet).
 
-        Exactly one of the callbacks is called, once. The picker still has the focus during
-        the call, so Grifo may hand it to another window.
+        Each callback is called at most once. The picker still has the focus during the
+        call, so Grifo may hand it to another window.
 
         Args:
             picked: Called with the image and the box's top-left corner, in Qt's
-                coordinates.
+                coordinates. The screens stay frozen until `close`, so Grifo keeps the
+                focus for its next window: Windows may refuse it once it is lost.
             cancelled: Called after Esc, a right click or a mere click, or when no screen
-                could be read.
+                could be read; the picker then closes. Esc and a right click still cancel
+                after `picked`.
             screens: The screens; defaults to every screen of the computer.
         """
         self.windows: list[FrozenScreen] = []
         self._picked = picked
         self._cancelled = cancelled
         self._screens = screens
-        self._done = False
+        self._taken = False
+        self._closed = False
 
     def start(self) -> None:
-        """Take a picture of every screen, then cover them and take the focus."""
+        """Take a picture of every screen, then cover them and take the focus.
+
+        Does nothing once cancelled or closed.
+        """
+        if self._closed:
+            return
         screens = self._screens if self._screens is not None else QGuiApplication.screens()
         stills = [(screen.geometry(), screen.grabWindow(0)) for screen in screens]
         self.windows = [
@@ -251,26 +265,34 @@ class ScreenPicker:
         next(under, self.windows[0]).activateWindow()
 
     def cancel(self) -> None:
-        """Close without picking, as Esc does (nothing happens once it is over)."""
+        """Give up, as Esc does (nothing happens once it is over)."""
         self._finish(None)
 
+    def close(self) -> None:
+        """Unfreeze the screens: close and delete every window, calling nothing."""
+        self._closed = True
+        windows, self.windows = self.windows, []
+        for window in windows:
+            window.close()
+            window.deleteLater()
+
     def _finish(self, window: FrozenScreen | None) -> None:
-        """Report the outcome once, then close and delete every window.
+        """Report a box, or that the user gave up.
 
         Args:
             window: The window with the box, or `None` when cancelled.
         """
-        if self._done:
+        if self._closed:
             return
-        self._done = True
-        try:
-            if window is None:
+        if window is None:
+            self._closed = True  # a window closed by `close` reports here too
+            try:
                 self._cancelled()
-            else:
-                image = crop(window.still, window.box, window.width(), window.height())
-                self._picked(image, window.mapToGlobal(window.box.topLeft().toPoint()))
-        finally:
-            windows, self.windows = self.windows, []
-            for each in windows:
-                each.close()
-                each.deleteLater()
+            finally:
+                self.close()
+        elif not self._taken:
+            self._taken = True
+            for each in self.windows:
+                each.stop_drawing()
+            image = crop(window.still, window.box, window.width(), window.height())
+            self._picked(image, window.mapToGlobal(window.box.topLeft().toPoint()))

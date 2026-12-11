@@ -26,7 +26,7 @@ def pretty_hotkey(hotkey: str) -> str:
 
 
 class Tray(QSystemTrayIcon):
-    """Tray icon with "Open palette", "Settings" and "Quit".
+    """Tray icon with "Open palette", "Text from screen", "Settings" and "Quit".
 
     Attributes:
         menu: The context menu.
@@ -36,6 +36,7 @@ class Tray(QSystemTrayIcon):
         self,
         hotkey: str,
         on_open: Callable[[], None],
+        on_screen_text: Callable[[], None],
         on_settings: Callable[[], None],
         on_quit: Callable[[], None],
     ):
@@ -44,12 +45,14 @@ class Tray(QSystemTrayIcon):
         Args:
             hotkey: The current shortcut, for the tooltip.
             on_open: Opens the palette.
+            on_screen_text: Lets the user pick text from the screen.
             on_settings: Opens the settings.
             on_quit: Quits Grifo.
         """
         super().__init__(app_icon())
         self.menu = QMenu()
         self.menu.addAction("Open palette", on_open)
+        self.menu.addAction("Text from screen", on_screen_text)
         self.menu.addAction("Settings", on_settings)
         self.menu.addSeparator()
         self.menu.addAction("Quit", on_quit)

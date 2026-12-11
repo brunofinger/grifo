@@ -11,9 +11,9 @@ Delivery (see `plan.md`): **PR 1 Text from the screen** T1–T5 · **PR 2 Read a
 T6–T8.
 
 ## Status (handoff, 2026-12-10)
-The user approved the plan. On the branch `screen-text-epic`: T1 to T4 are done: Settings has
-the new fields, and the picker and its palette exist, but nothing opens them until T5, so there
-is nothing to install yet. Next: T5, the first version the user can try (they asked for it).
+The user approved the plan. On the branch `screen-text-epic`: T1 to T5 are done and tested by
+the user on their Windows ("everything works"). They are on the branch `screen-text-epic`, not
+pushed: PR 1 waits for the user to ask. Next: T6, on the branch `read-aloud` (PR 2).
 
 How the user works, and what was learned about the tests, is in the Status section of
 [`../ask-faster/tasks.md`](../ask-faster/tasks.md): one task at a time, stage it for review,
@@ -78,18 +78,30 @@ Depends on: T1
 - Done: `PaletteWindow(from_screen=True)`. The strip ends with "from the screen", or says "No
   text found in that area" when the text is blank (then there is no Copy text row).
 
-## T5 — Wiring: from the shortcut to the palette (`services/screen_text.py, app.py, ui/tray.py`)  ·  [ ]
+## T5 — Wiring: from the shortcut to the palette (`services/screen_text.py, app.py, ui/tray.py`)  ·  [x]
 Depends on: T2, T3, T4
 - Acceptance:
   - the shortcut and the tray item show the picker and no palette; pressing it again while
     the picker is open does nothing
-  - a picked box gives the focus back, shows the busy bar, and opens the palette with the text
+  - a picked box shows the busy bar and opens the palette with the text; the focus goes back
+    when the palette closes
   - cancelling gives the focus back; nothing is read
   - no text, no language and no recognizer each show their message in the palette
   - `{clipboard}` is what the user had copied
   - opening the picker drops a quiet run still going, like the `{ask}` box
   - the text never reaches the log or the config directory
   - installed on Windows: steps 1–6 of `brief.md`
+- Done, with one change from the plan: the screen stays frozen while the text is read (about
+  0.1 s) and the palette opens before it is unfrozen, so Grifo never has to ask Windows for the
+  focus back. Esc still cancels meanwhile; other shortcuts are ignored while the picker is open.
+- From the tray, or with a palette open, Grifo waits 200 ms so its own menu or palette is not
+  in the picture. The log has only the number of characters read and the language.
+- Checked on the user's PC with a temporary script (a real global shortcut, simulated drags), on
+  both screens: text exact, palette open and focused 60–140 ms after the drag, focus back in the
+  program afterwards. Such a script must press a real shortcut: without one, Windows gives Grifo
+  no focus and the check is misleading.
+- The user tested the installed app on 2026-12-10: everything works (the log shows five readings,
+  one of an area without text). Accents were not tested: their Windows still reads only English.
 
 ## T6 — Speaker and the Read aloud action (`services/speech.py, core/actions.py, adapters/storage/config.py, packaging/`)  ·  [ ]
 Depends on: —

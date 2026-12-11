@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Protocol
 
 import httpx
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QUrl, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QApplication
 
@@ -23,15 +23,19 @@ from grifo.adapters.storage.config import Settings
 from grifo.adapters.storage.vault import SecretStore
 from grifo.core.actions import Action, ActionError
 from grifo.core.ports import Desktop, TextRecognizer
+from grifo.core.screen import ScreenImage
 from grifo.core.shortcuts import ACTION_PREFIX, PALETTE, SCREEN_TEXT, THEN_REPLACE, bindings
 from grifo.services.last_result import LastResult
 from grifo.services.palette_service import PaletteService
-from grifo.services.settings_service import SettingsService
+from grifo.services.screen_text import ScreenTextService
+from grifo.services.settings_service import SCREEN_TEXT_NAME, SettingsService
 from grifo.services.single_instance import SingleInstance
+from grifo.services.worker import run_in_background
+from grifo.ui.capture.screen_picker import ScreenPicker
 from grifo.ui.icon import app_icon
 from grifo.ui.palette.ask_box import AskBox
-from grifo.ui.palette.busy_bar import anchor_for
-from grifo.ui.palette.window import PaletteWindow
+from grifo.ui.palette.busy_bar import BusyBar, anchor_for
+from grifo.ui.palette.window import UNEXPECTED, PaletteWindow
 from grifo.ui.settings.window import SettingsWindow
 from grifo.ui.theme import Theme
 from grifo.ui.tray import Tray
@@ -40,6 +44,7 @@ log = logging.getLogger(__name__)
 
 NOT_WINDOWS = 'Grifo runs on Windows. To try the palette here, use: grifo --demo "some text"'
 FOCUS_LOST = "Click your text and try again"
+VANISH_MS = 200  # for a menu or palette just closed to leave the screen before its picture
 
 
 class Listener(Protocol):
@@ -174,6 +179,8 @@ class GrifoApp(QObject):
         palette: The open palette, if any.
         ask_box: The last `{ask}` box of an action shortcut, if any (maybe closed).
         settings_window: The settings window, if it was opened.
+        picker: The screen picker, while it is open (or about to open).
+        reading_bar: The progress bar, while the text of the screen is read.
     """
 
     hotkey_pressed = Signal(str)
@@ -212,7 +219,6 @@ class GrifoApp(QObject):
         self._desktop = desktop
         self._autostart = autostart
         self._effects = effects
-        self._recognizer = recognizer
         self._open_url = open_url
         self._copy = copy
         self._quit_app = quit_app
@@ -230,14 +236,18 @@ class GrifoApp(QObject):
             client,
             save_favorites=self.settings.set_favorites,
         )
+        self.screen_text = ScreenTextService(lambda: self.settings.settings, recognizer)
         self.last_result = LastResult()
         self.palette: PaletteWindow | None = None
         self.ask_box: AskBox | None = None
         self.settings_window: SettingsWindow | None = None
+        self.picker: ScreenPicker | None = None
+        self.reading_bar: BusyBar | None = None
         self._closed = False
         self.tray = Tray(
             self.settings.settings.hotkey,
             on_open=self.open_palette_from_tray,
+            on_screen_text=self.pick_text_from_tray,
             on_settings=self.open_settings,
             on_quit=self.quit,
         )
@@ -303,20 +313,24 @@ class GrifoApp(QObject):
                 self.tray.notify("Could not change Start with Windows.")
 
     def on_hotkey(self, binding: str = PALETTE) -> None:
-        """Answer a shortcut: open the palette, or run an action on the selection.
+        """Answer a shortcut: open the palette or the screen picker, or run an action.
 
         An action that uses `{ask}` first shows the ask box. While that box is open every
         shortcut only brings it back to the front: the selection would be read from it.
+        While the screen picker is open, shortcuts do nothing, for the same reason.
 
         Args:
             binding: The binding id: `palette`, `screen_text`, or `action:<key>` for an
                 action's own shortcut. With nothing selected, an action runs on the word
                 just typed.
         """
-        if binding == SCREEN_TEXT:
-            return  # the screen picker comes with T5 of docs/epics/screen-text
+        if self.picker is not None:
+            return
         if self.ask_box is not None and self.ask_box.isVisible():
             self.ask_box.take_focus()
+            return
+        if binding == SCREEN_TEXT:
+            self.pick_text()
             return
         key = binding.removeprefix(ACTION_PREFIX)
         if binding == PALETTE or key == binding:
@@ -336,6 +350,93 @@ class GrifoApp(QObject):
             self._ask_then_run(self._desktop, action, captured, quiet)
         else:
             self._run_action(key, captured, self._anchor() if quiet else None)
+
+    def pick_text_from_tray(self) -> None:
+        """Let the user pick text from the screen, from the tray menu."""
+        self.pick_text(from_tray=True)
+
+    def pick_text(self, from_tray: bool = False) -> None:
+        """Freeze the screen and let the user drag a box; its text opens in the palette.
+
+        Any palette closes first: a quiet run still going would paste into the picker.
+        Nothing happens while the picker is already open.
+
+        Args:
+            from_tray: Whether the tray menu has the focus. It is not worth giving back:
+                Windows returns it to the program below when the picker closes.
+        """
+        if self.picker is not None:
+            return
+        palette_shown = self.palette is not None and self.palette.isVisible()
+        if self.palette is not None:
+            self.palette.close()
+        clipboard = self.palette_service.clipboard_now()
+        desktop = self._desktop
+        previous = desktop.foreground_window() if desktop is not None and not from_tray else 0
+
+        def cancelled() -> None:
+            """Forget the picker and give the focus back, while Grifo still has it."""
+            self._drop_picker()
+            if desktop is not None and previous and not desktop.activate_window(previous):
+                log.warning("Could not give the focus back after the screen picker")
+
+        self.picker = ScreenPicker(
+            lambda image, corner: self._read_screen(image, corner, clipboard), cancelled
+        )
+        if from_tray or palette_shown:
+            QTimer.singleShot(VANISH_MS, self.picker.start)
+        else:
+            self.picker.start()
+
+    def _read_screen(self, image: ScreenImage, corner: QPoint, clipboard: str | None) -> None:
+        """Read the text of an image in the background and open the palette with it.
+
+        The screen stays frozen meanwhile, so Grifo keeps the focus for the palette; the
+        user's program gets it when the palette closes.
+
+        Args:
+            image: The image.
+            corner: Where the progress bar goes meanwhile.
+            clipboard: The user's clipboard text for `{clipboard}`.
+        """
+        picker = self.picker
+        self.reading_bar = BusyBar()
+        self.reading_bar.show_at(corner)
+
+        def show(text: str, error: ActionError | None = None) -> None:
+            """Open the palette over the frozen screen, then unfreeze it.
+
+            Args:
+                text: The text read.
+                error: Why there is none, if so.
+            """
+            if picker is None or self.picker is not picker:
+                return  # cancelled meanwhile
+            palette = self.open_palette(text, clipboard=clipboard, from_screen=True)
+            if error is not None:
+                palette.show_result(SCREEN_TEXT_NAME, error)
+            self._drop_picker()
+            picker.close()
+
+        def failed(exc: Exception) -> None:
+            """Say in the palette why there is no text.
+
+            Args:
+                exc: What went wrong.
+            """
+            if not isinstance(exc, ActionError):
+                log.error("Text from screen failed: %s", type(exc).__name__)
+                exc = ActionError(UNEXPECTED)
+            show("", exc)
+
+        run_in_background(self.screen_text.read, image, on_done=show, on_error=failed)
+
+    def _drop_picker(self) -> None:
+        """Forget the picker and remove its progress bar; a reading still going is ignored."""
+        self.picker = None
+        if self.reading_bar is not None:
+            self.reading_bar.stop()
+            self.reading_bar = None
 
     def _anchor(self) -> QPoint:
         """Find where the small windows of a shortcut run go.
@@ -428,17 +529,22 @@ class GrifoApp(QObject):
         self.open_palette(clipboard or "", clipboard=clipboard)
 
     def open_palette(
-        self, text: str, show: bool = True, clipboard: str | None = None
+        self,
+        text: str,
+        show: bool = True,
+        clipboard: str | None = None,
+        from_screen: bool = False,
     ) -> PaletteWindow:
         """Open a new palette for the text (closing any open one).
 
         Args:
-            text: The selected text.
+            text: The selected text, or the text read from the screen.
             show: Whether to show it now; an action shortcut that replaces the text keeps
                 it hidden, with only a progress bar, so the focus stays in the user's
                 program.
             clipboard: The user's clipboard text for `{clipboard}`, or `None` if it held
                 no text.
+            from_screen: Whether the text was read from the screen.
 
         Returns:
             The palette.
@@ -462,24 +568,11 @@ class GrifoApp(QObject):
             clipboard=clipboard,
             last_result=self.last_result.get,
             remember=self.last_result.remember,
+            from_screen=from_screen,
         )
         if show:
             self.palette.show_near_cursor()
         return self.palette
-
-    def _text_languages(self) -> list[tuple[str, str]] | None:
-        """List the languages Windows can read from the screen, for Settings.
-
-        Returns:
-            `(tag, name)` pairs, the user's first; `None` when they cannot be known.
-        """
-        if self._recognizer is None:
-            return None
-        try:
-            return self._recognizer.languages()
-        except OSError as exc:
-            log.warning("Could not list the text languages: %s", type(exc).__name__)
-            return None
 
     def open_settings(self) -> SettingsWindow:
         """Show the settings window, reusing it while it is open.
@@ -494,7 +587,7 @@ class GrifoApp(QObject):
                 self.settings,
                 self._open_url,
                 title_bar=self._effects.title_bar if self._effects is not None else None,
-                text_languages=self._text_languages(),
+                text_languages=self.screen_text.languages(),
             )
         self.settings_window.show()
         self.settings_window.raise_()
@@ -502,13 +595,15 @@ class GrifoApp(QObject):
         return self.settings_window
 
     def close_windows(self) -> None:
-        """Close and delete the palette, the ask box, the settings window and the tray icon.
+        """Close and delete every window and the tray icon.
 
         Qt widgets must be destroyed while the `QApplication` still exists: left to the
         interpreter's exit, they are destroyed after it and Grifo crashes on the way out.
         Safe to call more than once. Deletion happens at once when called outside the
         event loop, otherwise as soon as control returns to it.
         """
+        if self.picker is not None:
+            self.picker.cancel()
         if self.palette is not None:
             self.palette.close()
             self.palette.deleteLater()

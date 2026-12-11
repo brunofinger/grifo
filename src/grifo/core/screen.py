@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 NO_TEXT_FOUND = "No text found in that area"
+READ_FAILED = "Windows could not read the text in that area"
 NO_OCR_LANGUAGE = (
     "Windows has no language that can read text from images. Add one in Windows Settings → "
     "Time & language → Language & region."

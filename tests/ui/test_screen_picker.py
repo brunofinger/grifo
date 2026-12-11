@@ -1,47 +1,16 @@
 import logging
 
 import pytest
-from PySide6.QtCore import QEvent, QPointF, QRect, Qt
-from PySide6.QtGui import QColor, QImage, QMouseEvent, QPixmap
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication
 from shiboken6 import isValid
 
 from grifo.ui.capture import screen_picker
 from grifo.ui.capture.screen_picker import MIN_SIDE, ScreenPicker
+from tests.screens import FakeScreen, drag, mouse
 
-LEFT, RIGHT = Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton
-
-
-def picture(width, height, ratio=1.0):
-    """Every pixel tells where it is: red = x, green = y (both modulo 256)."""
-    image = QImage(width, height, QImage.Format.Format_RGB32)
-    for y in range(height):
-        for x in range(width):
-            image.setPixel(x, y, QColor(x % 256, y % 256, 7).rgb())
-    still = QPixmap.fromImage(image)
-    still.setDevicePixelRatio(ratio)
-    return still
-
-
-class FakeScreen:
-    """A screen at a position, with its own scaling; records when it is grabbed."""
-
-    def __init__(self, x=0, y=0, width=200, height=150, ratio=1.0, still=None):
-        self.area = QRect(x, y, width, height)
-        if still is None:
-            still = picture(round(width * ratio), round(height * ratio), ratio)
-        self.still = still
-        self.windows_when_grabbed = None
-
-    def geometry(self):
-        return self.area
-
-    def grabWindow(self, window):
-        assert window == 0
-        self.windows_when_grabbed = [
-            w for w in QApplication.topLevelWidgets() if w.objectName() == "frozenScreen"
-        ]
-        return self.still
+RIGHT = Qt.MouseButton.RightButton
 
 
 class Outcome:
@@ -76,27 +45,6 @@ def start(qtbot, outcome):
     for picker in pickers:
         picker.cancel()
     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-
-
-def mouse(window, kind, point, button=LEFT):
-    moving = kind == QEvent.Type.MouseMove
-    at = QPointF(*point)
-    held = Qt.MouseButton.NoButton if kind == QEvent.Type.MouseButtonRelease else button
-    event = QMouseEvent(
-        kind,
-        at,
-        QPointF(window.mapToGlobal(at)),
-        Qt.MouseButton.NoButton if moving else button,
-        held,
-        Qt.KeyboardModifier.NoModifier,
-    )
-    QApplication.sendEvent(window, event)
-
-
-def drag(window, begin, end):
-    mouse(window, QEvent.Type.MouseButtonPress, begin)
-    mouse(window, QEvent.Type.MouseMove, end)
-    mouse(window, QEvent.Type.MouseButtonRelease, end)
 
 
 def pixel(image, x, y):
@@ -202,24 +150,46 @@ def test_closing_a_window_cancels_the_whole_picker(start, outcome):
 
 
 @pytest.mark.parametrize("pick", [True, False])
-def test_the_windows_are_deleted_afterwards(start, pick):
+def test_the_windows_are_deleted_afterwards(start, outcome, pick):
     picker = start(FakeScreen(), FakeScreen(x=200))
     windows = list(picker.windows)
     drag(windows[1], (10, 10), (60, 60) if pick else (10, 10))
+    if pick:
+        assert all(w.isVisible() for w in windows)  # frozen while the text is read
+        picker.close()
+    assert (len(outcome.images), outcome.cancels) == ((1, 0) if pick else (0, 1))
     assert picker.windows == [] and not any(w.isVisible() for w in windows)
     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert not any(isValid(w) for w in windows)
 
 
-def test_the_callback_runs_while_the_picker_still_has_the_focus(qtbot):
+def test_only_one_box_is_taken(start, outcome):
+    picker = start(FakeScreen(), FakeScreen(x=200))
+    drag(picker.windows[0], (10, 10), (60, 60))
+    for window in picker.windows:
+        assert window.cursor().shape() == Qt.CursorShape.BusyCursor
+        drag(window, (20, 20), (90, 90))
+        drag(window, (20, 20), (20, 20))  # a click does not cancel the reading
+    picker._finish(picker.windows[0])
+    assert len(outcome.images) == 1 and outcome.cancels == 0
+
+
+def test_esc_still_cancels_after_a_box(start, outcome, qtbot):
+    picker = start()
+    drag(picker.windows[0], (10, 10), (60, 60))
+    qtbot.keyClick(picker.windows[0], Qt.Key.Key_Escape)
+    assert len(outcome.images) == 1 and outcome.cancels == 1 and picker.windows == []
+
+
+def test_the_focus_can_be_given_away_when_cancelling(qtbot):
     seen = []
     picker = ScreenPicker(
-        lambda image, corner: seen.append(picker.windows[0].isVisible()),
-        lambda: None,
+        lambda image, corner: None,
+        lambda: seen.append(picker.windows[0].isVisible()),
         [FakeScreen()],
     )
     picker.start()
-    drag(picker.windows[0], (10, 10), (60, 60))
+    picker.cancel()
     assert seen == [True]
 
 
@@ -270,3 +240,11 @@ def test_the_screen_is_dimmed_except_inside_the_box(start):
     inside, outside = shown.pixelColor(100, 100), shown.pixelColor(20, 100)
     assert abs(inside.red() - 150) <= 2 and abs(inside.green() - 150) <= 2
     assert outside == plain.pixelColor(20, 100)
+
+
+def test_a_picker_cancelled_before_it_starts_shows_nothing(qtbot, outcome):
+    screen = FakeScreen()
+    picker = ScreenPicker(outcome.picked, outcome.cancelled, [screen])
+    picker.cancel()
+    picker.start()
+    assert outcome.cancels == 1 and picker.windows == [] and screen.windows_when_grabbed is None

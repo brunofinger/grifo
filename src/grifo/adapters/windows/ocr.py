@@ -15,12 +15,11 @@ from winrt.windows.media.ocr import OcrEngine
 from winrt.windows.storage.streams import DataWriter
 
 from grifo.core.actions import ActionError
-from grifo.core.screen import NO_OCR_LANGUAGE, ScreenImage, fit
+from grifo.core.screen import NO_OCR_LANGUAGE, READ_FAILED, ScreenImage, fit
 
 log = logging.getLogger(__name__)
 
 SMALLEST_SIDE = 64  # Windows reads nothing in a very thin image
-FAILED = "Windows could not read the text in that area"
 
 
 async def _recognize(engine: OcrEngine, bitmap: SoftwareBitmap) -> list[str]:
@@ -81,4 +80,4 @@ class WindowsTextRecognizer:
             return "\n".join(asyncio.run(_recognize(engine, bitmap)))
         except OSError as exc:
             log.warning("Windows OCR failed: %s", type(exc).__name__)
-            raise ActionError(FAILED) from None
+            raise ActionError(READ_FAILED) from None

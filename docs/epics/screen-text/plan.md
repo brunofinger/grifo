@@ -52,8 +52,9 @@ are unchanged (see `CLAUDE.md`).
 - `ui/settings/window.py`: the three General settings. With one OCR language, the list says
   how to add another.
 - `app.py`: `on_hotkey(SCREEN_TEXT)`: closes the palette, keeps `foreground_window()` and
-  `clipboard_now()`, shows the picker. Picked → `activate_window(previous)`, the busy bar at
-  the box, `read` in the background → `open_palette(text, from_screen=True)`. Read aloud's
+  `clipboard_now()`, shows the picker. Picked → the busy bar at the box, `read` in the
+  background with the screen still frozen → `open_palette(text, from_screen=True)`, then
+  unfreeze. Cancelled → `activate_window(previous)`. Read aloud's
   shortcut stops without capturing when it is already speaking.
 
 ### Packaging
@@ -79,9 +80,8 @@ are unchanged (see `CLAUDE.md`).
 ## Risks
 - **Scaling and negative coordinates** (the second monitor is portrait, at y = −255) → crop
   from each screen's own image; tests with fake screens at 100% and 150%.
-- **The picker takes the focus** → same `activate_window` path as the `{ask}` box. If it
-  fails, the palette still opens: copying is safe, and Paste then shows "Click your text and
-  try again".
+- **The picker takes the focus** → the palette opens before the screen is unfrozen, so it gets
+  the focus from Grifo itself; when it closes, Windows returns it to the user's program.
 - **PyInstaller misses a `winrt` module** → T1 builds the `.exe` and reads an image with it
   before anything else is written.
 - **Protected windows** (some video players) come out black → "No text found in that area".
