@@ -2,8 +2,9 @@
 
 Quick actions on the selected text, on Windows. Select text in any program, press
 **Ctrl+Alt+Space** and choose what to do: fix, translate into your languages, rewrite,
-summarize, explain, change to uppercase/lowercase or search. The result can be copied or
-pasted straight over the selection.
+summarize, explain, read aloud, change to uppercase/lowercase or search. The result can be
+copied or pasted straight over the selection. Text that cannot be selected, as in an image or
+a video, can be read from the screen.
 
 > First version: complete (T1–T15), packaged, with a theme that follows the Windows
 > accent color and light/dark mode (see [`.design/system.md`](.design/system.md)). Planning in
@@ -14,6 +15,9 @@ pasted straight over the selection.
 >
 > Ask, faster: a model per action, Ask AI, placeholders and the last result. Planning in
 > [`docs/epics/ask-faster/`](docs/epics/ask-faster/).
+>
+> Text from the screen and read aloud. Planning in
+> [`docs/epics/screen-text/`](docs/epics/screen-text/).
 
 ## Ask AI
 Type any instruction in the palette's search, such as "turn this into a haiku", and press
@@ -21,6 +25,42 @@ Type any instruction in the palette's search, such as "turn this into a haiku", 
 row of the list, **Ask AI**. Plain **Enter** still runs the selected action, and runs Ask AI
 only when no action matches. The instruction is used once; to keep it, create a custom
 action.
+
+## Text from screen
+For text you cannot select: an image, a scanned PDF, a video, an error window. Set a shortcut
+in Settings → General → **Text from screen** (it has none at first), or use **Text from
+screen** in the tray menu.
+
+The screen freezes; drag a box around the text. **Esc**, a right click or a mere click cancels.
+The palette opens with the text and **Copy text** selected, so **Enter** copies it. Every other
+action works too; nothing was selected, so Replace is called **Paste** and pastes at the cursor
+of the program you were in.
+
+The text is read by the OCR built into Windows, on your computer. The picture is never saved,
+logged or sent; the text goes to the AI only if you run an AI action on it.
+
+**Languages.** Grifo reads the languages Windows can read, and a wrong one gets the accents
+wrong. To add one, such as Portuguese, go to Windows Settings → Time & language → Language &
+region → **Add a language**. Then choose it in Settings → General → **Text language**.
+**Automatic** uses the one Windows prefers for you. If the new language is not in the list, open
+PowerShell as administrator and install its OCR
+([Microsoft's instructions](https://learn.microsoft.com/en-us/windows/powertoys/text-extractor)):
+```powershell
+Get-WindowsCapability -Online -Name "Language.OCR*pt-BR*" | Add-WindowsCapability -Online
+```
+
+## Read aloud
+**Read aloud** speaks the selected text with a voice installed in Windows, on your computer.
+The palette closes and the voice goes on while you work. A text result has the same button.
+
+To stop, run it again on the same text, press its shortcut, or pick **Stop reading** in the tray
+menu. Like any action, it can have its own shortcut (see below), which never opens the palette
+and reads only selected text.
+
+**Voices.** Choose one in Settings → General → **Read aloud**; **Automatic** is the default voice
+of Windows. A voice reads its own language well and the others badly. To add one, go to Windows
+Settings → Time & language → Speech → Manage voices → **Add voices**, then open Grifo's Settings
+again.
 
 ## Custom actions
 Settings → Actions → **New action**: give it a name, an icon and the instruction for the AI
@@ -137,16 +177,17 @@ Settings first to revoke the session):
 ```
 src/grifo/
   core/       pure rules (actions, prompts, search, executor, interfaces)
-  adapters/   disk (config, vault), AI (ChatGPT, compatible) and Windows
+  adapters/   disk (config, vault), AI (ChatGPT, compatible) and Windows (with its OCR)
   services/   what the interface calls
-  ui/         palette (pop-up), settings (control panel) and tray
+  ui/         palette (pop-up), capture (screen picker), settings (control panel) and tray
   app.py      wires everything
 ```
 Rules: Google-style docstrings on every function, unit tests for all new code and a
 regression test for every fixed bug. Details in
 [`docs/epics/first-version/plan.md`](docs/epics/first-version/plan.md),
-[`docs/epics/actions-and-shortcuts/plan.md`](docs/epics/actions-and-shortcuts/plan.md) and
-[`docs/epics/ask-faster/plan.md`](docs/epics/ask-faster/plan.md).
+[`docs/epics/actions-and-shortcuts/plan.md`](docs/epics/actions-and-shortcuts/plan.md),
+[`docs/epics/ask-faster/plan.md`](docs/epics/ask-faster/plan.md) and
+[`docs/epics/screen-text/plan.md`](docs/epics/screen-text/plan.md).
 
 ## Known limitations
 - Programs running as administrator don't receive Grifo's simulated Ctrl+C/Ctrl+V (the
@@ -155,6 +196,8 @@ regression test for every fixed bug. Details in
   works on the line instead of the word just typed.
 - Browsers and Electron programs don't report their text cursor: the progress bar and
   the `{ask}` box show above the mouse pointer instead.
+- Text from screen reads one box on one screen. Handwriting and tables are not supported, and
+  protected windows (some video players) come out black, with no text.
 
 ## License
 GPL-3.0 — see [LICENSE](LICENSE).

@@ -2,11 +2,12 @@
 
 Windows app in Python 3.12 + PySide6: global shortcut → capture of the selected text →
 action palette (AI through the ChatGPT plan or an OpenAI-compatible API + local actions) →
-Copy/Replace. Packaged as an `.exe` with PyInstaller.
+Copy/Replace. It also reads text from the screen (Windows OCR) and reads text aloud.
+Packaged as an `.exe` with PyInstaller.
 
 ## Planning
-Current epic: `docs/epics/screen-text/{brief,plan,tasks}.md` (text from the screen with
-Windows OCR, read aloud). Done: `docs/epics/first-version/`,
+Latest epic: `docs/epics/screen-text/{brief,plan,tasks}.md` (text from the screen with
+Windows OCR, read aloud); every task is done. Before it: `docs/epics/first-version/`,
 `docs/epics/actions-and-shortcuts/` and `docs/epics/ask-faster/`.
 Follow the epic's `plan.md` (layers, module names, functions and messages) and mark the task
 `[x]` in its `tasks.md` when done.
@@ -15,12 +16,16 @@ where the work stopped, what is next and how the user wants to work. Keep it up 
 
 ## Architecture (checked by `tests/test_architecture.py`)
 - `core/` pure rules · `adapters/` disk, AI and Windows · `services/` what the UI calls ·
-  `ui/` Qt windows (`palette/` = pop-up and `{ask}` box, `settings/` = control panel) ·
-  `app.py` wires everything.
+  `ui/` Qt windows (`palette/` = pop-up and `{ask}` box, `capture/` = screen picker,
+  `settings/` = control panel) · `app.py` wires everything.
 - Dependencies point inward: `ui → services → core ← adapters`. The UI never imports
-  adapters, httpx or ctypes; the core does not import Qt, httpx, ctypes or other layers.
+  adapters, httpx, ctypes or winrt; the core does not import Qt, httpx, ctypes, winrt or other
+  layers.
 - Windows only in `adapters/windows/` (imported only on Windows), behind the `Desktop`
-  Protocol.
+  Protocol; its OCR (`ocr.py`, `winrt` packages) is behind `TextRecognizer`.
+- Speech is Qt's text to speech, in `services/speech.py`.
+- Selected text, the picture of the screen, the text read from it and the spoken text never
+  reach the log or the disk.
 - AI behind the `Provider` Protocol. "Sign in with ChatGPT" follows the official docs at
   https://developers.openai.com/siwc (preview — check there before changing anything).
 - Tokens and keys only in the `SecretStore`; never in logs, errors, URLs or the JSON.
@@ -35,7 +40,8 @@ where the work stopped, what is next and how the user wants to work. Keep it up 
   fix, watch it pass, and commit the test together with the fix. Name:
   `test_bug_<short_description>`.
 - Tests never reach the network (use `httpx.MockTransport`), never use a real key and never
-  touch the real keyboard or clipboard.
+  touch the real keyboard, clipboard, screen or sound (fakes: `tests/fakes.py`, `screens.py`,
+  `voices.py`).
 - Interface, error messages, docstrings, comments, docs and commit messages in English.
 
 ## Verification before finishing any task

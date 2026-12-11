@@ -11,11 +11,14 @@ Delivery (see `plan.md`): **PR 1 Text from the screen** T1–T5 · **PR 2 Read a
 T6–T8.
 
 ## Status (handoff, 2026-12-10)
-The user approved the plan. On the branch `screen-text-epic`: T1 to T5 are done and tested by
-the user on their Windows ("everything works"). They are on the branch `screen-text-epic`, not
-pushed: PR 1 waits for the user to ask. T6 and T7 are done on the
-branch `read-aloud` (PR 2, not pushed), and the user tested Read aloud on their Windows ("it
-works"). Next: T8.
+**Every task is done.** The user tested both features in the installed app on their Windows
+and they work. One step was not tested: reading Portuguese from the screen (step 5), because
+their Windows has only English.
+
+Two pull requests are open; merge them only when the user asks, in this order:
+- PR 1, Text from the screen (T1–T5): [brunofinger/grifo#6](https://github.com/brunofinger/grifo/pull/6),
+  from `screen-text-epic`.
+- PR 2, Read aloud and docs (T6–T8): from `read-aloud`, on top of PR 1.
 
 How the user works, and what was learned about the tests, is in the Status section of
 [`../ask-faster/tasks.md`](../ask-faster/tasks.md): one task at a time, stage it for review,
@@ -140,10 +143,29 @@ Depends on: T6
 - Checked on the user's PC with the real engine at volume 0: speak, stop from the tray, quit
   while speaking. The user then tested the installed app with sound on 2026-12-10: it works.
 
-## T8 — Docs and end-to-end check on Windows (`README.md, CLAUDE.md`)  ·  [ ]
+## T8 — Docs and end-to-end check on Windows (`README.md, CLAUDE.md`)  ·  [x]
 Depends on: T5, T7
 - Acceptance:
   - README has sections for Text from the screen and Read aloud, with how to add a Windows
     language and voice
   - every check passes, on Linux and Windows
   - every step of "How to test at the end" in `brief.md` is recorded with its outcome
+- Done. Linux: 1230 tests pass, coverage 99.9%, ruff clean. Windows: 70 tests pass. The installed
+  app is the T7 build; T8 changes only documents.
+
+Outcome of "How to test at the end" in `brief.md` (installed app, user's PC, 2026-12-10). "User"
+means the user did the steps and said they work:
+
+| Step | Outcome |
+|---|---|
+| 1. Set the shortcut | Passed: user; the log shows `ctrl+shift+o` registered |
+| 2. Read English text, Enter, paste | Passed: user; the log shows the readings |
+| 3. The same on the portrait monitor | Passed: user; also a script on both screens |
+| 4. Translate, Copy | Passed: user; the log shows one AI action |
+| 5. Portuguese text with Portuguese chosen | **Not tested**: Windows has only `en-US` |
+| 6. Esc, then type in the previous program | Passed: user; also automated |
+| 7. Read aloud, then again to stop | Passed: user |
+| 8. Summarize, Read aloud on the result | Passed: user |
+
+Also not tested: a voice added while Grifo runs, and the PowerShell command in the README (it
+needs an administrator; it follows Microsoft's page).
