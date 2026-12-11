@@ -659,3 +659,8 @@ def test_the_tray_switch_saves_the_bar_at_once(make, path):
     svc = make()
     svc.set_bar_enabled(False)
     assert config.load(path).bar_enabled is False
+
+
+def test_save_keeps_the_units(make, path):
+    make().save(Settings(units="imperial"), None)
+    assert config.load(path).units == "imperial"

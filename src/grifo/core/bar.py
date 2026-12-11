@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from grifo.core.actions import ASK_KEY, COPY_KEY, TRANSLATE_PREFIX, Action
+from grifo.core.recognize import COPY_VALUE, Recognized
 
 MAX_BAR = 5
 WEB_SEARCH_KEY = "web_search"
@@ -19,14 +20,19 @@ class BarItem:
     """One icon of the bar.
 
     Attributes:
-        key: The action key (`ASK_KEY` and `COPY_KEY` are handled by the bar itself).
+        key: The action key (`ASK_KEY`, `COPY_KEY` and the recognized actions are handled
+            by the bar itself).
         name: Shown as the icon's tooltip.
-        action: The palette action behind it; `None` for Ask AI and Copy.
+        action: The palette action behind it; `None` for Ask AI, Copy and recognized text.
+        kind: For recognized text, what it is (`recognize.LINK`…); `""` otherwise.
+        text: Shown next to the icon (a result such as `= 13.8`); `""` for none.
     """
 
     key: str
     name: str
     action: Action | None = None
+    kind: str = ""
+    text: str = ""
 
 
 def default_bar(languages: list[str]) -> list[str]:
@@ -125,3 +131,23 @@ def never_shows_in(program: str, never: list[str]) -> bool:
     name = clean_program(program)
     stem = name.removesuffix(".exe")
     return bool(name) and any(entry in (name, stem) for entry in never)
+
+
+def with_recognized(items: list[BarItem], found: Recognized | None) -> list[BarItem]:
+    """Put the icon for recognized text first, keeping the bar at `MAX_BAR` icons.
+
+    Args:
+        items: The bar's icons.
+        found: What the selection was recognized as, or `None`.
+
+    Returns:
+        The icons: the recognized one first (the last chosen one makes room), or `items`
+        unchanged.
+    """
+    if found is None:
+        return items
+    if found.key == COPY_VALUE:
+        first = BarItem(found.key, f"Copy {found.value}", kind=found.kind, text=found.label)
+    else:
+        first = BarItem(found.key, found.label, kind=found.kind)
+    return [first, *items[: MAX_BAR - 1]]

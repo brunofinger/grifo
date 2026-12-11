@@ -4,7 +4,8 @@ Brief: [`brief.md`](brief.md) · Plan: [`plan.md`](plan.md)
 
 ## Status (2026-12-11)
 **T1 is done** (committed on branch `selection-bar`; the user tried it on Windows). **T2 is
-done** (the user tried every part on Windows). Next: T3.
+done** (the user tried every part on Windows). **T3 is
+done** (the user tried it on Windows, with the two fixes). Next: T4.
 The tasks were re-cut on 2026-12-11 so that **each one ends in a build installed on Windows
 that the user can try**; the old T1 (gestures and hooks alone) had nothing to try and became
 part of the new T1. Still to check: whether the bar shows for text selected in Brave.
@@ -73,7 +74,7 @@ add a program to Never show in.
 - Notes:
   - Built and installed on Windows on 2026-12-11 (09:39); the user tried it all and it works.
 
-## T3 — Recognized text (`core/recognize.py, core/ports.py, adapters/windows/uia.py, services/selection_bar.py, ui/bar/selection_bar.py, app.py, pyproject.toml, packaging/`)  ·  [ ]
+## T3 — Recognized text (`core/recognize.py, core/ports.py, adapters/windows/uia.py, services/selection_bar.py, ui/bar/selection_bar.py, app.py, pyproject.toml, packaging/`)  ·  [x]
 Depends on: T1
 Try it: select a link, a sum, a JSON text, a color, a path.
 - Acceptance:
@@ -90,6 +91,37 @@ Try it: select a link, a sum, a JSON text, a color, a path.
   - Settings → General: **Units** (metric / imperial)
   - no bar when a password field has the focus (UI Automation `IsPassword`)
   - the text read before a click never reaches the log (checked with `caplog`)
+- Notes:
+  - The selection is read right after the gesture, on the main thread, by
+    `UiaSelectionReader` (its own COM thread, multithreaded mode, 150 ms timeout): reading
+    in the background would have needed a guard against stale results for no visible gain.
+    The text stays in memory only while the bar shows (forgotten on hide, a click elsewhere,
+    a key or after the click). The wiring lives in `app.py`; no `services/selection_bar.py`
+    was needed.
+  - Each read logs the program, `read` / `not read` / `password field` and the time, never
+    the text: the table of programs comes from the log after the user's test.
+  - Not done: the recognized action as the palette's first row (open point for the user).
+  - `comtypes` 1.5.0 (MIT) is bundled whole (its code generator builds the
+    `UIAutomationCore.dll` wrapper at run time). `dist\Grifo`: 84.5 MB before, 84.8 MB after.
+  - Built and installed on Windows on 2026-12-11 (10:03). The user found two bugs, fixed
+    in the 10:23 build:
+    - a triple click hid the bar shown at the second click: Windows reported no I-beam at
+      the third press, so later presses of a multi-click on text now count as on text;
+    - the bar showed over a password field in Edge: Chromium builds its UI Automation tree
+      only once a client asks, so the first answer named an element without text. An
+      answer that says nothing is now asked again after 50 ms (still within 150 ms).
+  - First log (10:03 build): Notepad read in 2–9 ms every time; Edge reported password
+    fields in 2–3 ms; Chrome's and Edge's first reads failed (above).
+  - Table of programs (10:23 build, the user's test):
+
+    | Program | Result | Time |
+    |---|---|---|
+    | Notepad | text read | 2–6 ms (97 ms on the first read after start) |
+    | Edge, password field | `password field`, no bar | 57 ms on the first read (with the retry), then 2 ms |
+    | Chrome (10:03 build) | first read timed out while comtypes built its wrapper | 166 ms |
+
+  - The user tried it on 2026-12-11: the recognized icons, the triple click and the password
+    field all work.
 
 ## T4 — Link actions (`core/actions.py, adapters/storage/config.py, ui/settings/actions_tab.py`)  ·  [ ]
 Depends on: —

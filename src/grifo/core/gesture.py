@@ -7,7 +7,7 @@ was typed never leaves `key_kind`.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 DOWN = "down"
 UP = "up"
@@ -169,12 +169,17 @@ class GestureTracker:
     def _down(self, event: MouseEvent) -> None:
         """Start a press, counting it as the next click of a double or triple click.
 
+        A press that goes on with a multi-click on the text counts as on the text too:
+        Windows may report another cursor by then (the bar has just shown).
+
         Args:
             event: The `DOWN` event.
         """
         last = self._last_press
         if last is not None and self._close(last, event):
             self._clicks += 1
+            if last.ibeam and not event.ibeam:
+                event = replace(event, ibeam=True)
         else:
             self._clicks = 1
         self._press = self._last_press = event

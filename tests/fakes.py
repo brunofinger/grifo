@@ -148,3 +148,18 @@ class FakeInputWatcher:
         from grifo.core.gesture import OTHER_KEY
 
         self.on_key(OTHER_KEY)
+
+
+class FakeSelectionReader:
+    """Behaves like `UiaSelectionReader`: answers with what the test set, counting reads."""
+
+    def __init__(self, text=None, password=False):
+        self.text = text  # what the program reports as selected, or None
+        self.password = password  # whether a password field has the focus
+        self.reads = 0
+
+    def read(self):
+        from grifo.core.ports import SelectionInfo
+
+        self.reads += 1
+        return SelectionInfo(self.text, self.password)

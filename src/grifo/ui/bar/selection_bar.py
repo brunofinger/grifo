@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QToolButton, QVBoxLayout, QWi
 from grifo.core.actions import ASK_KEY, COPY_KEY
 from grifo.core.bar import BarItem
 from grifo.ui import theme
-from grifo.ui.icon import ASK, COPY, MORE, icon_name, icon_pixmap
+from grifo.ui.icon import ASK, COPY, MORE, RECOGNIZED_ICONS, icon_name, icon_pixmap
 from grifo.ui.palette.busy_bar import place_above
 
 ICON_SIZE = 18
@@ -31,6 +31,8 @@ def _icon_for(item: BarItem) -> str:
     Returns:
         The icon file name without `.svg`.
     """
+    if item.kind:
+        return RECOGNIZED_ICONS[item.kind]
     if item.key == ASK_KEY:
         return ASK
     if item.key == COPY_KEY or item.action is None:
@@ -103,16 +105,17 @@ class SelectionBar(QWidget):
         for button in self.buttons:
             self._row.removeWidget(button)
             button.deleteLater()
-        self.buttons = [self._button(_icon_for(i), i.name, i.key) for i in items]
+        self.buttons = [self._button(_icon_for(i), i.name, i.key, i.text) for i in items]
         self.buttons.append(self._button(MORE, MORE_NAME, None))
 
-    def _button(self, icon: str, name: str, key: str | None) -> QToolButton:
+    def _button(self, icon: str, name: str, key: str | None, text: str = "") -> QToolButton:
         """Make one icon button and add it to the row.
 
         Args:
             icon: Icon file name without `.svg`.
             name: Tooltip and accessible name.
             key: The item's key; `None` for **…**.
+            text: Shown next to the icon (a result); `""` for an icon only.
 
         Returns:
             The button.
@@ -126,6 +129,9 @@ class SelectionBar(QWidget):
         button.setIcon(
             QIcon(icon_pixmap(icon, theme.current().muted, ICON_SIZE, self.devicePixelRatioF()))
         )
+        if text:
+            button.setText(text)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         button.clicked.connect(lambda: self._clicked(key))
         self._row.addWidget(button)
         return button

@@ -11,7 +11,9 @@ from grifo.core.bar import (
     default_bar,
     never_shows_in,
     toggle_bar,
+    with_recognized,
 )
+from grifo.core.recognize import recognize
 
 FIX = Action("ai_fix", "Fix text", "", Kind.AI)
 SEARCH = Action("web_search", "Search Google", "", Kind.OPEN_URL)
@@ -71,3 +73,25 @@ def test_program_names():
     assert never_shows_in("Code.exe", ["code"])
     assert not never_shows_in("Code.exe", ["notepad.exe"])
     assert not never_shows_in("", [""])
+
+
+def test_recognized_text_comes_first_and_the_last_icon_makes_room():
+    items = [BarItem(f"k{i}", f"n{i}") for i in range(MAX_BAR)]
+    bar = with_recognized(items, recognize("https://example.com"))
+    assert len(bar) == MAX_BAR and [b.key for b in bar[1:]] == ["k0", "k1", "k2", "k3"]
+    assert bar[0] == BarItem("open_link", "Open link", kind="link")
+
+
+def test_a_recognized_value_is_named_copy_and_shows_its_label():
+    first = with_recognized([], recognize("12*2"))[0]
+    assert (first.key, first.name, first.kind, first.text) == (
+        "copy_value",
+        "Copy 24",
+        "math",
+        "= 24",
+    )
+
+
+def test_nothing_recognized_keeps_the_bar():
+    items = [BarItem("a", "A")]
+    assert with_recognized(items, None) is items

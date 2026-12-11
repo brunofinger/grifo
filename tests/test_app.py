@@ -78,7 +78,14 @@ def make(qtbot, store, client, tmp_path):
     made = []
 
     def _make(
-        desktop=None, ok=True, autostart=None, taken=(), recognizer=None, engine=None, watcher=None
+        desktop=None,
+        ok=True,
+        autostart=None,
+        taken=(),
+        recognizer=None,
+        engine=None,
+        watcher=None,
+        reader=None,
     ):
         holder = {}
         copied = []
@@ -100,6 +107,7 @@ def make(qtbot, store, client, tmp_path):
             open_url=lambda url: None,
             copy=copied.append,
             input_watcher=watcher,
+            reader=reader,
         )
         grifo.listener = holder["listener"]
         grifo.copied = copied
@@ -656,6 +664,9 @@ def test_windows_parts_uses_win32(monkeypatch):
     ocr = types.ModuleType("grifo.adapters.windows.ocr")
     ocr.WindowsTextRecognizer = lambda: "recognizer"
     monkeypatch.setitem(sys.modules, "grifo.adapters.windows.ocr", ocr)
+    uia = types.ModuleType("grifo.adapters.windows.uia")
+    uia.UiaSelectionReader = lambda: "reader"
+    monkeypatch.setitem(sys.modules, "grifo.adapters.windows.uia", uia)
     watch = types.ModuleType("grifo.adapters.windows.input_watch")
     watch.WindowsInputWatcher = lambda: "watcher"
     monkeypatch.setitem(sys.modules, "grifo.adapters.windows.input_watch", watch)
@@ -667,6 +678,7 @@ def test_windows_parts_uses_win32(monkeypatch):
     parts = app.windows_parts()
     assert parts.desktop == "desktop" and parts.listener_factory == "listener-class"
     assert parts.recognizer == "recognizer" and parts.input_watcher == "watcher"
+    assert parts.reader == "reader"
     parts.autostart(True)
     assert calls == [(True, f'"{sys.executable}" -m grifo')]
     assert parts.effects.popup(1, False) is False  # not Windows 11 here: build 0
@@ -1421,12 +1433,14 @@ def test_the_text_read_aloud_reaches_neither_the_log_nor_the_disk(
 # --- selection bar ------------------------------------------------------------------
 
 
-def _bar_app(make, desktop=None, **kw):
+def _bar_app(make, desktop=None, reader=None, **kw):
     from tests.fakes import FakeInputWatcher
 
     watcher = FakeInputWatcher(**kw)
     grifo = make(
-        desktop=desktop or FakeDesktop(clipboard="old", copied="selected"), watcher=watcher
+        desktop=desktop or FakeDesktop(clipboard="old", copied="selected"),
+        watcher=watcher,
+        reader=reader,
     )
     grifo.start()
     return grifo, watcher
@@ -1713,4 +1727,180 @@ def test_without_a_desktop_the_bar_still_shows(make):
     grifo = make(watcher=watcher)
     grifo.start()
     watcher.select()
+    assert grifo.bar.isVisible()
+
+
+# --- selection bar: text read through UI Automation ---------------------------------
+
+
+def _read_app(make, text, desktop=None, **kw):
+    from tests.fakes import FakeSelectionReader
+
+    reader = FakeSelectionReader(text, **kw)
+    desktop = desktop or FakeDesktop(clipboard="old", copied="copied")
+    grifo, watcher = _bar_app(make, desktop=desktop, reader=reader)
+    opened = []
+    grifo._open_url = opened.append
+    grifo.opened = opened
+    return grifo, watcher, reader, desktop
+
+
+def test_recognized_text_puts_its_icon_first(make):
+    grifo, watcher, reader, _ = _read_app(make, "12*1.15")
+    watcher.select()
+    assert reader.reads == 1
+    assert _bar_keys(grifo)[0] == "Copy 13.8" and grifo.bar.buttons[0].text() == "= 13.8"
+    assert len(grifo.bar.buttons) == 6  # still five icons and **…**
+
+
+def test_text_that_is_nothing_special_keeps_the_usual_icons(make):
+    grifo, watcher, _, _ = _read_app(make, "just some words")
+    watcher.select()
+    assert _bar_keys(grifo)[0] == "Fix text"
+
+
+def test_clicking_the_recognized_value_copies_it_without_ctrl_c(make):
+    grifo, watcher, _, desktop = _read_app(make, "5 mi")
+    watcher.select()
+    grifo.bar.buttons[0].click()
+    assert grifo.copied == ["8.05 km"]
+    assert not any(call[0] == "send_copy" for call in desktop.calls)
+
+
+@pytest.mark.parametrize(
+    ("text", "opened"),
+    [("https://example.com", "https://example.com"), ("a@b.co", "mailto:a@b.co")],
+)
+def test_clicking_a_link_or_an_email_opens_it(make, text, opened):
+    grifo, watcher, _, _ = _read_app(make, text)
+    watcher.select()
+    grifo.bar.buttons[0].click()
+    assert grifo.opened == [opened]
+
+
+def test_clicking_open_folder_opens_the_folder_of_the_path(make):
+    grifo, watcher, _, _ = _read_app(make, "C:\\Users\\x\\notes.txt")
+    watcher.select()
+    grifo.bar.buttons[0].click()
+    assert len(grifo.opened) == 1 and grifo.opened[0].startswith("file:")
+
+
+def test_clicking_format_json_shows_it_formatted(make):
+    grifo, watcher, _, _ = _read_app(make, '{"a":1}')
+    watcher.select()
+    grifo.bar.buttons[0].click()
+    assert grifo.palette.isVisible() and grifo.palette._text == '{"a":1}'
+    assert grifo.palette.result_view.text.toPlainText() == '{\n  "a": 1\n}'
+
+
+def test_an_action_uses_the_text_read_and_sends_no_ctrl_c(make, qtbot):
+    grifo, watcher, _, desktop = _read_app(make, "read text")
+    provider = _recording(grifo)
+    watcher.select()
+    grifo.bar.buttons[0].click()  # Fix text
+    qtbot.waitUntil(lambda: grifo.palette is not None and grifo.palette.result_view is not None)
+    assert "read text" in str(provider.prompts[0])
+    assert not any(call[0] == "send_copy" for call in desktop.calls)
+
+
+def test_copy_and_more_use_the_text_read(make):
+    grifo, watcher, _, desktop = _read_app(make, "read text")
+    watcher.select()
+    grifo.bar.buttons[4].click()  # Copy
+    watcher.select()
+    grifo.bar.buttons[-1].click()  # **…**
+    assert grifo.copied == ["read text"] and grifo.palette._text == "read text"
+    assert not any(call[0] == "send_copy" for call in desktop.calls)
+
+
+def test_when_nothing_could_be_read_a_click_copies_the_selection(make):
+    grifo, watcher, _, desktop = _read_app(make, None)
+    watcher.select()
+    grifo.bar.buttons[4].click()  # Copy
+    assert grifo.copied == ["copied"]
+    assert any(call[0] == "send_copy" for call in desktop.calls)
+
+
+def test_no_bar_on_a_password_field(make):
+    grifo, watcher, _, _ = _read_app(make, None, password=True)
+    watcher.select()
+    assert grifo.bar is None
+
+
+def test_a_password_field_hides_a_bar_already_shown(make):
+    grifo, watcher, reader, _ = _read_app(make, "x")
+    watcher.select()
+    reader.password = True
+    watcher.select()
+    assert not grifo.bar.isVisible()
+
+
+def test_the_text_read_is_forgotten_when_the_bar_hides(make, qtbot):
+    grifo, watcher, _, _ = _read_app(make, "secret words")
+    watcher.select()
+    grifo.dismiss_bar()
+    assert grifo._read.text is None and grifo._recognized is None
+    watcher.select()
+    grifo.bar.hide_timer.setInterval(10)
+    grifo.bar.hide_timer.start()
+    qtbot.waitUntil(lambda: not grifo.bar.isVisible())
+    assert grifo._read.text is None
+
+
+def test_the_text_read_is_forgotten_after_a_click(make):
+    grifo, watcher, _, _ = _read_app(make, "12*2")
+    watcher.select()
+    grifo.bar.buttons[0].click()
+    assert grifo._read.text is None and grifo._recognized is None
+
+
+def test_a_recognized_key_without_a_recognized_text_does_nothing(make):
+    grifo, watcher, _, _ = _read_app(make, "12*2")
+    watcher.select()
+    grifo.dismiss_bar()
+    grifo.on_bar_picked("copy_value")  # a click that arrives after the bar hid
+    assert grifo.copied == [] and grifo.palette is None
+
+
+def test_the_units_setting_chooses_the_conversion(make, tmp_path):
+    config.save(Settings(units="imperial"), tmp_path / "settings.json")
+    grifo, watcher, _, _ = _read_app(make, "8 km")
+    watcher.select()
+    assert grifo.bar.buttons[0].text().endswith("mi")
+
+
+def test_the_log_says_how_the_selection_was_read_but_never_the_text(make, caplog):
+    caplog.set_level(logging.INFO)
+    grifo, watcher, reader, _ = _read_app(make, "secret words")
+    watcher.select()
+    reader.text = None
+    watcher.select()
+    reader.password = True
+    watcher.select()
+    assert "Selection in notepad.exe: read" in caplog.text
+    assert "notepad.exe: not read" in caplog.text
+    assert "notepad.exe: password field" in caplog.text
+    assert "secret" not in caplog.text
+
+
+def test_without_a_desktop_the_log_names_no_program(make, caplog):
+    from tests.fakes import FakeInputWatcher, FakeSelectionReader
+
+    caplog.set_level(logging.INFO)
+    watcher = FakeInputWatcher()
+    grifo = make(watcher=watcher, reader=FakeSelectionReader("hi"))
+    grifo.start()
+    watcher.select()
+    assert "Selection in ?: read" in caplog.text
+
+
+def test_bug_a_triple_click_keeps_the_bar(make):
+    from grifo.core.gesture import DOWN, UP, MouseEvent
+
+    grifo, watcher = _bar_app(make)
+    # A triple click selects the line. Windows reported no I-beam at the third press, once
+    # the bar had shown after the second.
+    for clicked_at, ibeam in ((0, True), (150, True), (300, False)):
+        watcher.on_mouse(MouseEvent(DOWN, 100, 100, clicked_at, ibeam=ibeam))
+        watcher.on_mouse(MouseEvent(UP, 100, 100, clicked_at + 50))
     assert grifo.bar.isVisible()

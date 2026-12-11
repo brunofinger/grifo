@@ -33,8 +33,21 @@ COPY = "copy"
 VOLUME = "volume"
 MORE = "dots"
 ASK = "message"
+# Icons of recognized text, by kind (see core/recognize.py).
+RECOGNIZED_ICONS = {
+    "link": "link",
+    "email": "mail",
+    "math": "calculator",
+    "duration": "calculator",
+    "unit": "ruler",
+    "json": "braces",
+    "color": "palette",
+    "path": "folder",
+}
 # Drawn by the interface, not offered for actions.
-UI_ICONS = frozenset({STAR, STAR_FILLED, GRIP, HISTORY, COPY, VOLUME, MORE, ASK})
+UI_ICONS = frozenset(
+    {STAR, STAR_FILLED, GRIP, HISTORY, COPY, VOLUME, MORE, ASK, *RECOGNIZED_ICONS.values()}
+)
 ACTION_ICONS = {
     "ai_fix": "sparkles",
     "ai_translate_all": "world",

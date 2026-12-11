@@ -937,3 +937,12 @@ def test_the_general_tab_scrolls_to_a_shortcut_problem(make, qtbot):
     qtbot.waitUntil(lambda: area.verticalScrollBar().value() > 0)
     top = w.screen_hotkey.mapTo(area.widget(), w.screen_hotkey.rect().topLeft()).y()
     assert area.verticalScrollBar().value() <= top
+
+
+def test_the_units_choice_is_saved_and_counts_as_a_change(make, path):
+    w = make(settings=Settings(units="imperial"))
+    assert w.units.currentData() == "imperial" and not w.has_unsaved_changes()
+    w.units.setCurrentIndex(w.units.findData("metric"))
+    assert w.has_unsaved_changes()
+    w._save()
+    assert config.load(path).units == "metric"

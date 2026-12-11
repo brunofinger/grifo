@@ -2,6 +2,8 @@
 # ruff: noqa
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_submodules
+
 ROOT = Path(SPECPATH).parent
 
 # Qt modules Grifo never imports; leaving them out keeps dist/Grifo small.
@@ -34,13 +36,20 @@ WINRT = [
     "winrt.windows.storage.streams",
 ]
 
+# UI Automation (selection bar). comtypes generates its wrapper for UIAutomationCore.dll at
+# run time, which needs its code generator: every comtypes module is bundled.
+COMTYPES = [
+    "grifo.adapters.windows.uia",
+    *collect_submodules("comtypes", filter=lambda name: ".test" not in name),
+]
+
 a = Analysis(
     [str(ROOT / "packaging" / "grifo_entry.py")],
     pathex=[str(ROOT / "src")],
     excludes=EXCLUDES,
     # Action icons (SVG, Tabler, MIT), read at run time by grifo.ui.icon.
     datas=[(str(ROOT / "src" / "grifo" / "ui" / "assets"), "grifo/ui/assets")],
-    hiddenimports=["PySide6.QtSvg", "grifo.adapters.windows.ocr", *WINRT],
+    hiddenimports=["PySide6.QtSvg", "grifo.adapters.windows.ocr", *WINRT, *COMTYPES],
     noarchive=False,
 )
 # Qt files Grifo does not need: the virtual keyboard (pulls in Quick/QML), the PDF image

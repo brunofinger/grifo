@@ -396,6 +396,7 @@ class SettingsService:
                 bar_enabled=new.bar_enabled,
                 bar_actions=_known_bar(new.bar_actions, known),
                 bar_never=list(dict.fromkeys(n for n in map(clean_program, new.bar_never) if n)),
+                units=new.units,
             )
         except OSError:
             self._register(bindings(current))

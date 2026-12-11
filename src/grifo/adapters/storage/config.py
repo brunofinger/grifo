@@ -19,6 +19,7 @@ from typing import Any
 
 from grifo.core.actions import CUSTOM_PREFIX, DEFAULT_CUSTOM_ICON, ICON_NAMES, CustomAction
 from grifo.core.bar import MAX_BAR, clean_program
+from grifo.core.recognize import METRIC, UNIT_SYSTEMS
 from grifo.core.request import DEFAULT_SPEED, SPEEDS
 from grifo.core.shortcuts import THEN_OPTIONS, THEN_SHOW, ActionHotkey
 
@@ -76,6 +77,8 @@ class Settings:
             them (the bar then shows `default_bar`).
         bar_never: Programs where the bar never shows (lowercase file names, e.g.
             `code.exe`).
+        units: The unit system recognized quantities are converted to: `metric` or
+            `imperial`.
     """
 
     ai_provider: str = "chatgpt"
@@ -101,6 +104,7 @@ class Settings:
     bar_enabled: bool = True
     bar_actions: list[str] | None = None
     bar_never: list[str] = field(default_factory=list)
+    units: str = METRIC
 
 
 def config_path(environ: Mapping[str, str] = os.environ, platform: str = sys.platform) -> Path:
@@ -329,6 +333,7 @@ _CLEANERS: dict[str, Callable[[Any], Any]] = {
     "voice": partial(_text, limit=MAX_VOICE),
     "bar_actions": _clean_bar_actions,
     "bar_never": _clean_bar_never,
+    "units": lambda value: value if value in UNIT_SYSTEMS else None,
 }
 
 

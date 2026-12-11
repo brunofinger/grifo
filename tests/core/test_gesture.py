@@ -155,3 +155,20 @@ def test_another_key_after_selecting_cancels_it():
 
 def test_one_selection_gives_one_gesture():
     assert keys(SELECT_KEY, MODS_UP, MODS_UP)[2] is None
+
+
+def test_later_clicks_of_a_multi_click_on_text_count_as_on_text():
+    events = run(
+        press(t=0),
+        release(t=50),
+        press(t=150, ibeam=False),
+        release(t=200),
+        press(t=300, ibeam=False),
+        release(t=350),
+    )
+    assert events[3] == Gesture(100, 100, DOUBLE) and events[5] == Gesture(100, 100, TRIPLE)
+
+
+def test_a_multi_click_that_starts_off_text_stays_off_text():
+    events = run(press(ibeam=False), release(), press(t=100), release(t=150))
+    assert events[3] == Gesture(100, 100, DOUBLE)  # only the second press was on text

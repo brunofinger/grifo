@@ -493,3 +493,14 @@ def test_bar_lists_are_cleaned(path):
     s = config.load(path)
     assert s.bar_actions == ["a", "b", "c", "d", "e"]
     assert s.bar_never[0] == "code.exe" and len(s.bar_never) == config.MAX_NEVER
+
+
+def test_units_roundtrip_and_default(path):
+    assert Settings().units == "metric"
+    config.save(Settings(units="imperial"), path)
+    assert config.load(path).units == "imperial"
+
+
+def test_unknown_units_fall_back_to_metric(path):
+    write(path, {"units": "furlongs"})
+    assert config.load(path).units == "metric"

@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 from grifo.core.actions import ASK_KEY, COPY_KEY, Action, ActionError
 from grifo.core.bar import ASK_NAME, COPY_NAME, MAX_BAR, bar_items, clean_program, current_bar
 from grifo.core.catalog import all_actions
+from grifo.core.recognize import IMPERIAL, METRIC
 from grifo.core.screen import NO_OCR_LANGUAGE
 from grifo.core.shortcuts import ACTION_PREFIX, PALETTE, SCREEN_TEXT
 from grifo.services.palette_service import USAGE_URL
@@ -64,6 +65,8 @@ BAR_HELP = (
 )
 BAR_NEVER_HINT = "One program per line, e.g. code.exe"
 BAR_EMPTY = "No icons: only … shows."
+UNITS = ((METRIC, "Metric (km, kg, °C)"), (IMPERIAL, "Imperial (mi, lb, °F)"))
+UNITS_HELP = "Selected quantities like “5 mi” or “30 °C” are converted to these units."
 VOICE_HELP = (
     "To hear another language, add its voice in Windows Settings → Time & language → Speech."
 )
@@ -466,12 +469,20 @@ class SettingsWindow(QWidget):
         self.bar_never = QPlainTextEdit("\n".join(current.bar_never), objectName="barNever")
         self.bar_never.setPlaceholderText(BAR_NEVER_HINT)
         self.bar_never.setMaximumHeight(64)
+        self.units = QComboBox()
+        for value, label in UNITS:
+            self.units.addItem(label, value)
+        self.units.setCurrentIndex(max(self.units.findData(current.units), 0))
+        units_help = QLabel(UNITS_HELP, objectName="apiHelp")
+        units_help.setWordWrap(True)
         form = QFormLayout(box)
         form.addRow("", self.bar_enabled)
         form.addRow("Icons", self.bar_summary)
         form.addRow("", extras)
         form.addRow("", bar_help)
         form.addRow("Never show in", self.bar_never)
+        form.addRow("Units", self.units)
+        form.addRow("", units_help)
         return box
 
     def _toggle_bar_ask(self) -> None:
@@ -753,6 +764,7 @@ class SettingsWindow(QWidget):
             bar_enabled=self.bar_enabled.isChecked(),
             bar_actions=self._draft_bar(),
             bar_never=self._bar_never_list(),
+            units=self.units.currentData(),
         )
 
     # --- actions -------------------------------------------------------------------------
@@ -936,6 +948,7 @@ class SettingsWindow(QWidget):
             "bar_enabled": self.bar_enabled.isChecked(),
             "bar_actions": tuple(self.actions_tab.bar_actions()),
             "bar_never": tuple(self._bar_never_list()),
+            "units": self.units.currentData(),
             "action_hotkeys": tuple(
                 (key, value.hotkey.strip(), value.then)
                 for key, value in sorted(self.actions_tab.hotkeys().items())

@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QApplication
 from grifo.core.actions import ASK_KEY, COPY_KEY, Action, Kind
 from grifo.core.bar import BarItem
 from grifo.ui.bar.selection_bar import HIDE_MS, MORE_NAME, SelectionBar, _icon_for
-from grifo.ui.icon import ASK, COPY
+from grifo.ui.icon import ASK, COPY, RECOGNIZED_ICONS
 
 FIX = Action("ai_fix", "Fix text", "", Kind.AI)
 ITEMS = [BarItem("ai_fix", "Fix text", FIX), BarItem(ASK_KEY, "Ask AI"), BarItem(COPY_KEY, "Copy")]
@@ -82,3 +82,21 @@ def test_bug_bar_names_show_on_hover_though_the_bar_is_never_active(qtbot):
     assert not bar.isActiveWindow()
     assert bar.testAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips)
     assert [b.toolTip() for b in bar.buttons][:3] == ["Fix text", "Ask AI", "Copy"]
+
+
+def test_a_recognized_item_shows_its_icon_and_text(qtbot):
+    from PySide6.QtCore import Qt as _Qt
+
+    found = BarItem("copy_value", "Copy 24", kind="math", text="= 24")
+    bar = _bar(qtbot, [found, *ITEMS])
+    first = bar.buttons[0]
+    assert first.toolTip() == "Copy 24" and first.text() == "= 24"
+    assert first.toolButtonStyle() == _Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+    assert _icon_for(found) == RECOGNIZED_ICONS["math"]
+    assert bar.buttons[1].toolButtonStyle() == _Qt.ToolButtonStyle.ToolButtonIconOnly
+
+
+def test_every_kind_of_recognized_text_has_an_icon():
+    from grifo.core.recognize import COLOR, DURATION, EMAIL, JSON, LINK, MATH, PATH, UNIT
+
+    assert set(RECOGNIZED_ICONS) == {LINK, EMAIL, MATH, DURATION, UNIT, JSON, COLOR, PATH}

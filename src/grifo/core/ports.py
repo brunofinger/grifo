@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
 from grifo.core.gesture import MouseEvent
@@ -160,6 +160,32 @@ class WindowFacts:
 
     program: str = ""
     fullscreen: bool = False
+
+
+@dataclass(frozen=True)
+class SelectionInfo:
+    """What UI Automation could tell about the selection, without copying it.
+
+    Attributes:
+        text: The selected text; `None` when the program does not say (then it is copied
+            on click, as a shortcut does).
+        password: Whether a password field has the focus.
+    """
+
+    text: str | None = field(default=None, repr=False)
+    password: bool = False
+
+
+class SelectionReader(Protocol):
+    """Reads the selection of the focused program without the clipboard (UI Automation)."""
+
+    def read(self) -> SelectionInfo:
+        """Read the selection; blocking for at most a short time (150 ms on Windows).
+
+        Returns:
+            What could be read; an empty `SelectionInfo` when nothing could.
+        """
+        ...
 
 
 class Desktop(Protocol):

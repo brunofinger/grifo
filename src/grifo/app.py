@@ -6,6 +6,7 @@ import argparse
 import logging
 import logging.handlers
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,10 +23,18 @@ from grifo.adapters.selection import Capture, capture_selection, capture_selecti
 from grifo.adapters.storage import config
 from grifo.adapters.storage.config import Settings
 from grifo.adapters.storage.vault import SecretStore
-from grifo.core.actions import ASK_KEY, COPY_KEY, SPEAK_KEY, Action, ActionError
-from grifo.core.bar import ASK_NAME, bar_items, current_bar, never_shows_in
+from grifo.core.actions import ASK_KEY, COPY_KEY, SPEAK_KEY, Action, ActionError, TextResult
+from grifo.core.bar import ASK_NAME, bar_items, current_bar, never_shows_in, with_recognized
 from grifo.core.gesture import DOWN, MODS_UP, UP, Gesture, GestureTracker, MouseEvent
-from grifo.core.ports import Desktop, InputWatcher, TextRecognizer
+from grifo.core.ports import Desktop, InputWatcher, SelectionInfo, SelectionReader, TextRecognizer
+from grifo.core.recognize import (
+    COPY_VALUE,
+    FORMAT_JSON,
+    OPEN_FOLDER,
+    RECOGNIZED_KEYS,
+    Recognized,
+    recognize,
+)
 from grifo.core.screen import ScreenImage
 from grifo.core.shortcuts import ACTION_PREFIX, PALETTE, SCREEN_TEXT, THEN_REPLACE, bindings
 from grifo.services.last_result import LastResult
@@ -110,6 +119,7 @@ class WindowsParts:
         effects: Acrylic and title bar effects, if available.
         recognizer: Reads the text of images, if available.
         input_watcher: Watches the mouse and keyboard for the selection bar, if available.
+        reader: Reads the selection without the clipboard (UI Automation), if available.
     """
 
     desktop: Desktop
@@ -118,6 +128,7 @@ class WindowsParts:
     effects: Effects | None = None
     recognizer: TextRecognizer | None = None
     input_watcher: InputWatcher | None = None
+    reader: SelectionReader | None = None
 
 
 def autostart_command(frozen: bool, executable: str) -> str:
@@ -145,6 +156,7 @@ def windows_parts() -> WindowsParts:
     from grifo.adapters.windows.effects import WindowEffects, windows_build
     from grifo.adapters.windows.input_watch import WindowsInputWatcher
     from grifo.adapters.windows.ocr import WindowsTextRecognizer
+    from grifo.adapters.windows.uia import UiaSelectionReader
 
     command = autostart_command(bool(getattr(sys, "frozen", False)), sys.executable)
     build = windows_build()
@@ -155,6 +167,7 @@ def windows_parts() -> WindowsParts:
         effects=WindowEffects(build, win32.dwm_set_attribute, win32.dwm_extend_frame),
         recognizer=WindowsTextRecognizer(),
         input_watcher=WindowsInputWatcher(),
+        reader=UiaSelectionReader(),
     )
 
 
@@ -211,6 +224,7 @@ class GrifoApp(QObject):
         effects: Effects | None = None,
         recognizer: TextRecognizer | None = None,
         input_watcher: InputWatcher | None = None,
+        reader: SelectionReader | None = None,
         make_engine: Callable[[], QTextToSpeech | None] = windows_engine,
         config_file: Path | None = None,
         open_url: Callable[[str], None] = open_url,
@@ -229,6 +243,8 @@ class GrifoApp(QObject):
             recognizer: Reads the text of images; `None` outside Windows.
             input_watcher: Watches the mouse and keyboard for the selection bar; `None`
                 leaves the bar out.
+            reader: Reads the selection when the bar shows (to recognize it and to skip
+                Ctrl+C on a click); `None` copies it on click.
             make_engine: Starts the speech engine on first use.
             config_file: Settings file; defaults to the standard path.
             open_url: Opens an address in the browser.
@@ -266,6 +282,9 @@ class GrifoApp(QObject):
         self.reading_bar: BusyBar | None = None
         self.bar: SelectionBar | None = None
         self._watcher = input_watcher
+        self._reader = reader
+        self._read: SelectionInfo = SelectionInfo()  # forgotten as soon as the bar hides
+        self._recognized: Recognized | None = None
         self._watching = False
         self._tracker = (
             GestureTracker(input_watcher.double_click_ms()) if input_watcher is not None else None
@@ -442,7 +461,7 @@ class GrifoApp(QObject):
         if event.kind != UP and bar is not None and bar.isVisible():
             on_bar = event.kind == DOWN and bar.contains(logical_point(event.x, event.y))
             if not on_bar:
-                bar.dismiss()
+                self.dismiss_bar()
         assert self._tracker is not None  # events only come from the watcher
         gesture = self._tracker.feed(event)
         if gesture is not None:
@@ -464,29 +483,56 @@ class GrifoApp(QObject):
             self._show_bar(gesture)
 
     def dismiss_bar(self) -> None:
-        """Hide the selection bar, if it is shown."""
+        """Hide the selection bar, if it is shown, and forget the text it read."""
+        self._forget()
         if self.bar is not None:
             self.bar.dismiss()
 
-    def _bar_allowed(self) -> bool:
-        """Tell whether the bar may show now.
+    def _forget(self) -> None:
+        """Drop the selection read for the bar (it stays in memory only while shown)."""
+        self._read = SelectionInfo()
+        self._recognized = None
+
+    def _bar_program(self) -> str | None:
+        """Tell whether the bar may show now, and in which program.
 
         Returns:
-            `False` while a Grifo window has the focus (text selected in Grifo itself), the
+            `None` while a Grifo window has the focus (text selected in Grifo itself), the
             screen picker or an ask box is open, or the bar is off; and in a full-screen
-            window or a program on the "never show in" list.
+            window or a program on the "never show in" list. Otherwise the program's file
+            name (`""` when unknown).
         """
         current = self.settings.settings
         if not current.bar_enabled or self.picker is not None:
-            return False
+            return None
         if self.ask_box is not None and self.ask_box.isVisible():
-            return False
+            return None
         if QApplication.activeWindow() is not None:
-            return False
+            return None
         if self._desktop is None:
-            return True
+            return ""
         facts = self._desktop.window_facts(self._desktop.foreground_window())
-        return not facts.fullscreen and not never_shows_in(facts.program, current.bar_never)
+        if facts.fullscreen or never_shows_in(facts.program, current.bar_never):
+            return None
+        return facts.program
+
+    def _read_selection(self, program: str) -> SelectionInfo:
+        """Read the selection through the reader, logging how it went (never the text).
+
+        Args:
+            program: The program it is in, for the log.
+
+        Returns:
+            What could be read; empty without a reader.
+        """
+        if self._reader is None:
+            return SelectionInfo()
+        started = time.perf_counter()
+        info = self._reader.read()
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        how = "password field" if info.password else "read" if info.text else "not read"
+        log.info("Selection in %s: %s (%.0f ms)", program or "?", how, elapsed_ms)
+        return info
 
     def _show_bar(self, gesture: Gesture) -> None:
         """Show the bar where a selection ended.
@@ -497,15 +543,24 @@ class GrifoApp(QObject):
         Args:
             gesture: Where and how the selection ended.
         """
-        if not self._bar_allowed():
+        self._forget()
+        program = self._bar_program()
+        if program is None:
+            return
+        info = self._read_selection(program)
+        if info.password:
+            self.dismiss_bar()
             return
         if self.bar is None:
             self.bar = SelectionBar()
             self.bar.picked.connect(self.on_bar_picked)
             self.bar.more.connect(self.on_bar_more)
+            self.bar.hide_timer.timeout.connect(self._forget)
         current = self.settings.settings
+        self._read = info
+        self._recognized = recognize(info.text, current.units) if info.text else None
         keys = current_bar(current.bar_actions, current.languages)
-        items = bar_items(keys, self.palette_service.actions())
+        items = with_recognized(bar_items(keys, self.palette_service.actions()), self._recognized)
         if gesture.x is None or gesture.y is None:
             anchor = self._anchor()
         else:
@@ -515,12 +570,18 @@ class GrifoApp(QObject):
     def on_bar_picked(self, key: str) -> None:
         """Run what the clicked icon stands for on the selection.
 
-        The bar never took the focus, so the selection is still there to copy.
+        The bar never took the focus, so the selection is still there to copy; when it was
+        read through UI Automation, no Ctrl+C is sent at all.
 
         Args:
             key: The item's key.
         """
-        captured = self._capture(capture_selection)
+        found = self._recognized
+        captured = self._bar_capture()
+        if key in RECOGNIZED_KEYS:
+            if found is not None and found.key == key:
+                self._run_recognized(found, captured)
+            return
         if key == COPY_KEY:
             if captured.text:
                 self._copy(captured.text)
@@ -532,8 +593,38 @@ class GrifoApp(QObject):
 
     def on_bar_more(self) -> None:
         """Open the palette with the selection (the bar's **…**)."""
-        captured = self._capture(capture_selection)
+        captured = self._bar_capture()
         self.open_palette(captured.text, clipboard=captured.clipboard)
+
+    def _bar_capture(self) -> Capture:
+        """Take the selection for a click on the bar, then forget what was read.
+
+        Returns:
+            The text read when the bar showed, or else the selection copied with Ctrl+C;
+            with the user's clipboard.
+        """
+        text = self._read.text
+        self._forget()
+        if text is not None:
+            return Capture(text, self.palette_service.clipboard_now())
+        return self._capture(capture_selection)
+
+    def _run_recognized(self, found: Recognized, captured: Capture) -> None:
+        """Run the action of a recognized selection (the bar's first icon).
+
+        Args:
+            found: What the selection was recognized as.
+            captured: The selection and the user's clipboard.
+        """
+        if found.key == COPY_VALUE:
+            self._copy(found.value)
+        elif found.key == FORMAT_JSON:
+            palette = self.open_palette(captured.text, clipboard=captured.clipboard)
+            palette.show_result(found.label, TextResult(found.value))
+        elif found.key == OPEN_FOLDER:
+            self._open_url(QUrl.fromLocalFile(found.value).toString())
+        else:  # OPEN_LINK and WRITE_EMAIL: the value is the address to open
+            self._open_url(found.value)
 
     def _ask_from_bar(self, captured: Capture) -> None:
         """Ask for an instruction next to the bar, then show the AI's answer in the palette.
@@ -956,6 +1047,7 @@ def run_windows(parts: WindowsParts | None = None) -> int:
             effects=parts.effects,
             recognizer=parts.recognizer,
             input_watcher=parts.input_watcher,
+            reader=parts.reader,
         )
         holder.append(grifo)
         grifo.start()
