@@ -337,6 +337,9 @@ class PaletteWindow(QWidget):
         self._dropped_ask: QWidget | None = None
         self._asking: Action | None = None
         self._result_title = ""
+        self._result: TextResult | None = None  # the version on screen
+        self._versions: list[TextResult] = []  # the ones before it, oldest first
+        self._changing: object | None = None  # marks the change being waited for
 
         self.search = QLineEdit(placeholderText="Search actions…")
         self.search.installEventFilter(self)
@@ -816,8 +819,19 @@ class PaletteWindow(QWidget):
             title: The action name.
             outcome: The text result(s) or the error.
         """
+        self._versions = []
+        self._show_outcome(title, outcome)
+
+    def _show_outcome(self, title: str, outcome: TextResult | MultiResult | ActionError) -> None:
+        """Build the result screen, keeping the earlier versions of the result.
+
+        Args:
+            title: The action name.
+            outcome: The text result(s) or the error.
+        """
         self._drop_result_view()
         self._result_title = title
+        self._result = outcome if isinstance(outcome, TextResult) else None
         self.result_view = ResultView(
             title,
             outcome,
@@ -829,11 +843,81 @@ class PaletteWindow(QWidget):
             replace_label=PASTE if self._from_screen else REPLACE,
             speaker=self._speaker,
             speech_failed=self._speech_failed,
+            changeable=self._changeable(title),
+            can_undo=bool(self._versions),
             parent=self.stack,
         )
+        self.result_view.change_asked.connect(self._change_result)
+        self.result_view.undo_asked.connect(self._undo_change)
         self.stack.addWidget(self.result_view)
         self.stack.setCurrentWidget(self.result_view)
         self.result_view.buttons[0].setFocus()  # every result screen has at least Back
+
+    def _changeable(self, title: str) -> bool:
+        """Tell whether the AI wrote a result, so that it can be asked to change it.
+
+        Told by the title, which is all that Last result keeps of the action.
+
+        Args:
+            title: The title of the result.
+
+        Returns:
+            `False` for the result of an action that does not use the AI (e.g. Uppercase).
+        """
+        return all(a.name != title or a.kind == Kind.AI for a in self._actions)
+
+    def _change_result(self, typed: str) -> None:
+        """Ask the AI to change the result on screen; Back and the buttons still work.
+
+        Args:
+            typed: How to change it.
+        """
+        assert self._result is not None  # only a text result has the field
+        title = self._result_title
+        self._changing = change = object()
+        run_in_background(
+            self._run,
+            Request(ASK_KEY, self._result.value, clipboard=self._clipboard, typed=typed),
+            on_done=lambda result: self._changed(change, title, result),
+            on_error=lambda exc: self._changed(change, title, exc),
+        )
+
+    def _changed(self, change: object, title: str, outcome: Result | Exception) -> None:
+        """Show the new version, or why there is none (only remembered if the user left).
+
+        Args:
+            change: The change that ended.
+            title: The title of the result it changes.
+            outcome: The new version, or the exception raised.
+        """
+        self._remember(title, outcome)
+        if not isValid(self) or self._changing is not change or not self.isVisible():
+            return
+        self._changing = None
+        assert self.result_view is not None and self._result is not None
+        if isinstance(outcome, TextResult):
+            self._versions.append(self._result)
+            self._show_version(outcome)
+            return
+        if not isinstance(outcome, ActionError):
+            log.error("Changing a result failed: %s", type(outcome).__name__)
+            outcome = ActionError(UNEXPECTED)
+        self.result_view.change_failed(str(outcome))
+
+    def _undo_change(self) -> None:
+        """Bring back the version before (Ctrl+Z); nothing while a change is running."""
+        if self._versions and self._changing is None:
+            self._show_version(self._versions.pop())
+
+    def _show_version(self, version: TextResult) -> None:
+        """Show a version of the result, ready for another change.
+
+        Args:
+            version: The version.
+        """
+        self._show_outcome(self._result_title, version)
+        assert self.result_view is not None and self.result_view.change_field is not None
+        self.result_view.change_field.setFocus()
 
     def _speech_failed(self, error: ActionError) -> None:
         """Show why the result cannot be read aloud (Last result brings it back).
@@ -851,6 +935,7 @@ class PaletteWindow(QWidget):
         Backspace shortcut, and a deletion still pending when the palette is destroyed
         crashed Qt on the next event.
         """
+        self._changing = None  # its new version has nowhere to go
         if self.result_view is not None:
             self.stack.removeWidget(self.result_view)
             self.result_view.hide()

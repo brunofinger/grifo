@@ -26,6 +26,15 @@ row of the list, **Ask AI**. Plain **Enter** still runs the selected action, and
 only when no action matches. The instruction is used once; to keep it, create a custom
 action.
 
+## Change a result
+Under the AI's result there is a field, **Change it…**. Click it (or press **Shift+Tab**),
+type what to change, such as "shorter, more friendly", and press **Enter**: the AI changes
+that result, not the original text, and the new version takes its place. Change it as many
+times as you want; **Ctrl+Z** brings back the version before. Copy, Replace and Read aloud use
+the version on screen. Each change is one more AI request. The earlier versions are kept only
+in memory, until you leave the result; Last result keeps the newest one. Results with several
+texts, and those of actions that do not use the AI, do not have the field.
+
 ## Text from screen
 For text you cannot select: an image, a scanned PDF, a video, an error window. Set a shortcut
 in Settings → General → **Text from screen** (it has none at first), or use **Text from

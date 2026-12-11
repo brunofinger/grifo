@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -25,6 +26,9 @@ REPLACE = "Replace"
 PASTE = "Paste"
 READ_ALOUD = "Read aloud"
 STOP_READING = "Stop reading"
+CHANGE_HINT = "Change it… e.g. shorter, more friendly"
+CHANGING = "Thinking…"
+UNDO_HINT = "Ctrl+Z for the version before"
 
 
 class ResultView(QWidget):
@@ -34,7 +38,16 @@ class ResultView(QWidget):
         buttons: The bottom-row buttons, in display order (for tests and focus).
         copy_buttons: Every Copy button, in display order.
         speak_button: Reads a text result aloud or stops (bottom left), or `None`.
+        change_field: Where the user types how to change a text result, or `None`.
+        change_asked: Sent with what the user typed, to change the text.
+        undo_asked: Sent to go back to the version before the last change (Ctrl+Z).
+
+    The last two are signals, not callbacks kept here: those would hold the palette, which
+    holds this view, and a closed palette would stay in memory with its text.
     """
+
+    change_asked = Signal(str)
+    undo_asked = Signal()
 
     def __init__(
         self,
@@ -49,6 +62,8 @@ class ResultView(QWidget):
         replace_label: str = REPLACE,
         speaker: Speaker | None = None,
         speech_failed: Callable[[ActionError], None] = lambda error: None,
+        changeable: bool = False,
+        can_undo: bool = False,
         parent: QWidget | None = None,
     ):
         """Build the view for one outcome.
@@ -64,6 +79,8 @@ class ResultView(QWidget):
             replace_label: What the button that calls `replace` says.
             speaker: Reads a text result aloud; `None` leaves the button out.
             speech_failed: Shows why the text cannot be read aloud.
+            changeable: Whether a text result gets the field that changes it.
+            can_undo: Whether there is a version before, so the view says so.
             parent: The Qt parent. Pass it here rather than relying on a later
                 `addWidget`: that does not hand ownership to Qt in PySide, so Python and the
                 parent would both try to delete the view.
@@ -79,6 +96,7 @@ class ResultView(QWidget):
         layout.addWidget(self.title)
         bottom = QHBoxLayout()
         self.speak_button: QPushButton | None = None
+        self.change_field: QLineEdit | None = None
         if speaker is not None and isinstance(outcome, TextResult):
             self._add_speak(bottom, outcome.value, speaker, speech_failed)
         bottom.addStretch(1)
@@ -86,6 +104,8 @@ class ResultView(QWidget):
         if isinstance(outcome, TextResult):
             self.text = self._text_box(outcome.value)
             layout.addWidget(self.text, 1)
+            if changeable:
+                self._add_change(layout, can_undo)
             self._add_copy(bottom, outcome.value)
             replace_button = self._add_button(bottom, replace_label, lambda: replace(outcome.value))
             replace_button.setProperty("primary", True)
@@ -119,6 +139,83 @@ class ResultView(QWidget):
         box = QPlainTextEdit(value)
         box.setReadOnly(True)
         return box
+
+    def _add_change(self, layout: QVBoxLayout, can_undo: bool) -> None:
+        """Add the field that changes the text, with its status and error lines.
+
+        Args:
+            layout: The view's layout.
+            can_undo: Whether there is a version before.
+        """
+        self._idle_status = UNDO_HINT if can_undo else ""
+        self.change_field = QLineEdit(placeholderText=CHANGE_HINT)
+        self.change_field.installEventFilter(self)
+        self.change_field.returnPressed.connect(self._send_change)
+        self.change_status = QLabel(self._idle_status, objectName="favoritesHint")
+        self.change_error = QLabel(objectName="errorMessage")
+        self.change_error.setWordWrap(True)
+        self.change_error.hide()
+        layout.addWidget(self.change_field)
+        layout.addWidget(self.change_status)
+        layout.addWidget(self.change_error)
+        # Only once it has a parent: shown before, it would be a window of its own, which
+        # takes the focus and so closes the palette.
+        self.change_status.setVisible(can_undo)
+        QShortcut(QKeySequence("Ctrl+Z"), self).activated.connect(self.undo_asked)
+
+    def _send_change(self) -> None:
+        """Ask for the typed change (Enter); blank, or while one is running, does nothing."""
+        assert self.change_field is not None  # connected only with the field
+        typed = self.change_field.text().strip()
+        if not typed or self.change_field.isReadOnly():
+            return
+        self.change_field.setReadOnly(True)
+        self.change_error.hide()
+        self.change_status.setText(CHANGING)
+        self.change_status.show()
+        self.change_asked.emit(typed)
+
+    def change_failed(self, message: str) -> None:
+        """Show why the change did not work, keeping the text and what was typed.
+
+        Args:
+            message: The reason.
+        """
+        assert self.change_field is not None  # only a view with the field asks for changes
+        self.change_field.setReadOnly(False)
+        self.change_status.setText(self._idle_status)
+        self.change_status.setVisible(bool(self._idle_status))
+        self.change_error.setText(message)
+        self.change_error.show()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
+        """Keep the view's shortcuts right in the change field.
+
+        Ctrl+Z: the field takes it for itself, so once no typing is left to undo, it brings
+        the version before from here. Backspace: a read-only field (while a change runs)
+        lets it through to Back, so it is claimed for the field.
+
+        Args:
+            watched: The object that received the event.
+            event: The event.
+
+        Returns:
+            `True` if the event was handled here.
+        """
+        assert self.change_field is not None  # the only object this filter is installed on
+        kind = event.type()
+        if kind == QEvent.Type.ShortcutOverride and event.key() == Qt.Key.Key_Backspace:
+            event.accept()
+            return True
+        if (
+            kind == QEvent.Type.KeyPress
+            and event.key() == Qt.Key.Key_Z
+            and event.modifiers() == Qt.KeyboardModifier.ControlModifier
+            and not self.change_field.isUndoAvailable()
+        ):
+            self.undo_asked.emit()
+            return True
+        return super().eventFilter(watched, event)
 
     def _add_button(
         self, row: QHBoxLayout, label: str, on_click: Callable[[], None]

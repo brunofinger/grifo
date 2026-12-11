@@ -27,6 +27,7 @@ from grifo.services.last_result import LastResult
 from grifo.services.palette_service import CHATGPT_FOOTER
 from grifo.services.speech import NO_VOICE, NOTHING_TO_READ, Speaker
 from grifo.ui.palette import result_view
+from grifo.ui.palette.result_view import CHANGE_HINT, CHANGING, UNDO_HINT
 from grifo.ui.palette.window import (
     FAVORITES_HINT,
     GONE,
@@ -1473,3 +1474,262 @@ def test_bug_the_running_row_is_readable_without_the_accent_behind_it(
     qtbot.waitUntil(lambda: not w.busy)
     assert colors["actionName"] == tokens.text.upper()
     assert colors["actionDescription"] == colors["aiTag"] == tokens.muted.upper()
+
+
+# --- change a result --------------------------------------------------------------
+
+CTRL = Qt.KeyboardModifier.ControlModifier
+
+
+def ask_change(w, qtbot, typed):
+    """Type a change and press Enter, without waiting for it."""
+    qtbot.keyClicks(w.result_view.change_field, typed)
+    qtbot.keyClick(w.result_view.change_field, Qt.Key.Key_Return)
+
+
+def change(w, qtbot, calls, typed, outcome):
+    """Change the result on screen and wait for the new version."""
+    calls.outcome = TextResult(outcome)
+    before = w.result_view
+    ask_change(w, qtbot, typed)
+    qtbot.waitUntil(lambda: w.result_view is not before)
+
+
+@pytest.fixture
+def summary(make, qtbot, calls):
+    """A palette that shows the result "long" of an AI action."""
+
+    def _summary(**options):
+        w = make(**options)
+        calls.outcome = TextResult("long")
+        run_action(w, qtbot, "Summarize")
+        calls.requests.clear()
+        return w
+
+    return _summary
+
+
+def shown(w):
+    return w.result_view.text.toPlainText()
+
+
+def test_an_ai_result_has_a_field_to_change_it(summary):
+    w = summary()
+    field = w.result_view.change_field
+    assert field.isVisible() and field.placeholderText() == CHANGE_HINT
+    assert not w.result_view.change_status.isVisible()
+    assert not w.result_view.change_error.isVisible()
+    assert w.focusWidget() is w.result_view.buttons[0]  # Copy, as before
+
+
+def test_a_change_is_asked_about_the_result_not_the_selection(summary, qtbot, calls):
+    w = summary(text="the selection", clipboard="copied")
+    change(w, qtbot, calls, "  shorter ", "short")
+    assert calls.requests == [Request(ASK_KEY, "long", clipboard="copied", typed="shorter")]
+    assert shown(w) == "short" and w.result_view.title.text() == "Summarize"
+    assert w.focusWidget() is w.result_view.change_field
+    assert w.result_view.change_field.text() == ""
+    assert w.result_view.change_status.text() == UNDO_HINT
+
+
+def test_each_change_starts_from_the_version_on_screen(summary, qtbot, calls):
+    w = summary()
+    change(w, qtbot, calls, "shorter", "short")
+    change(w, qtbot, calls, "friendly", "short :)")
+    assert [r.text for r in calls.requests] == ["long", "short"]
+    assert shown(w) == "short :)"
+
+
+def test_the_buttons_use_the_version_on_screen(summary, qtbot, calls, speaker, engine):
+    w = summary(text="  the selection\n", speaker=speaker)
+    change(w, qtbot, calls, "shorter", "short")
+    w.result_view.speak_button.click()
+    assert said(engine) == ["short"]
+    w.result_view.buttons[0].click()
+    assert calls.copy == ["short"]
+    qtbot.keyClick(w.result_view.change_field, Qt.Key.Key_Return, CTRL)
+    assert calls.replace == ["  short\n"]  # with the spacing of the selection
+    assert len(calls.requests) == 1 and not w.isVisible()
+
+
+def test_ctrl_z_goes_back_one_version_at_a_time(summary, qtbot, calls):
+    w = summary()
+    change(w, qtbot, calls, "shorter", "short")
+    change(w, qtbot, calls, "friendly", "short :)")
+    qtbot.keyClick(w.result_view.change_field, Qt.Key.Key_Z, CTRL)
+    assert shown(w) == "short" and w.result_view.change_status.isVisible()
+    qtbot.keyClick(w.result_view.change_field, Qt.Key.Key_Z, CTRL)
+    assert shown(w) == "long" and not w.result_view.change_status.isVisible()
+    qtbot.keyClick(w.result_view.change_field, Qt.Key.Key_Z, CTRL)
+    assert shown(w) == "long"
+    change(w, qtbot, calls, "formal", "formal")
+    assert calls.requests[-1].text == "long"
+
+
+@pytest.mark.parametrize("where", ["text", "button"])
+def test_ctrl_z_works_from_the_text_and_the_buttons(summary, qtbot, calls, where):
+    w = summary()
+    change(w, qtbot, calls, "shorter", "short")
+    target = w.result_view.text if where == "text" else w.result_view.buttons[0]
+    target.setFocus()
+    qtbot.keyClick(target, Qt.Key.Key_Z, CTRL)
+    assert shown(w) == "long"
+
+
+def test_ctrl_z_undoes_the_typing_first(summary, qtbot, calls):
+    w = summary()
+    change(w, qtbot, calls, "shorter", "short")
+    field = w.result_view.change_field
+    qtbot.keyClicks(field, "x")
+    qtbot.keyClick(field, Qt.Key.Key_Z, CTRL)
+    assert field.text() == "" and shown(w) == "short"
+    qtbot.keyClick(field, Qt.Key.Key_Z, CTRL)
+    assert shown(w) == "long"
+
+
+def test_a_blank_change_does_nothing(summary, qtbot, calls):
+    w = summary()
+    ask_change(w, qtbot, "  ")
+    assert calls.requests == [] and not w.result_view.change_field.isReadOnly()
+
+
+def test_while_changing_it_says_so_and_ignores_more_changes(summary, qtbot, calls):
+    w = summary()
+    change(w, qtbot, calls, "shorter", "short")
+    calls.gate = threading.Event()
+    calls.outcome = TextResult("new")
+    before = w.result_view
+    ask_change(w, qtbot, "friendly")
+    assert before.change_status.isVisible() and before.change_status.text() == CHANGING
+    qtbot.keyClick(before.change_field, Qt.Key.Key_Return)
+    qtbot.keyClick(before.change_field, Qt.Key.Key_Z, CTRL)
+    qtbot.keyClick(before.change_field, Qt.Key.Key_Backspace)
+    assert w.result_view is before and shown(w) == "short"
+    calls.gate.set()
+    qtbot.waitUntil(lambda: w.result_view is not before)
+    assert shown(w) == "new" and len(calls.requests) == 2
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (ActionError("No connection."), "No connection."),
+        (ValueError("private text"), UNEXPECTED),
+        (SpeakResult("x"), UNEXPECTED),  # never from Ask AI
+    ],
+)
+def test_a_failed_change_keeps_the_result_and_the_typing(
+    summary, qtbot, calls, caplog, error, message
+):
+    w = summary()
+    calls.outcome = error
+    ask_change(w, qtbot, "shorter")
+    view = w.result_view
+    qtbot.waitUntil(view.change_error.isVisible)
+    assert view.change_error.text() == message and not view.change_status.isVisible()
+    assert shown(w) == "long" and view.change_field.text() == "shorter"
+    assert "private text" not in caplog.text
+    calls.outcome = TextResult("short")
+    qtbot.keyClick(view.change_field, Qt.Key.Key_Return)  # try again
+    assert not view.change_error.isVisible()
+    qtbot.waitUntil(lambda: w.result_view is not view)
+    assert shown(w) == "short"
+
+
+def test_a_failed_change_still_tells_about_ctrl_z(summary, qtbot, calls):
+    w = summary()
+    change(w, qtbot, calls, "shorter", "short")
+    calls.outcome = ActionError("no")
+    ask_change(w, qtbot, "friendly")
+    qtbot.waitUntil(w.result_view.change_error.isVisible)
+    assert w.result_view.change_status.text() == UNDO_HINT
+    qtbot.keyClick(w.result_view.text, Qt.Key.Key_Z, CTRL)
+    assert shown(w) == "long"
+
+
+@pytest.mark.parametrize("leave", ["back", "close"])
+def test_a_change_that_arrives_after_leaving_is_only_remembered(summary, qtbot, calls, leave):
+    w = summary()
+    calls.gate = threading.Event()
+    calls.outcome = TextResult("short")
+    ask_change(w, qtbot, "shorter")
+    getattr(w, leave)()
+    view = w.result_view
+    calls.gate.set()
+    qtbot.waitUntil(lambda: calls.last.get() == ("Summarize", TextResult("short")))
+    assert w.result_view is view and w.isVisible() == (leave == "back")
+
+
+def test_a_late_change_does_not_touch_another_result(summary, qtbot, calls):
+    w = summary()
+    calls.gate = threading.Event()
+    calls.outcome = TextResult("short")
+    ask_change(w, qtbot, "shorter")
+    w.back()
+    w.show_result("Improve", TextResult("another"))
+    calls.gate.set()
+    qtbot.waitUntil(lambda: calls.last.get() == ("Summarize", TextResult("short")))
+    assert shown(w) == "another" and w.result_view.change_field.text() == ""
+
+
+def test_last_result_is_the_newest_version_and_can_be_changed(summary, make, qtbot, calls):
+    w = summary()
+    change(w, qtbot, calls, "shorter", "short")
+    w.close()
+    other = make(text="")  # works without a selection
+    ctrl_z(other, qtbot)
+    assert shown(other) == "short" and not other.result_view.change_status.isVisible()
+    change(other, qtbot, calls, "friendly", "short :)")
+    assert calls.requests[-1].text == "short" and shown(other) == "short :)"
+
+
+def test_a_new_result_forgets_the_versions_before(summary, qtbot, calls):
+    w = summary()
+    change(w, qtbot, calls, "shorter", "short")
+    w.back()
+    run_action(w, qtbot, "Fix text")
+    assert not w.result_view.change_status.isVisible()
+    qtbot.keyClick(w.result_view.change_field, Qt.Key.Key_Z, CTRL)
+    assert w.result_view.title.text() == "Fix text"
+
+
+def test_an_ask_ai_result_can_be_changed(make, qtbot, calls):
+    w = make()
+    run_action(w, qtbot, "write a haiku")
+    change(w, qtbot, calls, "funnier", "ha")
+    assert calls.requests[-1].typed == "funnier" and shown(w) == "ha"
+
+
+@pytest.mark.parametrize(
+    ("title", "outcome"),
+    [
+        ("Uppercase", TextResult("X")),  # does not use the AI
+        ("Other", MultiResult([LabeledText("English", "Hello")])),
+        ("Summarize", ActionError("no")),
+    ],
+)
+def test_other_results_cannot_be_changed(make, title, outcome):
+    w = make()
+    w.show_result(title, outcome)
+    assert w.result_view.change_field is None
+
+
+def test_the_usual_keys_in_the_change_field(summary, qtbot):
+    w = summary()
+    view = w.result_view
+    qtbot.keyClick(view.change_field, Qt.Key.Key_Backspace)
+    assert w.result_view is view  # edits the field, does not go back
+    qtbot.keyClick(view.buttons[0], Qt.Key.Key_Backspace)
+    assert w.result_view is None
+
+
+def test_esc_in_the_change_field_closes(summary, qtbot):
+    w = summary()
+    qtbot.keyClick(w.result_view.change_field, Qt.Key.Key_Escape)
+    assert not w.isVisible()
+
+
+def test_shift_tab_goes_from_copy_to_the_change_field(summary, qtbot):
+    w = summary()
+    qtbot.keyClick(w.result_view.buttons[0], Qt.Key.Key_Backtab)
+    assert w.focusWidget() is w.result_view.change_field
