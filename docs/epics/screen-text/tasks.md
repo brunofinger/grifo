@@ -11,9 +11,9 @@ Delivery (see `plan.md`): **PR 1 Text from the screen** T1–T5 · **PR 2 Read a
 T6–T8.
 
 ## Status (handoff, 2026-12-10)
-The user approved the plan. On the branch `screen-text-epic`: T1 and T2 are done. Settings
-has the new fields, but the shortcut does nothing until T5, so there is nothing to install yet.
-Next: T3.
+The user approved the plan. On the branch `screen-text-epic`: T1, T2 and T3 are done. Settings
+has the new fields and the picker exists, but nothing opens it until T5, so there is nothing to
+install yet. Next: T4.
 
 How the user works, and what was learned about the tests, is in the Status section of
 [`../ask-faster/tasks.md`](../ask-faster/tasks.md): one task at a time, stage it for review,
@@ -52,7 +52,7 @@ Depends on: T1
   "(not installed)". `on_hotkey` ignores `screen_text`: T5 replaces that early return and its
   test (`test_text_from_screen_shortcut_does_not_open_the_palette`).
 
-## T3 — Screen picker (`ui/capture/screen_picker.py`)  ·  [ ]
+## T3 — Screen picker (`ui/capture/screen_picker.py`)  ·  [x]
 Depends on: T1
 - Acceptance:
   - every screen is grabbed before any window shows
@@ -60,6 +60,13 @@ Depends on: T1
     screen at negative coordinates
   - Esc, right click and a box under 8 px call `cancelled` once, and `picked` never
   - the windows are closed and deleted after either
+- Done: `ScreenPicker(picked, cancelled).start()`; `picked` also gets the box's corner, for the
+  busy bar in T5. The callback runs while the picker still has the focus, so T5 can call
+  `activate_window(previous)` in it. The right button cancels when released, so the program
+  below does not open its menu. `recognize` needs a real tag: T5 calls `choose_language`.
+- Checked on the user's PC with a temporary script (simulated drags, not the real mouse): on
+  both screens, at 100% and with Qt forced to 150%, the text in the box was read exactly and
+  the focus went back. It takes 65–114 ms to freeze both screens.
 
 ## T4 — Palette for text from the screen (`ui/palette/window.py, ui/palette/result_view.py`)  ·  [ ]
 Depends on: T1
