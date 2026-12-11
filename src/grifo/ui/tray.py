@@ -101,6 +101,16 @@ class Tray(QSystemTrayIcon):
         """
         self.setToolTip(f"Grifo — {pretty_hotkey(hotkey)}")
 
+    def set_bar_enabled(self, enabled: bool) -> None:
+        """Tick or clear "Selection bar" without calling back (the settings changed it).
+
+        Args:
+            enabled: Whether the bar is on.
+        """
+        blocked = self.bar_action.blockSignals(True)
+        self.bar_action.setChecked(enabled)
+        self.bar_action.blockSignals(blocked)
+
     def set_speaking(self, speaking: bool) -> None:
         """Offer "Stop reading" only while there is something to stop.
 

@@ -872,3 +872,68 @@ def test_a_voice_that_is_gone_is_kept(make, path):
 
 def test_without_voices_it_says_how_to_add_one(make):
     assert make(voices=[]).voice_help.text() == NO_VOICE
+
+
+# --- selection bar ------------------------------------------------------------------
+
+
+def test_the_bar_section_shows_the_default_icons(make):
+    from grifo.ui.settings.window import BAR_NEVER_HINT
+
+    w = make()
+    assert w.bar_enabled.isChecked()
+    assert w.bar_summary.text() == "Fix text · Translate to English · Ask AI · Search Google · Copy"
+    assert w.bar_ask.isChecked() and w.bar_copy.isChecked()
+    assert w.bar_ask.isEnabled()  # in the bar: can be taken out
+    assert w.bar_never.placeholderText() == BAR_NEVER_HINT
+    assert w.draft().bar_actions is None  # untouched: still the default bar
+
+
+def test_taking_ask_ai_out_frees_a_place_and_saves_the_choice(make, path):
+    w = make()
+    w.bar_ask.click()
+    assert not w.bar_ask.isChecked() and "Ask AI" not in w.bar_summary.text()
+    assert w.has_unsaved_changes()
+    w._save()
+    assert config.load(path).bar_actions == [
+        "ai_fix",
+        "ai_translate:English",
+        "web_search",
+        "copy_text",
+    ]
+
+
+def test_a_full_bar_disables_adding_ask_or_copy(make):
+    w = make(settings=Settings(bar_actions=["ai_fix", "uppercase", "lowercase", "ai_explain"]))
+    assert not w.bar_ask.isChecked() and not w.bar_copy.isChecked()
+    w.bar_copy.click()
+    assert w.bar_copy.isChecked() and not w.bar_ask.isEnabled()
+    w.bar_copy.click()
+    assert w.bar_ask.isEnabled()
+
+
+def test_an_empty_bar_says_so(make):
+    from grifo.ui.settings.window import BAR_EMPTY
+
+    w = make(settings=Settings(bar_actions=[]))
+    assert w.bar_summary.text() == BAR_EMPTY
+
+
+def test_the_bar_switch_and_never_list_are_saved(make, path):
+    w = make()
+    w.bar_enabled.setChecked(False)
+    w.bar_never.setPlainText(" Code.EXE \n\ncode.exe\nwhatsapp.root.exe")
+    w._save()
+    saved = config.load(path)
+    assert saved.bar_enabled is False and saved.bar_never == ["code.exe", "whatsapp.root.exe"]
+    assert saved.bar_actions is None
+
+
+def test_the_general_tab_scrolls_to_a_shortcut_problem(make, qtbot):
+    w = make()
+    w.resize(600, 300)  # short screen: the Text from screen shortcut is below the fold
+    w._point_at(w.screen_hotkey, w.screen_hotkey_error, "Invalid shortcut")
+    area = w.general_tab
+    qtbot.waitUntil(lambda: area.verticalScrollBar().value() > 0)
+    top = w.screen_hotkey.mapTo(area.widget(), w.screen_hotkey.rect().topLeft()).y()
+    assert area.verticalScrollBar().value() <= top

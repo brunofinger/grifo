@@ -3,7 +3,8 @@
 Brief: [`brief.md`](brief.md) · Plan: [`plan.md`](plan.md)
 
 ## Status (2026-12-11)
-**T1 is done** (committed on branch `selection-bar`; the user tried it on Windows). Next: T2.
+**T1 is done** (committed on branch `selection-bar`; the user tried it on Windows). **T2 is
+done** (the user tried every part on Windows). Next: T3.
 The tasks were re-cut on 2026-12-11 so that **each one ends in a build installed on Windows
 that the user can try**; the old T1 (gestures and hooks alone) had nothing to try and became
 part of the new T1. Still to check: whether the bar shows for text selected in Brave.
@@ -52,16 +53,25 @@ Try it: select text with the mouse in any program; click an icon.
     (`test_bug_bar_names_show_on_hover_though_the_bar_is_never_active`). Installed at 09:23;
     the user confirmed it.
 
-## T2 — Choose the bar's actions and where it shows (`core/bar.py, adapters/storage/config.py, services/settings_service.py, adapters/windows/win32.py, ui/settings/options_dialog.py, ui/settings/window.py`)  ·  [ ]
+## T2 — Choose the bar's actions and where it shows (`core/bar.py, core/ports.py, adapters/storage/config.py, adapters/windows/win32.py, services/settings_service.py, ui/settings/options_dialog.py, ui/settings/actions_tab.py, ui/settings/window.py, ui/tray.py, app.py`)  ·  [x]
 Depends on: T1
-Try it: tick Show in bar on other actions; add a program to Never show in.
+Try it: tick Show in the selection bar in an action's Options; take Ask AI out in General;
+add a program to Never show in.
 - Acceptance:
-  - Show in bar in each action's Options; a sixth is refused with `BAR_FULL`
-  - `bar_actions` drops deleted actions and keeps the favorites order
-  - Settings → General → Selection bar: on/off (same value as the tray), **Never show in**
-    (process names)
-  - no bar in a program on the list, in a full-screen window or on a password field
-  - an old `config.json` loads with the bar on, the default actions and an empty list
+  - **Show in the selection bar** in each action's Options; with 5 icons it is disabled for
+    actions not in the bar and says `BAR_FULL`
+  - Settings → General → **Selection bar**: on/off (same value as the tray), the icons in
+    order, **Ask AI** and **Copy** check boxes (they are not actions of the Actions tab),
+    **Never show in** (program file names, one per line, with or without `.exe`)
+  - icons go in the order they were added; `bar_items` drops deleted actions
+  - no bar in a program on the list or in a full-screen window (whole monitor, no title
+    bar: maximized windows still get it)
+  - an old `config.json` loads with the bar on, `bar_actions` `None` (the default bar) and
+    an empty list; the default bar is saved as `None` until the user changes it
+  - the General tab scrolls, so the window fits short screens
+- Moved to T3: no bar on a password field (needs UI Automation).
+- Notes:
+  - Built and installed on Windows on 2026-12-11 (09:39); the user tried it all and it works.
 
 ## T3 — Recognized text (`core/recognize.py, core/ports.py, adapters/windows/uia.py, services/selection_bar.py, ui/bar/selection_bar.py, app.py, pyproject.toml, packaging/`)  ·  [ ]
 Depends on: T1
@@ -78,6 +88,7 @@ Try it: select a link, a sum, a JSON text, a color, a path.
     Write an email, Copy value, Format JSON and Open folder work without the AI
   - with the text read by UI Automation, a click sends no Ctrl+C
   - Settings → General: **Units** (metric / imperial)
+  - no bar when a password field has the focus (UI Automation `IsPassword`)
   - the text read before a click never reaches the log (checked with `caplog`)
 
 ## T4 — Link actions (`core/actions.py, adapters/storage/config.py, ui/settings/actions_tab.py`)  ·  [ ]

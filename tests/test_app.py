@@ -1,3 +1,4 @@
+import dataclasses
 import functools
 import logging
 import subprocess
@@ -1673,4 +1674,43 @@ def test_letting_shift_go_after_a_mouse_selection_keeps_the_bar(make):
     grifo, watcher = _bar_app(make)
     watcher.select()
     watcher.on_key(MODS_UP)
+    assert grifo.bar.isVisible()
+
+
+def test_no_bar_in_a_program_on_the_never_list(make, tmp_path):
+    config.save(Settings(bar_never=["notepad"]), tmp_path / "settings.json")
+    grifo, watcher = _bar_app(make, desktop=FakeDesktop(copied="x", program="Notepad.exe"))
+    watcher.select()
+    assert grifo.bar is None
+
+
+def test_no_bar_in_a_full_screen_window(make):
+    grifo, watcher = _bar_app(make, desktop=FakeDesktop(copied="x", fullscreen=True))
+    watcher.select()
+    assert grifo.bar is None
+
+
+def test_the_bar_shows_the_icons_the_user_chose(make, tmp_path):
+    config.save(Settings(bar_actions=["copy_text", "uppercase"]), tmp_path / "settings.json")
+    grifo, watcher = _bar_app(make)
+    watcher.select()
+    assert _bar_keys(grifo) == ["Copy", "Uppercase", "More actions"]
+
+
+def test_saving_settings_turns_the_bar_off_and_on(make):
+    grifo, watcher = _bar_app(make)
+    current = grifo.settings.settings
+    grifo.settings.save(dataclasses.replace(current, bar_enabled=False), None)
+    assert not watcher.watching and not grifo.tray.bar_action.isChecked()
+    grifo.settings.save(dataclasses.replace(current, bar_enabled=True), None)
+    assert watcher.watching and grifo.tray.bar_action.isChecked()
+
+
+def test_without_a_desktop_the_bar_still_shows(make):
+    from tests.fakes import FakeInputWatcher
+
+    watcher = FakeInputWatcher()
+    grifo = make(watcher=watcher)
+    grifo.start()
+    watcher.select()
     assert grifo.bar.isVisible()

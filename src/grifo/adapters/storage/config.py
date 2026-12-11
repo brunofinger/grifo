@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from grifo.core.actions import CUSTOM_PREFIX, DEFAULT_CUSTOM_ICON, ICON_NAMES, CustomAction
+from grifo.core.bar import MAX_BAR, clean_program
 from grifo.core.request import DEFAULT_SPEED, SPEEDS
 from grifo.core.shortcuts import THEN_OPTIONS, THEN_SHOW, ActionHotkey
 
@@ -32,6 +33,7 @@ MAX_HOTKEY = 60
 MAX_MODEL = 120
 MAX_LANGUAGE_TAG = 60
 MAX_VOICE = 120
+MAX_NEVER = 50  # programs in the selection bar's "never show in" list
 
 
 @dataclass
@@ -69,7 +71,11 @@ class Settings:
             empty means Automatic, the first one Windows can read.
         voice: Name of the voice that reads aloud (e.g. `Microsoft Zira`); empty means
             Automatic, the default voice of Windows.
-        bar_enabled: Whether the selection bar shows over text selected with the mouse.
+        bar_enabled: Whether the selection bar shows over text the user selects.
+        bar_actions: The keys of the bar's icons, in order; `None` until the user changes
+            them (the bar then shows `default_bar`).
+        bar_never: Programs where the bar never shows (lowercase file names, e.g.
+            `code.exe`).
     """
 
     ai_provider: str = "chatgpt"
@@ -93,6 +99,8 @@ class Settings:
     ocr_language: str = ""
     voice: str = ""
     bar_enabled: bool = True
+    bar_actions: list[str] | None = None
+    bar_never: list[str] = field(default_factory=list)
 
 
 def config_path(environ: Mapping[str, str] = os.environ, platform: str = sys.platform) -> Path:
@@ -212,6 +220,36 @@ def _clean_favorites(value: Any) -> list[str] | None:
     return list(dict.fromkeys(keys))
 
 
+def _clean_bar_actions(value: Any) -> list[str] | None:
+    """Clean the bar's keys read from the file.
+
+    Args:
+        value: Value read from the JSON.
+
+    Returns:
+        At most `MAX_BAR` non-empty keys, trimmed, without repeats; or `None` (the default
+        bar) if the value is not a list.
+    """
+    keys = _clean_favorites(value)
+    return None if keys is None else keys[:MAX_BAR]
+
+
+def _clean_bar_never(value: Any) -> list[str] | None:
+    """Clean the "never show in" program list read from the file.
+
+    Args:
+        value: Value read from the JSON.
+
+    Returns:
+        The non-blank names, lowercase, without repeats, at most `MAX_NEVER`; or `None` if
+        the value is not a list.
+    """
+    if not isinstance(value, list):
+        return None
+    names = [clean_program(v) for v in value if isinstance(v, str)]
+    return list(dict.fromkeys(n for n in names if n))[:MAX_NEVER]
+
+
 def _clean_action_hotkeys(value: Any) -> dict[str, ActionHotkey] | None:
     """Clean the per-action shortcuts read from the file.
 
@@ -289,6 +327,8 @@ _CLEANERS: dict[str, Callable[[Any], Any]] = {
     "screen_hotkey": partial(_text, limit=MAX_HOTKEY),
     "ocr_language": partial(_text, limit=MAX_LANGUAGE_TAG),
     "voice": partial(_text, limit=MAX_VOICE),
+    "bar_actions": _clean_bar_actions,
+    "bar_never": _clean_bar_never,
 }
 
 

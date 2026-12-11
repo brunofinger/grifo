@@ -14,6 +14,8 @@ class FakeDesktop:
         caret=None,
         can_activate=True,
         fill_delay_ms=0,
+        program="notepad.exe",
+        fullscreen=False,
     ):
         self.clipboard = clipboard
         self.copied = copied
@@ -29,6 +31,8 @@ class FakeDesktop:
         self.now = 0
         self.pending_copy_at = None
         self.calls = []
+        self.program = program  # the program of the foreground window
+        self.fullscreen = fullscreen
 
     def _tick(self):
         if self.pending_copy_at is None or self.now < self.pending_copy_at:
@@ -79,6 +83,12 @@ class FakeDesktop:
     def foreground_window(self):
         self.calls.append("foreground_window")
         return self.foreground
+
+    def window_facts(self, handle):
+        from grifo.core.ports import WindowFacts
+
+        self.calls.append(("window_facts", handle))
+        return WindowFacts(self.program, self.fullscreen)
 
     def activate_window(self, handle):
         self.calls.append(("activate_window", handle))

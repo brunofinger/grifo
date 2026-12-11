@@ -26,7 +26,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from grifo.core.actions import CUSTOM_PREFIX, Action, ActionError, CustomAction, Kind
+from grifo.core.actions import (
+    ASK_KEY,
+    COPY_KEY,
+    CUSTOM_PREFIX,
+    Action,
+    ActionError,
+    CustomAction,
+    Kind,
+)
+from grifo.core.bar import MAX_BAR, toggle_bar
 from grifo.core.shortcuts import ActionHotkey
 from grifo.ui import theme
 from grifo.ui.icon import (
@@ -436,6 +445,8 @@ class ActionsTab(QWidget):
         models: dict[str, dict[str, str]] | None = None,
         provider: Callable[[], str] | None = None,
         list_models: Callable[[], ModelList] | None = None,
+        bar: list[str] | None = None,
+        on_bar_changed: Callable[[], None] | None = None,
     ):
         """Create the tab and show the current actions.
 
@@ -460,6 +471,8 @@ class ActionsTab(QWidget):
             provider: Returns the provider chosen in the window (`chatgpt` or
                 `compatible`); defaults to `chatgpt`.
             list_models: Lists the ChatGPT models (blocking), for the Options dialog.
+            bar: The selection bar's keys to start from (part of the window's draft).
+            on_bar_changed: Called after an action goes in or out of the bar.
         """
         super().__init__(parent)
         self._actions = actions
@@ -478,6 +491,8 @@ class ActionsTab(QWidget):
         self._provider = provider or _chatgpt
         self._list_models = list_models
         self._model_list: ModelList | None = None
+        self._bar = list(bar or [])
+        self._on_bar_changed = on_bar_changed or _nothing
         self._favorites: list[str] = []
         self.items: dict[str, ActionItem] = {}
         self._pressed: str | None = None
@@ -571,6 +586,27 @@ class ActionsTab(QWidget):
         """
         return {key: dict(value) for key, value in self._models.items() if key in self.items}
 
+    def bar_actions(self) -> list[str]:
+        """Return the selection bar's keys as set in the window (not saved yet).
+
+        Returns:
+            The keys, in bar order; actions no longer listed are left out (Ask AI and Copy
+            are not actions of this tab and are always kept).
+        """
+        return [k for k in self._bar if k in self.items or k in (ASK_KEY, COPY_KEY)]
+
+    def toggle_bar(self, key: str) -> None:
+        """Put an action in the selection bar or take it out (in the window's draft).
+
+        Args:
+            key: The action key.
+
+        Raises:
+            ValueError: With `BAR_FULL` when the bar is full.
+        """
+        self._bar = toggle_bar(self.bar_actions(), key)
+        self._on_bar_changed()
+
     def edit_options(self, key: str) -> None:
         """Open an action's Options dialog and keep the answer in the draft.
 
@@ -580,7 +616,10 @@ class ActionsTab(QWidget):
         assert self._shortcuts is not None
         action = self.items[key].action
         provider = self._provider()
-        current = ActionOptions(self._hotkeys.get(key), self._models.get(key, {}).get(provider, ""))
+        bar = self.bar_actions()
+        current = ActionOptions(
+            self._hotkeys.get(key), self._models.get(key, {}).get(provider, ""), key in bar
+        )
         answer = self._ask_options(
             action.name,
             current,
@@ -591,9 +630,12 @@ class ActionsTab(QWidget):
             models=self._model_list,
             load_models=self._list_models,
             on_models=self._remember_models,
+            bar_full=len(bar) >= MAX_BAR,
         )
         if answer is None:
             return
+        if answer.in_bar != current.in_bar:
+            self.toggle_bar(key)  # the dialog does not offer a full bar
         if answer.hotkey is not None and answer.hotkey.hotkey:
             self._hotkeys[key] = answer.hotkey
         else:

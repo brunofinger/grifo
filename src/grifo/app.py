@@ -23,7 +23,7 @@ from grifo.adapters.storage import config
 from grifo.adapters.storage.config import Settings
 from grifo.adapters.storage.vault import SecretStore
 from grifo.core.actions import ASK_KEY, COPY_KEY, SPEAK_KEY, Action, ActionError
-from grifo.core.bar import ASK_NAME, bar_items, default_bar
+from grifo.core.bar import ASK_NAME, bar_items, current_bar, never_shows_in
 from grifo.core.gesture import DOWN, MODS_UP, UP, Gesture, GestureTracker, MouseEvent
 from grifo.core.ports import Desktop, InputWatcher, TextRecognizer
 from grifo.core.screen import ScreenImage
@@ -333,7 +333,7 @@ class GrifoApp(QObject):
         self.open_settings().show_hotkey_problems(messages)
 
     def _apply(self, saved: Settings) -> None:
-        """Apply saved settings: tooltip and "Start with Windows".
+        """Apply saved settings: tooltip, the selection bar and "Start with Windows".
 
         The shortcut is already active: `SettingsService.save` registers it before writing.
 
@@ -341,6 +341,8 @@ class GrifoApp(QObject):
             saved: The settings just saved.
         """
         self.tray.set_hotkey(saved.hotkey)
+        self.tray.set_bar_enabled(saved.bar_enabled)
+        self._watch(saved.bar_enabled)
         if self._autostart is not None:
             try:
                 self._autostart(saved.start_with_windows)
@@ -471,13 +473,20 @@ class GrifoApp(QObject):
 
         Returns:
             `False` while a Grifo window has the focus (text selected in Grifo itself), the
-            screen picker or an ask box is open, or the bar is off.
+            screen picker or an ask box is open, or the bar is off; and in a full-screen
+            window or a program on the "never show in" list.
         """
-        if not self.settings.settings.bar_enabled or self.picker is not None:
+        current = self.settings.settings
+        if not current.bar_enabled or self.picker is not None:
             return False
         if self.ask_box is not None and self.ask_box.isVisible():
             return False
-        return QApplication.activeWindow() is None
+        if QApplication.activeWindow() is not None:
+            return False
+        if self._desktop is None:
+            return True
+        facts = self._desktop.window_facts(self._desktop.foreground_window())
+        return not facts.fullscreen and not never_shows_in(facts.program, current.bar_never)
 
     def _show_bar(self, gesture: Gesture) -> None:
         """Show the bar where a selection ended.
@@ -495,7 +504,8 @@ class GrifoApp(QObject):
             self.bar.picked.connect(self.on_bar_picked)
             self.bar.more.connect(self.on_bar_more)
         current = self.settings.settings
-        items = bar_items(default_bar(current.languages), self.palette_service.actions())
+        keys = current_bar(current.bar_actions, current.languages)
+        items = bar_items(keys, self.palette_service.actions())
         if gesture.x is None or gesture.y is None:
             anchor = self._anchor()
         else:

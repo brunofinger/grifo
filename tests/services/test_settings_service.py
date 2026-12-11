@@ -636,3 +636,26 @@ def test_failure_notice_names_text_from_screen(make):
     assert make().failure_notice(SCREEN_TEXT, Settings(screen_hotkey="ctrl+shift+o")) == (
         "Could not register Ctrl+Shift+O for Text from screen: another program is using it."
     )
+
+
+def test_save_keeps_the_bar_and_drops_actions_that_no_longer_exist(make, path):
+    svc = make()
+    keys = ["ai_translate:French", "ai_ask", "gone", "ai_fix", "ai_fix", "copy_text"]
+    svc.save(
+        Settings(languages=["English"], bar_enabled=False, bar_actions=keys, bar_never=[" A ", ""]),
+        None,
+    )
+    saved = config.load(path)
+    assert saved.bar_actions == ["ai_ask", "ai_fix", "copy_text"]
+    assert saved.bar_enabled is False and saved.bar_never == ["a"]
+
+
+def test_save_keeps_the_default_bar_as_none(make, path):
+    make().save(Settings(), None)
+    assert config.load(path).bar_actions is None
+
+
+def test_the_tray_switch_saves_the_bar_at_once(make, path):
+    svc = make()
+    svc.set_bar_enabled(False)
+    assert config.load(path).bar_enabled is False

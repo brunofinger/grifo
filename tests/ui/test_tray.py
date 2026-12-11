@@ -76,3 +76,20 @@ def test_stop_reading_is_offered_only_while_speaking(tray, calls):
     assert calls == ["stop reading"]
     tray.set_speaking(False)
     assert not tray.stop_action.isVisible()
+
+
+def test_the_settings_can_tick_the_bar_item_without_calling_back(qapp):
+    from grifo.ui.tray import Tray
+
+    toggled = []
+    tray = Tray(
+        "ctrl+alt+space",
+        *(lambda: None for _ in range(5)),
+        bar_enabled=True,
+        on_bar=toggled.append,
+    )
+    tray.set_bar_enabled(False)
+    assert not tray.bar_action.isChecked() and toggled == []
+    tray.bar_action.trigger()
+    assert toggled == [True]
+    tray.dispose()

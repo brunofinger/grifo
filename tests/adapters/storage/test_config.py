@@ -452,3 +452,44 @@ def test_voice_roundtrips_and_is_automatic_in_an_older_config(path):
 def test_voice_of_the_wrong_type_loads_as_automatic(path, value):
     write(path, {"voice": value})
     assert config.load(path).voice == ""
+
+
+def test_an_older_config_gets_the_default_bar(path):
+    write(path, FIRST_VERSION_JSON)
+    s = config.load(path)
+    assert s.bar_enabled is True and s.bar_actions is None and s.bar_never == []
+
+
+def test_bar_settings_roundtrip(path):
+    config.save(
+        Settings(bar_enabled=False, bar_actions=["ai_fix", "copy_text"], bar_never=["code.exe"]),
+        path,
+    )
+    s = config.load(path)
+    assert s.bar_enabled is False
+    assert s.bar_actions == ["ai_fix", "copy_text"] and s.bar_never == ["code.exe"]
+
+
+def test_an_empty_bar_is_kept(path):
+    config.save(Settings(bar_actions=[]), path)
+    assert config.load(path).bar_actions == []
+
+
+@pytest.mark.parametrize("value", [5, None, "ai_fix", {"a": 1}])
+def test_bar_lists_of_the_wrong_type_load_as_defaults(path, value):
+    write(path, {"bar_enabled": "yes", "bar_actions": value, "bar_never": value})
+    s = config.load(path)
+    assert s.bar_enabled is True and s.bar_actions is None and s.bar_never == []
+
+
+def test_bar_lists_are_cleaned(path):
+    write(
+        path,
+        {
+            "bar_actions": [" a ", "a", "", 3, "b", "c", "d", "e", "f"],
+            "bar_never": [" Code.EXE ", "code.exe", "", 7] + [f"p{i}" for i in range(60)],
+        },
+    )
+    s = config.load(path)
+    assert s.bar_actions == ["a", "b", "c", "d", "e"]
+    assert s.bar_never[0] == "code.exe" and len(s.bar_never) == config.MAX_NEVER

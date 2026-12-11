@@ -14,6 +14,7 @@ from ctypes import wintypes
 from dataclasses import dataclass, field
 
 from grifo.adapters.windows.hotkey import parse_hotkey
+from grifo.core.ports import WindowFacts
 
 _crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -467,6 +468,22 @@ class Win32Desktop:
         """
         return int(_user32.GetForegroundWindow() or 0)
 
+    def window_facts(self, handle: int) -> WindowFacts:
+        """Describe a window: its program's file name and whether it is full screen.
+
+        Full screen means the window covers its whole monitor (taskbar included) and has
+        no title bar, which leaves out maximized windows.
+
+        Args:
+            handle: A handle from `foreground_window`.
+
+        Returns:
+            The facts; empty ones when the window cannot be read.
+        """
+        if not handle or not _user32.IsWindow(handle):
+            return WindowFacts()
+        return WindowFacts(_program_of(handle), _covers_its_monitor(handle))
+
     def activate_window(self, handle: int) -> bool:
         """Give the focus back to a window with `SetForegroundWindow`.
 
@@ -510,6 +527,99 @@ class Win32Desktop:
             ms: Milliseconds to wait.
         """
         time.sleep(ms / 1000)
+
+
+# --- window facts ----------------------------------------------------------------------
+
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_MONITOR_DEFAULTTONEAREST = 2
+_GWL_STYLE = -16
+_WS_CAPTION = 0x00C00000
+
+
+class _MonitorInfo(ctypes.Structure):
+    """Win32 `MONITORINFO`: a monitor's whole area and work area."""
+
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", wintypes.RECT),
+        ("rcWork", wintypes.RECT),
+        ("dwFlags", wintypes.DWORD),
+    ]
+
+
+_user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+_user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+_user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+_user32.GetWindowRect.restype = wintypes.BOOL
+_user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+_user32.MonitorFromWindow.restype = wintypes.HMONITOR
+_user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(_MonitorInfo)]
+_user32.GetMonitorInfoW.restype = wintypes.BOOL
+_user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+_user32.GetWindowLongW.restype = ctypes.c_long
+_kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+_kernel32.OpenProcess.restype = wintypes.HANDLE
+_kernel32.QueryFullProcessImageNameW.argtypes = [
+    wintypes.HANDLE,
+    wintypes.DWORD,
+    wintypes.LPWSTR,
+    ctypes.POINTER(wintypes.DWORD),
+]
+_kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+_kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+_kernel32.CloseHandle.restype = wintypes.BOOL
+
+
+def _program_of(handle: int) -> str:
+    """Find the file name of the program that owns a window.
+
+    Args:
+        handle: The window handle.
+
+    Returns:
+        E.g. `Code.exe`; `""` when Windows does not say (e.g. an elevated program).
+    """
+    pid = wintypes.DWORD()
+    _user32.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+    process = _kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+    if not process:
+        return ""
+    try:
+        buffer = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(len(buffer))
+        if not _kernel32.QueryFullProcessImageNameW(process, 0, buffer, ctypes.byref(size)):
+            return ""
+        return buffer.value.rsplit("\\", 1)[-1]
+    finally:
+        _kernel32.CloseHandle(process)
+
+
+def _covers_its_monitor(handle: int) -> bool:
+    """Tell whether a window is full screen: its whole monitor, no title bar.
+
+    Args:
+        handle: The window handle.
+
+    Returns:
+        `True` for a full-screen video, game or slideshow.
+    """
+    if _user32.GetWindowLongW(handle, _GWL_STYLE) & _WS_CAPTION == _WS_CAPTION:
+        return False
+    rect = wintypes.RECT()
+    info = _MonitorInfo(cbSize=ctypes.sizeof(_MonitorInfo))
+    monitor = _user32.MonitorFromWindow(handle, _MONITOR_DEFAULTTONEAREST)
+    if not _user32.GetWindowRect(handle, ctypes.byref(rect)) or not monitor:
+        return False
+    if not _user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+        return False
+    area = info.rcMonitor
+    return (
+        rect.left <= area.left
+        and rect.top <= area.top
+        and rect.right >= area.right
+        and rect.bottom >= area.bottom
+    )
 
 
 # --- global shortcut -------------------------------------------------------------------

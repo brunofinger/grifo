@@ -19,14 +19,17 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from grifo.core.actions import Action, ActionError
+from grifo.core.actions import ASK_KEY, COPY_KEY, Action, ActionError
+from grifo.core.bar import ASK_NAME, COPY_NAME, MAX_BAR, bar_items, clean_program, current_bar
 from grifo.core.catalog import all_actions
 from grifo.core.screen import NO_OCR_LANGUAGE
 from grifo.core.shortcuts import ACTION_PREFIX, PALETTE, SCREEN_TEXT
@@ -54,6 +57,13 @@ ENV_KEY_TEXT = f"Using the {API_KEY_ENV} environment variable"
 UNSAVED_TEXT = "Save your changes to the settings?"
 API_HELP = "Any OpenAI-compatible API, e.g. https://api.openai.com/v1 or http://localhost:11434/v1"
 AUTOMATIC = "Automatic"
+BAR_ON = "Show icons over the text you select"
+BAR_HELP = (
+    "Up to 5 icons. Add or take out other actions with “Show in the selection bar” in their "
+    "Options, on the Actions tab."
+)
+BAR_NEVER_HINT = "One program per line, e.g. code.exe"
+BAR_EMPTY = "No icons: only … shows."
 VOICE_HELP = (
     "To hear another language, add its voice in Windows Settings → Time & language → Speech."
 )
@@ -139,6 +149,7 @@ class SettingsWindow(QWidget):
         common = self._build_common(current)
         screen_text = self._build_screen_text(current, text_languages)
         read_aloud = self._build_read_aloud(current, voices)
+        selection_bar = self._build_selection_bar(current)
 
         self.test_button = QPushButton("Test connection")
         self.test_button.clicked.connect(self._test)
@@ -157,7 +168,9 @@ class SettingsWindow(QWidget):
         bottom.addWidget(self.cancel_button)
 
         self.tabs = QTabWidget(objectName="settingsTabs")
-        self.general_tab = self._page(common, screen_text, read_aloud)
+        self.general_tab = self._scrolling(
+            self._page(common, selection_bar, screen_text, read_aloud)
+        )
         self.ai_tab = self._build_ai_tab()
         self.actions_tab = ActionsTab(
             self._draft_actions,
@@ -174,6 +187,8 @@ class SettingsWindow(QWidget):
             models=current.action_models,
             provider=self.provider_key,
             list_models=service.list_models,
+            bar=current_bar(current.bar_actions, current.languages),
+            on_bar_changed=self._bar_changed,
         )
         self.tabs.addTab(self.general_tab, "General")
         self.tabs.addTab(self.ai_tab, "AI")
@@ -190,6 +205,7 @@ class SettingsWindow(QWidget):
         if title_bar is not None:
             title_bar(int(self.winId()), theme.current().dark)
 
+        self._show_bar()
         self._show_provider()
         self._show_account(service.signed_in(), current.chatgpt_email)
         self._check_hotkey()
@@ -217,6 +233,23 @@ class SettingsWindow(QWidget):
             layout.addWidget(widget)
         layout.addStretch(1)
         return page
+
+    @staticmethod
+    def _scrolling(page: QWidget) -> QScrollArea:
+        """Let a tall tab page scroll instead of making the window taller than the screen.
+
+        Args:
+            page: The page.
+
+        Returns:
+            A frameless scroll area holding it.
+        """
+        area = QScrollArea(objectName="pageScroll")
+        area.setWidgetResizable(True)
+        area.setFrameShape(QScrollArea.Shape.NoFrame)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        area.setWidget(page)
+        return area
 
     def _build_ai_tab(self) -> QWidget:
         """Build the AI tab: provider, its section and the connection test.
@@ -403,6 +436,86 @@ class SettingsWindow(QWidget):
         form.setRowVisible(self.text_language_help, bool(self.text_language_help.text()))
         return box
 
+    def _build_selection_bar(self, current: Settings) -> QGroupBox:
+        """Build the "Selection bar" section: on/off, Ask AI and Copy, where it never shows.
+
+        Args:
+            current: Current settings.
+
+        Returns:
+            The section.
+        """
+        box = QGroupBox("Selection bar")
+        self._bar_saved = current.bar_actions is not None
+        self._bar_touched = False
+        self.bar_enabled = QCheckBox(BAR_ON)
+        self.bar_enabled.setChecked(current.bar_enabled)
+        self.bar_ask = QCheckBox(ASK_NAME)
+        self.bar_copy = QCheckBox(COPY_NAME)
+        # Bound methods, not lambdas: a lambda would keep the closed window alive.
+        self.bar_ask.clicked.connect(self._toggle_bar_ask)
+        self.bar_copy.clicked.connect(self._toggle_bar_copy)
+        extras = QHBoxLayout()
+        extras.addWidget(self.bar_ask)
+        extras.addWidget(self.bar_copy)
+        extras.addStretch(1)
+        self.bar_summary = QLabel(objectName="barSummary")
+        self.bar_summary.setWordWrap(True)
+        bar_help = QLabel(BAR_HELP, objectName="apiHelp")
+        bar_help.setWordWrap(True)
+        self.bar_never = QPlainTextEdit("\n".join(current.bar_never), objectName="barNever")
+        self.bar_never.setPlaceholderText(BAR_NEVER_HINT)
+        self.bar_never.setMaximumHeight(64)
+        form = QFormLayout(box)
+        form.addRow("", self.bar_enabled)
+        form.addRow("Icons", self.bar_summary)
+        form.addRow("", extras)
+        form.addRow("", bar_help)
+        form.addRow("Never show in", self.bar_never)
+        return box
+
+    def _toggle_bar_ask(self) -> None:
+        """Put Ask AI in the bar or take it out (its check box is disabled when full)."""
+        self.actions_tab.toggle_bar(ASK_KEY)
+
+    def _toggle_bar_copy(self) -> None:
+        """Put Copy in the bar or take it out (its check box is disabled when full)."""
+        self.actions_tab.toggle_bar(COPY_KEY)
+
+    def _bar_changed(self) -> None:
+        """Remember that the user changed the bar, and show it."""
+        self._bar_touched = True
+        self._show_bar()
+
+    def _show_bar(self) -> None:
+        """Show the bar's icons and which check boxes can still add one."""
+        keys = self.actions_tab.bar_actions()
+        names = [item.name for item in bar_items(keys, self._draft_actions())]
+        self.bar_summary.setText(" · ".join(names) if names else BAR_EMPTY)
+        full = len(keys) >= MAX_BAR
+        for box, key in ((self.bar_ask, ASK_KEY), (self.bar_copy, COPY_KEY)):
+            box.setChecked(key in keys)
+            box.setEnabled(key in keys or not full)
+
+    def _bar_never_list(self) -> list[str]:
+        """Read the "Never show in" box.
+
+        Returns:
+            The program names, cleaned, without blanks or repeats.
+        """
+        names = (clean_program(line) for line in self.bar_never.toPlainText().splitlines())
+        return list(dict.fromkeys(n for n in names if n))
+
+    def _draft_bar(self) -> list[str] | None:
+        """Return the bar's keys for the draft.
+
+        Returns:
+            The keys; `None` (the default bar) while the user never changed it.
+        """
+        if not self._bar_saved and not self._bar_touched:
+            return None
+        return self.actions_tab.bar_actions()
+
     def _build_read_aloud(
         self, current: Settings, installed: list[tuple[str, str]] | None
     ) -> QGroupBox:
@@ -535,6 +648,7 @@ class SettingsWindow(QWidget):
         error.setText(message)
         error.show()
         self.tabs.setCurrentWidget(self.general_tab)
+        self.general_tab.ensureWidgetVisible(field)  # the tab scrolls
         field.setFocus()
         field.selectAll()
 
@@ -636,6 +750,9 @@ class SettingsWindow(QWidget):
             screen_hotkey=self.screen_hotkey.text(),
             ocr_language=self.text_language.currentData(),
             voice=self.voice.currentData(),
+            bar_enabled=self.bar_enabled.isChecked(),
+            bar_actions=self._draft_bar(),
+            bar_never=self._bar_never_list(),
         )
 
     # --- actions -------------------------------------------------------------------------
@@ -816,6 +933,9 @@ class SettingsWindow(QWidget):
             "screen_hotkey": self.screen_hotkey.text().strip(),
             "ocr_language": self.text_language.currentData(),
             "voice": self.voice.currentData(),
+            "bar_enabled": self.bar_enabled.isChecked(),
+            "bar_actions": tuple(self.actions_tab.bar_actions()),
+            "bar_never": tuple(self._bar_never_list()),
             "action_hotkeys": tuple(
                 (key, value.hotkey.strip(), value.then)
                 for key, value in sorted(self.actions_tab.hotkeys().items())

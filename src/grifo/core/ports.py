@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 from grifo.core.gesture import MouseEvent
@@ -147,6 +148,20 @@ class InputWatcher(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class WindowFacts:
+    """What the selection bar needs to know about the window the user works in.
+
+    Attributes:
+        program: The file name of its program, e.g. `Code.exe`; `""` when unknown.
+        fullscreen: Whether it covers its whole screen without a title bar (a video, a
+            game, a slideshow).
+    """
+
+    program: str = ""
+    fullscreen: bool = False
+
+
 class Desktop(Protocol):
     """The operating system's clipboard and keyboard, as the selection features need them."""
 
@@ -208,6 +223,17 @@ class Desktop(Protocol):
 
         Returns:
             Its handle, or `0` when no window has the focus.
+        """
+        ...
+
+    def window_facts(self, handle: int) -> WindowFacts:
+        """Describe a window: its program and whether it is full screen.
+
+        Args:
+            handle: A handle from `foreground_window`.
+
+        Returns:
+            The facts; empty ones when the window cannot be read.
         """
         ...
 

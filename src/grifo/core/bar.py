@@ -10,6 +10,8 @@ MAX_BAR = 5
 WEB_SEARCH_KEY = "web_search"
 ASK_NAME = "Ask AI"
 COPY_NAME = "Copy"
+BAR_FULL = "The bar holds up to 5 icons. Take one out first."
+MAX_PROGRAM = 100  # characters of one program name in the "never show in" list
 
 
 @dataclass(frozen=True)
@@ -63,3 +65,63 @@ def bar_items(keys: list[str], actions: list[Action]) -> list[BarItem]:
         elif key in by_key:
             items.append(BarItem(key, by_key[key].name, by_key[key]))
     return items[:MAX_BAR]
+
+
+def current_bar(saved: list[str] | None, languages: list[str]) -> list[str]:
+    """Find the bar's keys: the user's choice, or the default before there is one.
+
+    Args:
+        saved: The keys saved in the settings; `None` until the user changes the bar.
+        languages: The translation languages, for the default bar.
+
+    Returns:
+        The keys, in bar order.
+    """
+    return list(saved) if saved is not None else default_bar(languages)
+
+
+def toggle_bar(keys: list[str], key: str) -> list[str]:
+    """Put an action in the bar (at the end) or take it out.
+
+    Args:
+        keys: The bar's keys now.
+        key: The action to add or remove.
+
+    Returns:
+        The new keys.
+
+    Raises:
+        ValueError: With `BAR_FULL` when adding to a bar that already holds `MAX_BAR`.
+    """
+    if key in keys:
+        return [k for k in keys if k != key]
+    if len(keys) >= MAX_BAR:
+        raise ValueError(BAR_FULL)
+    return [*keys, key]
+
+
+def clean_program(name: str) -> str:
+    """Write a program name the way the "never show in" list keeps it.
+
+    Args:
+        name: As typed, e.g. ` Code.EXE `.
+
+    Returns:
+        Trimmed and lowercase, e.g. `code.exe`; `""` for a blank name.
+    """
+    return name.strip().lower()[:MAX_PROGRAM]
+
+
+def never_shows_in(program: str, never: list[str]) -> bool:
+    """Tell whether the bar must stay away from a program.
+
+    Args:
+        program: The program's file name, e.g. `Code.exe`.
+        never: The "never show in" list (clean names, with or without `.exe`).
+
+    Returns:
+        `True` when the program is on the list.
+    """
+    name = clean_program(program)
+    stem = name.removesuffix(".exe")
+    return bool(name) and any(entry in (name, stem) for entry in never)

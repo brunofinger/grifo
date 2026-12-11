@@ -26,12 +26,15 @@ from grifo.adapters.storage.config import (
 from grifo.adapters.storage.vault import API_KEY_ENV, SecretStore
 from grifo.adapters.windows.hotkey import format_hotkey, parse_hotkey
 from grifo.core.actions import (
+    ASK_KEY,
+    COPY_KEY,
     CUSTOM_PREFIX,
     DEFAULT_CUSTOM_ICON,
     ICON_NAMES,
     ActionError,
     CustomAction,
 )
+from grifo.core.bar import MAX_BAR, clean_program
 from grifo.core.catalog import all_actions, known_keys
 from grifo.core.shortcuts import (
     PALETTE,
@@ -59,6 +62,22 @@ class SignInOutcome:
 
     email: str
     show_welcome: bool
+
+
+def _known_bar(keys: list[str] | None, known: set[str]) -> list[str] | None:
+    """Drop from the bar the actions that no longer exist (Ask AI and Copy always exist).
+
+    Args:
+        keys: The bar's keys from the window; `None` for the default bar.
+        known: The keys of every action.
+
+    Returns:
+        The keys kept, in order, at most `MAX_BAR`; `None` stays `None`.
+    """
+    if keys is None:
+        return None
+    kept = [k for k in dict.fromkeys(keys) if k in known or k in (ASK_KEY, COPY_KEY)]
+    return kept[:MAX_BAR]
 
 
 class SettingsService:
@@ -374,6 +393,9 @@ class SettingsService:
                 screen_hotkey=new.screen_hotkey.strip(),
                 ocr_language=new.ocr_language,
                 voice=new.voice,
+                bar_enabled=new.bar_enabled,
+                bar_actions=_known_bar(new.bar_actions, known),
+                bar_never=list(dict.fromkeys(n for n in map(clean_program, new.bar_never) if n)),
             )
         except OSError:
             self._register(bindings(current))
